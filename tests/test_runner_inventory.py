@@ -5,9 +5,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 RETIRED = {
+    'test_artifacts': 'checks the D08 build of tools/build/build.sh, not a production build',
     'test_evdev': 'M2 observer, not in the production image; its fixture no longer compiles',
     'test_pid1': 'M2 observer, not in the production image; its fixture predates the current observer',
     'test_relay': 'M2 observer, not in the production image; expects its first log format',
+    'test_usb_linked': 'checks the D08 build of tools/build/build.sh, not a production build',
 }
 
 

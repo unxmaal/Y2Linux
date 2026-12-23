@@ -108,6 +108,7 @@ int main(void) {
             subprocess.run([str(p/'test')],check=True)
 
     @unittest.skipUnless(os.environ.get('Y2_ARTIFACT_TEST_ROOT'),'needs actual build')
+    @unittest.skipIf(os.environ.get('Y2_PRODUCTION_TEST'),'needs a D08 build, not a production one')
     def test_actual_dt_rejects_unsafe_integration(self):
         from tools.validation.baseline_dtb import check
         root=Path(os.environ['Y2_ARTIFACT_TEST_ROOT'])

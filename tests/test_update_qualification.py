@@ -2,12 +2,14 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
 from tools.update.qualification_root import prepare, debugfs
 
 class QualificationRoot(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('mkfs.ext4') and shutil.which('debugfs'),'needs e2fsprogs')
     def test_broken_app_fixture_is_explicit_and_original_root_is_unchanged(self):
         with tempfile.TemporaryDirectory() as root:
             root=Path(root);base=root/'candidate';tree=root/'tree';base.mkdir();(base/'metadata').mkdir()
