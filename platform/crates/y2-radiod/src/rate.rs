@@ -9,10 +9,7 @@ use dbus::{
     blocking::{stdintf::org_freedesktop_dbus::Properties, Connection},
 };
 use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender},
     thread,
     time::Duration,
 };
@@ -23,8 +20,6 @@ use y2p_contract::radiod::Pcm;
 const ROWS: &str = "/run/y2/bt-encoder-rate.jsonl";
 const LIMIT: u64 = 131_072;
 const INTERVAL: Duration = Duration::from_secs(2);
-/// The watcher looks for its stop this often, so a stream that ends is let go of quickly.
-const SLICE: Duration = Duration::from_millis(250);
 
 /// What the encoder runs at (BlueALSA patch 0001's `EncoderStats`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,10 +65,10 @@ pub fn changed(last: Option<Sample>, now: Option<Sample>) -> Option<Sample> {
     now.filter(|sample| last != Some(*sample))
 }
 
-/// The watcher of the stream that plays, if one does.
+/// The watcher of the stream that plays, if one does; dropping the sender ends it at once.
 #[derive(Default)]
 pub struct Watch {
-    stream: Option<(String, Arc<AtomicBool>)>,
+    stream: Option<(String, Sender<()>)>,
 }
 
 impl Watch {
@@ -85,18 +80,16 @@ impl Watch {
         if self.stream.as_ref().map(|(key, _)| key) == key.as_ref() {
             return;
         }
-        if let Some((_, stop)) = self.stream.take() {
-            stop.store(true, Ordering::Relaxed);
-        }
+        self.stream = None;
         let (Some(pcm), Some(key), true) = (playing, key, real) else {
             return;
         };
-        let stop = Arc::new(AtomicBool::new(false));
+        let (stop, stopped) = channel();
         let watcher = (
             journal.clone(),
             pcm.object.clone(),
             pcm.codec.clone(),
-            stop.clone(),
+            stopped,
         );
         let spawned = thread::Builder::new()
             .name("radiod-encoder-rate".into())
@@ -107,14 +100,24 @@ impl Watch {
     }
 }
 
+/// `pass` now and after every `interval`, until the other end of `stopped` is dropped.
+fn every(interval: Duration, stopped: &Receiver<()>, mut pass: impl FnMut()) {
+    loop {
+        pass();
+        if stopped.recv_timeout(interval) != Err(RecvTimeoutError::Timeout) {
+            return;
+        }
+    }
+}
+
 /// Its own bus connection and thread: the controller never waits for a reading.
-fn watch(journal: &Journal, object: &str, codec: Option<&str>, stop: &AtomicBool) {
+fn watch(journal: &Journal, object: &str, codec: Option<&str>, stopped: &Receiver<()>) {
     let Ok(connection) = Connection::new_system() else {
         return;
     };
     let proxy = connection.with_proxy("org.bluealsa", object, Duration::from_secs(2));
     let mut last = None;
-    while !stop.load(Ordering::Relaxed) {
+    every(INTERVAL, stopped, || {
         let stats: Result<PropMap, _> = proxy.get("org.bluealsa.PCM1", "EncoderStats");
         let now = stats.ok().and_then(|stats| {
             Sample::read(|key| stats.get(key).and_then(|value| value.0.as_i64()))
@@ -123,12 +126,7 @@ fn watch(journal: &Journal, object: &str, codec: Option<&str>, stop: &AtomicBool
             journal.runtime(ROWS, LIMIT, "encoder_rate", sample.row(codec));
             last = Some(sample);
         }
-        let mut waited = Duration::ZERO;
-        while waited < INTERVAL && !stop.load(Ordering::Relaxed) {
-            thread::sleep(SLICE);
-            waited += SLICE;
-        }
-    }
+    });
 }
 
 #[cfg(test)]
@@ -190,5 +188,29 @@ mod tests {
         };
         watch.follow(&Journal::new(&root), Some(&pcm), false);
         assert!(watch.stream.is_none());
+    }
+
+    /// How often this thread has gone to sleep.
+    fn sleeps() -> u64 {
+        let status = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+        let line = status.lines().find(|l| l.starts_with("voluntary")).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn the_watcher_sleeps_through_its_interval_and_ends_at_once() {
+        let (stop, stopped) = channel::<()>();
+        let watcher = thread::spawn(move || {
+            let (before, mut passes) = (sleeps(), 0);
+            every(Duration::from_secs(60), &stopped, || passes += 1);
+            (passes, sleeps() - before)
+        });
+        thread::sleep(Duration::from_millis(1600));
+        let ended = std::time::Instant::now();
+        drop(stop);
+        let (passes, slept) = watcher.join().unwrap();
+        assert!(ended.elapsed() < Duration::from_millis(200));
+        assert_eq!(passes, 1);
+        assert!(slept <= 3, "slept {slept} times in one interval");
     }
 }
