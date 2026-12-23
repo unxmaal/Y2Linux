@@ -1,6 +1,7 @@
 //! `y2-platform ssh-daemon`: USB-only owner SSH, started only after the kernel CRNG is initialized.
-//! One loop iteration is one `tick`; the loop publishes /run/y2/ssh.json each time (1 s while not
-//! Ready, 5 s while Ready, at once on a netlink address event or a signal), starts one dropbear per
+//! One loop iteration is one `tick`; the loop publishes /run/y2/ssh.json each time (1 s while
+//! starting, 5 s while Ready or without an owner key, at once on a netlink address event or a
+//! signal), starts one dropbear per
 //! daemon lifetime once every prerequisite holds and calls it Ready only when its socket listens on
 //! 10.42.0.1:22. SIGTERM/SIGINT end it with exit 0 and no output, after which platform-supervise stops
 //! supervising for good; a dropbear that exits is `ssh_listener_exited` (exit 1, the supervisor
@@ -286,6 +287,15 @@ fn spawn_dropbear() -> Result<Child, Failure> {
     })
 }
 
+/// The wait after a tick. Without an owner key nothing is about to change, so it is as long as when Ready.
+fn wait_seconds(state: &str) -> f64 {
+    if matches!(state, "Ready" | "Unavailable") {
+        5.0
+    } else {
+        1.0
+    }
+}
+
 /// `y2-platform ssh-daemon`: the loop until SIGTERM/SIGINT (exit 0, nothing printed) or an error.
 pub fn serve(root: &Root) -> Outcome {
     let runtime = root.path("/run/y2");
@@ -319,10 +329,9 @@ pub fn serve(root: &Root) -> Outcome {
         }
         // Keep the existing <10-second readiness freshness contract. SIGTERM/child death and kernel
         // address changes wake immediately.
-        daemon.changed = daemon.events.wait(
-            if ready == "Ready" { 5.0 } else { 1.0 },
-            wake_read.as_raw_fd(),
-        );
+        daemon.changed = daemon
+            .events
+            .wait(wait_seconds(ready), wake_read.as_raw_fd());
     }
     daemon.events.sock = None;
     signals.restore();

@@ -122,7 +122,7 @@ fn ssh_ready_heartbeat_does_not_fork_ip_each_second() {
     let mut waits = Vec::new();
     for _ in 0..5 {
         let ready = daemon.tick().unwrap();
-        waits.push(if ready == "Ready" { 5.0 } else { 1.0 });
+        waits.push(wait_seconds(ready));
         daemon.changed = false; // no address event during the wait
         clock.advance(5_000_000_000);
     }
@@ -143,4 +143,15 @@ fn ssh_ready_heartbeat_does_not_fork_ip_each_second() {
     let mut listener = daemon.child.take().unwrap();
     listener.kill().unwrap();
     listener.wait().unwrap();
+}
+
+#[test]
+fn ssh_without_an_owner_key_waits_as_long_as_when_ready() {
+    let fixture = Fixture::new().with_answers(Vec::new());
+    fixture.mkdir("/run/y2");
+    let mut daemon = Daemon::new(&fixture.root, AddressEvents::on(None));
+    let state = daemon.tick().unwrap();
+    assert_eq!(state, "Unavailable");
+    assert_eq!(wait_seconds(state), wait_seconds("Ready"));
+    assert_eq!(wait_seconds("Starting"), 1.0);
 }
