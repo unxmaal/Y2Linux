@@ -100,6 +100,15 @@ class PowerAbTest(unittest.TestCase):
         self.assertEqual(row['interrupts_s']['IPI1 Rescheduling interrupts'], 5.0)
         self.assertEqual(row['disk_ios']['mmcblk0'], {'reads': 1000, 'writes': 0})
 
+    def test_an_unreadable_sensor_does_not_lose_the_run(self):
+        self.b = power_ab.parse_snapshot(B.replace('temp_pmic-thermal 35000', 'temp_pmic-thermal ')
+                                         .replace('battery_uv 3900000', 'battery_uv ')
+                                         .replace('=== cpuidle', '=== cpuidle\ncpu* state*   '))
+        row = self.row()
+        self.assertEqual(row['temps_mc'], {'cpu-thermal': [36000, 36000]})
+        self.assertEqual(row['battery']['voltage_uv'], [3900000, None])
+        self.assertIn('3.900→? V', '\n'.join(power_ab.summary(row)))
+
     def test_window_checks_state(self):
         self.assertTrue(self.row()['window']['valid'])
         lit = self.row(['50 cable=0 bl_power=0 lease=PlaybackNormal reapplied=0'])

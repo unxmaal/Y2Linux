@@ -126,12 +126,14 @@ def parse_snapshot(text: str) -> Snapshot:
         if section == 'meta':
             key, _, value = raw.partition(' ')
             if key.startswith('temp_'):
-                snap.temps[key[5:]] = int(value)
+                if value.lstrip('-').isdigit():  # a sensor that is off reads as nothing
+                    snap.temps[key[5:]] = int(value)
             else:
                 snap.meta.setdefault(key, value)
         elif section == 'cpuidle':
-            cpu, state, label, usage, spent = raw.split()
-            snap.cpuidle[(cpu, state)] = (label, int(usage), int(spent))
+            words = raw.split()
+            if len(words) == 5:
+                snap.cpuidle[(words[0], words[1])] = (words[2], int(words[3]), int(words[4]))
         elif section == 'threads':
             thread = parse_thread(raw)
             if thread:
@@ -293,7 +295,7 @@ def make_row(run: str, scenario_id: str, tag: str, a: Snapshot, b: Snapshot, sam
         'kernel': b.meta.get('kernel'), 'boot_id': b.meta.get('boot_id'), 'wall_start': int(a.meta['wall']),
         'seconds': round(seconds, 1),
         'battery': {'percent': [ga['percent'], gb['percent']],
-                    'voltage_uv': [int(a.meta['battery_uv']), int(b.meta['battery_uv'])],
+                    'voltage_uv': [int(s.meta['battery_uv']) if s.meta.get('battery_uv') else None for s in (a, b)],
                     'filtered_voltage_uv': [ga['filtered_voltage_uv'], gb['filtered_voltage_uv']],
                     'gauge_mah_used': None if used is None else round(used, 2),
                     'gauge_ma': None if used is None or hours <= 0 else round(used / hours, 1)},
@@ -383,7 +385,7 @@ def summary(row: dict) -> list[str]:
     return [f"{row['run']}  {row['describe']}  {row['seconds'] / 60:.1f} min  valid={row['window']['valid']}",
             f"  gauge {row['battery']['gauge_ma']} mA ({row['battery']['gauge_mah_used']} mAh, "
             f"{row['battery']['percent'][0]}→{row['battery']['percent'][1]} %, "
-            f"{row['battery']['voltage_uv'][0] / 1e6:.3f}→{row['battery']['voltage_uv'][1] / 1e6:.3f} V)  {temps}",
+            f"{'→'.join('?' if v is None else f'{v / 1e6:.3f}' for v in row['battery']['voltage_uv'])} V)  {temps}",
             f"  >1040 MHz {freq['share_above_1040'] * 100:.1f} %  trans {freq['transitions']}  "
             f"ctxt {row['ctxt_s']}/s intr {row['intr_s']}/s  xruns {row['audio']['xruns']}  "
             f"audio policy {row['audio']['policy_end']}",
