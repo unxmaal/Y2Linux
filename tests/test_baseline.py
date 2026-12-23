@@ -30,13 +30,38 @@ int main(void) {
         else if(r==0x356) assert(mask==15);
         else if(r==0x50c) assert(mask==0x8000);
         else if(r==0x532) assert(mask==0x00e0);
-        else if(r==0x504) assert(mask==0x1000); /* VMC enable */
-        else if(r==0x506) assert(mask==0x4000); /* VMCH enable */
+        else if(r==0x504) assert(mask==0x1001); /* VMC enable, LP_SEL */
+        else if(r==0x506) assert(mask==0x4001); /* VMCH enable, LP_SEL */
         else if(r==0x52a) assert(mask==0x0010); /* VMC 1.8/3.3 V */
         else if(r==0x52c) assert(mask==0x0080); /* VMCH 3.3 V */
-        else if(r==0x508||r==0x52e) assert(mask==0); /* VEMC_3V3 root supply */
+        else if(r==0x508) assert(mask==1); /* VEMC_3V3 root supply: LP_SEL only, never its enable */
+        else if(r==0x52e) assert(mask==0);
         else if(r==0x404||r==0x500||r==0x502||r==0x552||r==0x556) assert(mask==1); /* POWER-FINAL-05 vendor LP_SEL, bit 0 only */
         else if(r==0) assert(mask==0x18); /* only engine bits; safety predicates in charger owner */
+        else if(r==0x00c) assert(mask==0xf); /* battery OVP */
+        else if(r==0x102) assert(mask==0x8841); /* stock sleep fields (pmic-sleep-policy.h) */
+        else if(r==0x108) assert(mask==0x1440);
+        else if(r==0x10e) assert(mask==0x20);
+        else if(r==0x11a) assert(mask==0x40); /* long-press reset */
+        else if(r==0x120) assert(mask==0x30);
+        else if(r==0x148) assert(mask==0xa);
+        else if(r==0x212) assert(mask==0x30); /* VPROC sleep and voltage */
+        else if(r==0x216) assert(mask==0x2);
+        else if(r==0x21c) assert(mask==0x80ff);
+        else if(r==0x220||r==0x222) assert(mask==0x7f);
+        else if(r==0x230) assert(mask==0x103);
+        else if(r==0x238) assert(mask==0x30); /* VSYS sleep */
+        else if(r==0x23c) assert(mask==0x2);
+        else if(r==0x242) assert(mask==0xff7f);
+        else if(r==0x256) assert(mask==0x133);
+        else if(r==0x402) assert(mask==0x801);
+        else if(r==0x416) assert(mask==0xac);
+        else if(r==0x418||r==0x41c) assert(mask==0x5000);
+        else if(r==0x512) assert(mask==0x4002);
+        else if(r==0x542) assert(mask==0x8004); /* VIBR enable, thermal shutdown */
+        else if(r==0x544) assert(mask==0xe0); /* VIBR voltage */
+        else if(r==0x70c) assert(mask==0x10);
+        else if(r==0x776||r==0x778) assert(mask==0x8000);
         else if(r==0x002) assert(mask==0xf0);
         else if(r==0x004) assert(mask==0xa);
         else if(r==0x006) assert(mask==0x1f);
