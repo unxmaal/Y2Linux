@@ -37,6 +37,33 @@ int main(void){
 }
 ''')
 
+    def test_a_settle_count_out_of_range_is_refused_before_the_suspend_pcm(self):
+        run_c(r'''
+#include <assert.h>
+#include <errno.h>
+#include "spm-policy.h"
+#include "spm-regs.h"
+#include "spm-suspend-policy.h"
+static unsigned regs[1024], high_reads, kicks, waited;
+static unsigned rd(void *p,unsigned r){
+ if(r==SPM_CLK_SETTLE && high_reads){ high_reads--; return 100; }
+ if(r==SPM_PCM_REG13_DATA) return R13_UART_CLK_OFF_ACK;
+ return regs[r/4]; }
+static void wr(void *p,unsigned r,unsigned v){ if(r==SPM_PCM_CON0 && (v&CON0_PCM_KICK)) kicks++; regs[r/4]=v; }
+static void wait(unsigned n){ waited+=n; }
+int main(void){
+ struct y2_spm_io io={0,rd,wr,wait};
+ high_reads=~0U;
+ assert(y2_spm_suspend_arm(&io,0x81000000,0,Y2_SPM_TIMER)==-EAGAIN);
+ assert(!kicks && waited==10);
+ high_reads=0;
+ assert(!y2_spm_suspend_restore(&io,0x81001000));
+ /* One late read does not cost the sleep. */
+ kicks=0;high_reads=1;
+ assert(!y2_spm_suspend_arm(&io,0x81000000,0,Y2_SPM_TIMER) && kicks==1);
+}
+''')
+
     def test_actual_platform_entry_balances_abort_and_checks_all_restores(self):
         source = (ROOT/'kernel/platform/spm.c').read_text()
         run_c(r'''
