@@ -11,6 +11,60 @@
  },
  "tree": {
   "added": {
+   "/data/system/platform/.power-journal.lock": {
+    "content": [],
+    "mode": "0o600",
+    "type": "file"
+   },
+   "/data/system/platform/power-journal.jsonl": {
+    "content": {
+     "boot_id": "boot-a",
+     "boottime_s": "<volatile>",
+     "event": "sleep_decision",
+     "facts": {
+      "admission": {
+       "backstop_armed_s": "0",
+       "backstop_provider": "1",
+       "backstop_running": "0",
+       "battery_status": "Discharging",
+       "broken": "0",
+       "mem": true,
+       "now_ns": "<volatile>",
+       "pm_test_none": true,
+       "retry_not_before_ns": null,
+       "sleep_abi": "1",
+       "taint": 0,
+       "unproven": null
+      },
+      "battery": {
+       "cable": "0",
+       "confidence": null,
+       "filtered_uv": null,
+       "percent": null,
+       "policy": {
+        "critical_uv": 3400000,
+        "schema2": true,
+        "shutdown_soc": 5
+       },
+       "safety_state": "Normal",
+       "safety_this_boot": true,
+       "sample_age_ns": "<volatile>",
+       "shutdown": null,
+       "status": "Discharging",
+       "usb_host": false,
+       "voltage_uv": 4149316
+      }
+     },
+     "gate": "request",
+     "monotonic_s": "<volatile>",
+     "outcome": "admitted",
+     "repeats": 0,
+     "schema": 1,
+     "wall_time": "<volatile>"
+    },
+    "mode": "0o600",
+    "type": "file"
+   },
    "/run/y2/suspend.lock": {
     "content": [],
     "mode": "0o600",

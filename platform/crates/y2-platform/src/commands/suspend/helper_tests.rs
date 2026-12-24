@@ -12,7 +12,8 @@ use super::{
 };
 use crate::commands::{
     suspend::{
-        admission::{admission, battery_and_cable, identity, operation_state, GUARD, RETRY},
+        admission::{gate, Section, RETRY},
+        guard::{identity, GUARD},
         receipt::{record, Stage, RECEIPT},
         request,
         test_support::{answer, ready, refusal, Reborn},
@@ -37,6 +38,21 @@ use y2p_core::{
     command::Outcome,
     Root,
 };
+
+#[path = "ladder_tests.rs"]
+mod ladder_tests;
+
+fn admission(root: &Root) -> Result<(), E> {
+    gate(root, "test", &[Section::Admission])
+}
+
+fn battery_and_cable(root: &Root) -> Result<(), E> {
+    gate(root, "test", &[Section::Battery])
+}
+
+fn operation_state(root: &Root, leases: bool) -> Result<(), E> {
+    gate(root, "test", &[Section::Operation { leases }])
+}
 
 fn os_error(errno: i32) -> io::Error {
     io::Error::from_raw_os_error(errno)

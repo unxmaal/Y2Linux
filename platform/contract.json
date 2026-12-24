@@ -3715,7 +3715,7 @@
      "kernel_completed": "bool (y2_pm/state valid=1 stage=EXIT error=0 reset_resume_entry=0x59325253 pcm_length=596 wake!=0, pm_test none, same boot)",
      "wake_reason": "unknown|rtc|power|multiple (from /proc/interrupts mt6397-rtc / mtk-pmic-keys deltas)",
      "state (this command)": "requested on admission (helper launched) | refused",
-     "reason (refusals here)": "sleep_operation_in_progress | charger_active | physical_qualification_required | kernel_sleep_unavailable | pm_test_in_progress | kernel_prepare_retry_wait | sleep_recovery_required | charger_or_usb_active | battery_state_unavailable | battery_safety_owner | battery_reserve | shutdown_in_progress | fixture_launcher_unavailable | sleep_helper_unavailable (any OSError)"
+     "reason (refusals here)": "sleep_operation_in_progress | charger_active | physical_qualification_required | kernel_sleep_unavailable | pm_test_in_progress | kernel_prepare_retry_wait | sleep_recovery_required (a retry is to come) | sleep_retries_exhausted (none on this image) | charger_or_usb_active | battery_state_unavailable | battery_safety_owner | battery_reserve | shutdown_in_progress | fixture_launcher_unavailable | sleep_helper_unavailable (any OSError)"
     },
     "failure_shapes": [
      {
@@ -3819,8 +3819,8 @@
     },
     {
      "path": "/data/system/platform/product-sleep-guard.json",
-     "how": "atomic_json durable=True (only when admission clears a recovered quarantine: guard_record(False))",
-     "shape": "{identity{build_id,build_git_commit,reborn_source_commit,kernel}, pending:false, kernel_entry:false, boot_id, updated(wall)}"
+     "how": "atomic_json durable=True (when admission clears a recovered quarantine or starts the wait before a retry)",
+     "shape": "{identity{build_id,build_git_commit,reborn_source_commit,kernel}, pending, kernel_entry, boot_id (of the last attempt), updated(wall), while attempts are unproven also attempts, rebooted, wait_boot_id, not_before_ns (CLOCK_BOOTTIME)}"
     },
     {
      "path": "/data/system/platform",
@@ -3883,6 +3883,10 @@
     {
      "what": "kernel_prepare_retry_wait window (CLOCK_BOOTTIME ns, product-sleep-retry.json)",
      "seconds": 120
+    },
+    {
+     "what": "sleep_recovery_required wait after an unproven attempt (CLOCK_BOOTTIME ns, product-sleep-guard.json not_before_ns)",
+     "seconds": "3600 after the first, 14400 after the second or once another boot followed"
     },
     {
      "what": "Reborn calls this with its own timeout (reborn-platform client.rs:239)",
@@ -5549,12 +5553,22 @@
     {
      "path": "/data/system/platform/product-sleep-guard.json",
      "how": "atomic_json durable=True",
-     "shape": "{identity{build_id,build_git_commit,reborn_source_commit,kernel}, pending:bool, kernel_entry:bool, boot_id, updated(wall)}; pending=true before HELPER_REQUEST, pending+kernel_entry=true before each kernel entry, pending=false when nothing unproven"
+     "shape": "{identity{build_id,build_git_commit,reborn_source_commit,kernel}, pending:bool, kernel_entry:bool, boot_id, updated(wall), while attempts are unproven also attempts, rebooted, wait_boot_id, not_before_ns (CLOCK_BOOTTIME)}; pending=true before HELPER_REQUEST (attempts still unproven stay as they are), pending+kernel_entry=true and the attempt counted before each kernel entry, pending=false when nothing unproven"
     },
     {
      "path": "/run/y2/product-sleep-retry.json",
      "how": "atomic_json durable=False mode=0o600 (kernel_prepare_refused and device_suspend_refused only)",
      "shape": "{boot_id, not_before_ns: CLOCK_BOOTTIME ns + 120 s}"
+    },
+    {
+     "path": "/run/y2/sleep-decisions.json",
+     "how": "atomic_json durable=False (a refused decision, also by sleep request)",
+     "shape": "{\"<gate>:<reason>\": {boottime_ns: when its line was last written, repeats: since then}}"
+    },
+    {
+     "path": "/data/system/platform/power-journal.jsonl",
+     "how": "append jsonl durable=False, one row per gate decision (request, helper, entry; also by sleep request); the same refusal once an hour",
+     "shape": "{schema:1, event:sleep_decision, wall_time, monotonic_s, boottime_s, boot_id, gate, outcome: admitted|<reason>, not_before_ns?, repeats, facts{admission?, battery?, operation?}}"
     },
     {
      "path": "/sys/firmware/y2_pm/stage",

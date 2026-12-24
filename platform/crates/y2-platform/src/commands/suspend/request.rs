@@ -2,8 +2,7 @@
 //! sleep contract; kernel qualification remains an explicit owner path.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
-    admission::{admission, battery_and_cable},
-    cli,
+    admission, cli,
     receipt::{self, application_rpc, record, Stage},
     E,
 };
@@ -114,8 +113,7 @@ pub fn request_with(root: &Root, launcher: Launcher) -> Outcome {
 
 fn admit(root: &Root, lock: &File, launcher: Launcher) -> Result<Product, E> {
     let attempt = (|| {
-        admission(root)?;
-        battery_and_cable(root)?;
+        admission::request(root)?;
         let requested = Stage {
             mode: Some("product"),
             ..Stage::new("requested", Some(0))

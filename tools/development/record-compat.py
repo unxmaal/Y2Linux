@@ -49,6 +49,13 @@ def records(golden):
     return found
 
 
+def same_rows(old, new):
+    """The one row of a journal the old case wrote, and the row of the same event among the new case's."""
+    rows = [json.loads(row) for row in new if isinstance(row, str) and row.startswith('{')]
+    named = [row for row in rows if row.get('event') == old.get('event')]
+    return old, (named or [new])[0]
+
+
 def lost(old, new, path=''):
     """Fields of `old` that `new` dropped or retyped."""
     if isinstance(old, dict):
@@ -94,7 +101,10 @@ def main():
         for path, content in old.items():
             if path not in new:
                 continue  # the case no longer writes it: its own golden review says why
-            for where, a, b in lost(content, new[path]):
+            written = new[path]
+            if path.endswith('.jsonl') and isinstance(content, dict) and isinstance(written, list):
+                content, written = same_rows(content, written)
+            for where, a, b in lost(content, written):
                 line = f'{file.parent.name}/{file.stem}: {path}: {where}: {a} -> {b}'
                 if line in allow:
                     continue

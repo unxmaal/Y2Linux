@@ -478,3 +478,14 @@ fn the_players_serial_on_the_kernel_command_line_is_hidden() {
         &["0123456789"],
     );
 }
+
+#[test]
+fn sleep_decisions_name_nobody_and_leave_a_report_unchanged() {
+    // What the journal keeps of a sleep decision replays from a report as recorded on the player.
+    let recorded = include_str!("../suspend/fixtures/sleep-decisions.jsonl");
+    let mut s = scrubber(&[("ssid", &["Home"]), ("music", &["Canary Song Title"])]);
+    let path = "/data/system/platform/power-journal.jsonl";
+    let out = blob(&mut s, path, recorded.as_bytes());
+    assert_eq!(String::from_utf8(out).unwrap(), recorded);
+    assert!(s.counts.is_empty(), "{:?}", s.counts);
+}
