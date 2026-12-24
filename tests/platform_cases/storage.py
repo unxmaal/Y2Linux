@@ -370,7 +370,8 @@ INTERNAL_CASES = [
         **MOUNTED_INTERNAL, **MUSIC, SETUP: json.dumps(RECORD), '/data/system/internal-media-kept/Notes/b.txt': 'bbbbb',
         '/data/system/internal-media-kept/a.mp3': 'aaaa', '/run/reborn-splash/.keep': ''}}),
     ('internal-setup-resume-mkfs', ['internal-media', 'setup'], {'commands': [STOCK, ok(MKFS)], 'files': {
-        SETUP: json.dumps(RECORD)}}),
+        SETUP: json.dumps(RECORD), '/data/system/internal-media-kept/Notes/b.txt': 'bbbbb',
+        '/data/system/internal-media-kept/a.mp3': 'aaaa'}}),
     ('internal-setup-resume-changed', ['internal-media', 'setup'], {'commands': [
         ok(P8_BLKID, 'TYPE=vfat\nUUID=0000-0000')], 'files': {SETUP: json.dumps(RECORD)}}),
     ('internal-setup-resume-staging', ['internal-media', 'setup', '--automatic'], {'commands': [STOCK], 'files': {
