@@ -274,7 +274,8 @@ the Python emulation (`pyjson`, `pyops`, `Failure::Crash`, the dict/`json.loads`
 - **The critical path fails closed with one reason** (owner decision for Q4): a sleep receipt that does not read
   refuses as `suspend_receipt_unreadable` (the failure and the restore are still recorded, in a new receipt; the
   next request starts a new one), Reborn's sleep answer that is no JSON object as `reborn_sleep_answer_unreadable`,
-  a corrupted quarantine guard as `sleep_recovery_required`, a reset plan that does not read as
+  a corrupted quarantine guard as `sleep_recovery_required` (one attempt that another boot followed: a retry
+  after 4 h, then `sleep_retries_exhausted`), a reset plan that does not read as
   `reset_plan_unreadable` before anything moves, a reset record as `reset_record_unreadable`, Reborn's saved
   session as `invalid_saved_session`. The refusal reasons listed under the refactor above that named Python's
   messages (`record_unreadable: …`, dict/`int()` texts) are these now.

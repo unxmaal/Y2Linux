@@ -71,8 +71,10 @@ suspended them and re-initialise), matching the vendor, which restores only the 
   quarantines). A boot whose predecessor ended on `Y2_PM_INFRA_PDN_ENTRY` starts in retained mode.
 * `/sys/firmware/y2_infra/mode` = `powerdown|retained` (root); writing `powerdown` is the only way to clear a fallback.
   `state` and `diff` show the last restore; none of this is required for normal operation.
-* Product guard (`/data/system/platform/product-sleep-guard.json`) refuses automatic sleep after an unresolved
-  failure of the same image identity.
+* Product guard (`/data/system/platform/product-sleep-guard.json`) counts the unproven kernel attempts in a row of
+  one image identity, before each entry. `sleep_recovery_required` until the next try (1 h after the first failure,
+  4 h after the second; once another boot followed an attempt, an ordinary restart too, one retry in all, 4 h into a boot), then
+  `sleep_retries_exhausted`. A proven sleep, an owner trial or another image clears it.
 
 ## USB, Wi-Fi and the parent-device lifetime rule
 

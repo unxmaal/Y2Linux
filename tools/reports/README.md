@@ -13,6 +13,7 @@ maintainer downloads them with `fetch.py`, on the PC or on the home server. Desi
 | `new_upload_key.py` | Makes the build-wide upload key, once |
 | `fetch.py` | Downloads new reports from R2 (S3 API, standard library only) |
 | `summary.py` | A few lines per report: release, radio firmware, Wi-Fi/Bluetooth (and their switches), battery, storage, Reborn's startup failure (`--pending` for what REVIEWED.md lacks) |
+| `sleep_replay.py` | Judges the sleep decisions in a report's power journal again with this checkout's rules and names each that differs (needs cargo) |
 
 ## What the Worker checks
 

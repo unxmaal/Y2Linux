@@ -19,10 +19,9 @@ mod power_key;
 
 use super::{
     admission::{
-        admission, application_starting, battery_and_cable, failed_before_freeze, guard_record,
-        operation_state, retry_later, spm_state, SuspendStats,
+        self, application_starting, failed_before_freeze, retry_later, spm_state, SuspendStats,
     },
-    fail, int_literal,
+    fail, guard, int_literal,
     receipt::{self, record, wake_irqs, Receipt, Stage},
     request, E, INTERRUPTED,
 };
@@ -131,19 +130,9 @@ fn execute(root: &Root, fd: i32, pm: &mut dyn Pm) -> Result<i64, E> {
         Err(E::Refused(refusal)) => {
             run.result = 2;
             run.refusal = Some(refusal.clone());
-            match record(
-                root,
-                Stage::new("product_refused", Some(2)).reason(&refusal),
-            ) {
-                // No kernel call followed a rejected wake-count handshake. Only
-                // `wake_event_in_progress` is a Power/RTC wake; `wakeup_count_busy` is a kernel
-                // wakeup source that did not settle.
-                Ok(_) => {
-                    if refusal == "wake_event_in_progress" || refusal == "wakeup_count_busy" {
-                        run.restored_kernel = true;
-                    }
-                }
-                Err(error) => pending_error = Some(error),
+            let refused = Stage::new("product_refused", Some(2)).reason(&refusal);
+            if let Err(error) = record(root, refused) {
+                pending_error = Some(error);
             }
         }
         // Every other failure (an OS, value or runtime error, a record the helper cannot read) is
@@ -176,6 +165,8 @@ struct Run {
     radios_changed: bool,
     result: i64,
     pending: bool,
+    /// The unproven attempts before this sleep.
+    prior: Option<guard::Unproven>,
     attempted: bool,
     restored_kernel: bool,
     refusal: Option<String>,
@@ -185,12 +176,11 @@ impl Run {
     fn body(&mut self, root: &Root, pm: &mut dyn Pm) -> Result<(), E> {
         self.held = operation_locks(root)?;
         check()?;
-        admission(root)?;
-        battery_and_cable(root)?;
-        operation_state(root, false)?;
+        admission::helper(root)?;
+        self.prior = guard::unproven(root);
         let mut count = pm.wakeup_count(root)?;
         let mut previous_irqs = wake_irqs(root.read("/proc/interrupts").as_deref());
-        guard_record(root, true, false)?;
+        guard::preparing(root, self.prior.as_ref())?;
         self.pending = true;
         marker(root, pm, "HELPER_REQUEST")?;
         request::acknowledge_prepare(root).map_err(preparation_refused)?;
@@ -237,13 +227,12 @@ impl Run {
             let Some(current) = count.clone().filter(|c| is_decimal(c)) else {
                 return Err(E::refused("wakeup_count_unavailable"));
             };
-            battery_and_cable(root)?;
-            operation_state(root, true)?;
+            admission::entry(root)?;
             backoff::arm(root, pm, maintenance_wakes)?;
             record(root, Stage::new("syncing", Some(0)))?;
             service(root, &["/bin/sync"])?;
             record(root, Stage::new("kernel_suspend", Some(0)))?;
-            guard_record(root, true, true)?;
+            guard::entering(root, self.prior.as_ref())?;
             self.pending = true;
             if let Err(error) = pm.control(root, "/sys/power/wakeup_count", &format!("{current}\n"))
             {
@@ -264,8 +253,11 @@ impl Run {
             stale_counts = 0;
             self.enter_kernel(root, pm)?;
             // The read after the return completes the handshake; its count is not used (the next
-            // pass reads a fresh one).
-            pm.wakeup_count(root)?;
+            // pass reads a fresh one). A source still busy refuses it, and the return stands.
+            match pm.wakeup_count(root) {
+                Ok(_) | Err(E::Refused(_)) => {}
+                Err(error) => return Err(error),
+            }
             let value = record(root, Stage::new("kernel_resumed", Some(0)))?;
             self.restored_kernel = value.kernel_completed();
             if !self.restored_kernel {
@@ -414,9 +406,16 @@ impl Run {
         }
         // Clear whenever no kernel attempt is left unproven: a refusal, a proven kernel return,
         // or any failure before kernel entry (12 left result 1 pending here, refusing all sleep
-        // until a reflash).
-        if self.pending && (self.restored_kernel || !self.attempted) {
-            keep(&mut first, guard_record(root, false, false));
+        // until a reflash). Attempts of earlier sleeps are cleared only by a whole proven sleep.
+        if self.pending {
+            let settled = if self.attempted && !self.restored_kernel {
+                guard::start_wait(root)
+            } else if self.result == 0 {
+                guard::clear(root)
+            } else {
+                guard::undone(root, self.prior.as_ref())
+            };
+            keep(&mut first, settled);
         }
         first.map_or(Ok(()), Err)
     }

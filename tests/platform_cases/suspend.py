@@ -13,7 +13,8 @@ SLEEP = '/data/system/platform/suspend-last.json'
 GUARD = '/data/system/platform/product-sleep-guard.json'
 SPM = '/sys/bus/platform/devices/10006000.power-controller/state'
 # Wall clock readings in the receipts, journals and guard (inputs, not behaviour).
-VOLATILE = ('started', 'updated', 'wall_time', 'collector_cpu_seconds', 'not_before_ns')
+VOLATILE = ('started', 'updated', 'wall_time', 'collector_cpu_seconds', 'not_before_ns', 'now_ns',
+            'sample_age_ns')
 IDENTITY = {'build_id': None, 'build_git_commit': 'linux-commit', 'reborn_source_commit': 'reborn',
             'kernel': '6.18.0-fixture'}
 POLICY = json.dumps({'schema': 2, 'enabled': True, 'critical_uv': 3400000, 'low_uv': 3500000,

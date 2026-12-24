@@ -12,7 +12,8 @@ use super::{
 };
 use crate::commands::{
     suspend::{
-        admission::{admission, battery_and_cable, identity, operation_state, GUARD, RETRY},
+        admission::{gate, Section, RETRY},
+        guard::{identity, GUARD},
         receipt::{record, Stage, RECEIPT},
         request,
         test_support::{answer, ready, refusal, Reborn},
@@ -37,6 +38,21 @@ use y2p_core::{
     command::Outcome,
     Root,
 };
+
+#[path = "ladder_tests.rs"]
+mod ladder_tests;
+
+fn admission(root: &Root) -> Result<(), E> {
+    gate(root, "test", &[Section::Admission])
+}
+
+fn battery_and_cable(root: &Root) -> Result<(), E> {
+    gate(root, "test", &[Section::Battery])
+}
+
+fn operation_state(root: &Root, leases: bool) -> Result<(), E> {
+    gate(root, "test", &[Section::Operation { leases }])
+}
 
 fn os_error(errno: i32) -> io::Error {
     io::Error::from_raw_os_error(errno)
@@ -165,6 +181,7 @@ impl Tree {
 type Enter = Box<dyn FnMut() -> io::Result<()>>;
 type Pause = Box<dyn FnMut(f64) -> Result<(), E>>;
 type Control = Box<dyn FnMut(&Root, &str, &str) -> io::Result<()>>;
+type Count = Box<dyn FnMut() -> Result<(), E>>;
 type Respond = Box<dyn FnMut(&[&str]) -> Outcome + Send>;
 
 /// What the fake kernel does, set by a test between runs.
@@ -177,6 +194,8 @@ struct Hooks {
     /// Before each PM control write (device path, text): an error instead of the write (a sysfs
     /// store the kernel refuses leaves the file as it was).
     control: Option<Control>,
+    /// Before each read of the wakeup count: a refusal instead of it.
+    count: Option<Count>,
 }
 
 /// The kernel of one run: the hooks, the manual clock each pause moves on, the fixture files.
@@ -187,6 +206,9 @@ struct FakeKernel<'a> {
 
 impl Pm for FakeKernel<'_> {
     fn wakeup_count(&mut self, root: &Root) -> Result<Option<String>, E> {
+        if let Some(count) = self.hooks.borrow_mut().count.as_mut() {
+            count()?;
+        }
         Ok(root.read("/sys/power/wakeup_count"))
     }
 
@@ -1602,7 +1624,7 @@ fn errno(result: Result<(), E>) -> Option<i32> {
 
 #[test]
 fn busy_and_failed_store_never_retries_during_close() {
-    for code in [libc::EBUSY, libc::EAGAIN, libc::EIO] {
+    for code in [libc::EBUSY, libc::EAGAIN, libc::EIO, libc::EINTR] {
         let (outcome, _) = invoke(Err(os_error(code)));
         assert_eq!(errno(outcome), Some(code));
     }

@@ -63,6 +63,9 @@ impl Pm for Kernel {
     }
 }
 
+/// The file the sleep command goes to.
+const STATE: &str = "/sys/power/state";
+
 /// Issue one sysfs command; a buffered close can replay a rejected write.
 ///
 /// A buffered writer retries a failed flush during close; for PM that can suspend after EBUSY, yet
@@ -89,8 +92,9 @@ pub fn control_write(
     loop {
         let written = match store(&file, data) {
             Ok(written) => written,
-            Err(error) if error.raw_os_error() == Some(libc::EINTR) => {
-                // An interrupted write is retried unless the interruption was a SIGTERM/SIGINT.
+            Err(error) if error.raw_os_error() == Some(libc::EINTR) && name != STATE => {
+                // An interrupted write is retried unless the interruption was a SIGTERM/SIGINT. The
+                // sleep command never is: the kernel may have slept already.
                 check()?;
                 continue;
             }
@@ -121,7 +125,7 @@ pub(super) fn enter(root: &Root, pm: &mut dyn Pm) -> Result<(), E> {
 
 /// The blocking `mem` write: it returns once Linux has resumed (or refused).
 pub(super) fn kernel_sleep(root: &Root, pm: &mut dyn Pm) -> Result<(), E> {
-    let result = pm.control(root, "/sys/power/state", "mem\n");
+    let result = pm.control(root, STATE, "mem\n");
     if result.is_ok() {
         check()?;
     }

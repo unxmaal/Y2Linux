@@ -17,10 +17,14 @@
 pub mod admission;
 pub mod audit;
 pub mod diagnostics;
+pub mod guard;
 pub mod helper;
 pub mod journal;
 pub mod receipt;
+#[cfg(test)]
+mod replay_tests;
 pub mod request;
+pub mod rules;
 pub mod scripts;
 #[cfg(test)]
 mod test_support;
