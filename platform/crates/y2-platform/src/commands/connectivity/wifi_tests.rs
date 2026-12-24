@@ -810,3 +810,209 @@ fn a_seen_network_a_password_verdict_or_the_owners_disconnect_never_restart_wifi
             .any(|row| row["event"] == "wifi_restart"));
     }
 }
+
+// ---- hostile networks -------------------------------------------------------------------------
+
+/// What the player's command runner hands on when wpa_cli prints `text`.
+fn printed(text: &str) -> String {
+    let outcome = y2p_core::command::run(
+        &y2p_core::Root::new("/"),
+        &["/usr/bin/printf", "%s", text],
+        5.0,
+    );
+    outcome.output.expect("printf ran")
+}
+
+/// A player with this one saved network, in range and left idle: what the self-heal does.
+fn heals_only_network(name: &str) -> Option<&'static str> {
+    let steps = Steps::default();
+    let fixture = steps.attach(player());
+    let mut recovery = WifiRecovery::new(&fixture.root);
+    let value = look(json!({"association": "DISCONNECTED", "radio_present": true}));
+    let list = printed(&format!(
+        "network id / ssid / bssid / flags\n0\t{name}\tany\t\n"
+    ));
+    let scan = printed(&format!(
+        "{SCAN_HEADER}aa:bb:cc:dd:ee:02\t2412\t-50\t[ESS]\t\n\
+         aa:bb:cc:dd:ee:01\t2462\t-61\t[WPA2-PSK-CCMP][ESS]\t{name}\n"
+    ));
+    let answers = || {
+        vec![
+            wpa_answer(&["list_networks"], &list),
+            wpa_answer(&["scan_results"], &scan),
+            wpa_answer(&["select_network", "0"], "OK"),
+            wpa_answer(&["enable_network", "all"], "OK"),
+        ]
+    };
+    steps.run(answers(), || recovery.observe(&value, 100.0, None));
+    steps
+        .run(answers(), || recovery.observe(&value, 130.0, None))
+        .0
+}
+
+#[test]
+fn the_only_saved_network_is_selected_again_when_wifi_sits_idle() {
+    assert_eq!(heals_only_network("home-net"), Some("wifi_reselect"));
+}
+
+#[test]
+fn the_only_saved_network_unseen_for_long_switches_wifi_off_and_on() {
+    let mut wifi = Recovery::blind();
+    let scanning = look(json!({"association": "SCANNING", "radio_present": true}));
+    let list = printed("network id / ssid / bssid / flags\n0\thome-net\tany\t\n");
+    let scan = printed(&wifi.scan);
+    let answers = || {
+        vec![
+            wpa_answer(&["list_networks"], &list),
+            wpa_answer(&["scan_results"], &scan),
+        ]
+    };
+    wifi.observe(
+        &json!({"association": "SCANNING", "radio_present": true}),
+        100.0,
+        true,
+    );
+    wifi.not_found(6);
+    let (recovery, monitor) = (&mut wifi.recovery, &wifi.monitor);
+    let (action, _) = wifi.steps.run(answers(), || {
+        recovery.observe(&scanning, 170.0, Some(monitor))
+    });
+    assert_eq!(action, Some("wifi_restart"));
+}
+
+/// The restarts within `hours` of a player whose one saved network the scans never see, looking every
+/// 10 s with a scan each time; `value(now)` is the look.
+fn restarts(hours: u64, value: impl Fn(u64) -> Value) -> Vec<u64> {
+    let mut wifi = Recovery::blind();
+    let mut at = Vec::new();
+    for now in (0..hours * 3600).step_by(10) {
+        wifi.not_found(1);
+        if wifi.observe(&value(now), now as f64, true) == Some("wifi_restart") {
+            at.push(now);
+        }
+    }
+    at
+}
+
+#[test]
+fn a_network_that_is_not_there_does_not_switch_wifi_off_and_on_in_a_loop() {
+    let at = restarts(
+        24,
+        |_| json!({"association": "SCANNING", "radio_present": true}),
+    );
+    // The repair, then ten minutes, half an hour and from there two hours apart.
+    assert_eq!(at[..4], [60, 660, 2460, 9660], "{at:?}");
+    assert!(at.len() <= 14, "{at:?}");
+}
+
+#[test]
+fn wifi_in_use_is_never_switched_off_and_on() {
+    // Connected (a download, a stream), or bytes still flowing while the supplicant says otherwise.
+    for state in ["COMPLETED", "SCANNING", "DISCONNECTED"] {
+        let used = restarts(3, |now| {
+            json!({"association": state, "radio_present": true,
+                   "traffic_counters": {"rx_bytes": now * 40_000 + 1, "tx_bytes": now}})
+        });
+        assert_eq!(used, [0u64; 0], "{state}");
+    }
+    // A stream that loses its connection now and then for half a minute.
+    let drops = restarts(3, |now| {
+        let state = if now % 120 < 30 {
+            "SCANNING"
+        } else {
+            "COMPLETED"
+        };
+        json!({"association": state, "radio_present": true})
+    });
+    assert_eq!(drops, [0u64; 0]);
+}
+
+#[test]
+fn the_name_of_the_last_scan_row_may_end_in_spaces() {
+    assert_eq!(heals_only_network("My Phone  "), Some("wifi_reselect"));
+}
+
+/// Names as wpa_supplicant prints them (every byte that is not printable ASCII escaped).
+const NAMES: [&str; 6] = [
+    "Bob\\'s \\\"5G\\\" & $(reboot); `id`",
+    "\\xf0\\x9f\\x8e\\xb5\\xf0\\x9f\\x8e\\xb5",
+    "\\xff\\xfe\\x00\\t\\n\\r\\e",
+    " two  spaces",
+    "reason=WRONG_KEY id=9",
+    "12345678901234567890123456789012",
+];
+
+#[test]
+fn a_name_with_quotes_spaces_or_raw_bytes_is_selected_like_any_other() {
+    for name in NAMES {
+        let mut wifi = Recovery::new();
+        let list = format!("network id / ssid / bssid / flags\n0\t{name}\tany\t[TEMP-DISABLED]\n");
+        let scan = format!("{SCAN_HEADER}aa:bb:cc:dd:ee:01\t2462\t-61\t[ESS]\t{name}\n");
+        let answers = || {
+            vec![
+                wpa_answer(&["list_networks"], &list),
+                wpa_answer(&["scan_results"], &scan),
+                wpa_answer(&["select_network", "0"], "OK"),
+                wpa_answer(&["enable_network", "all"], "OK"),
+            ]
+        };
+        let value = look(json!({"association": "INACTIVE", "radio_present": true}));
+        let recovery = &mut wifi.recovery;
+        wifi.steps
+            .run(answers(), || recovery.observe(&value, 0.0, None));
+        let (action, calls) = wifi
+            .steps
+            .run(answers(), || recovery.observe(&value, 30.0, None));
+        assert_eq!(action, Some("wifi_reselect"), "{name}");
+        // The name itself never goes into a command.
+        assert!(
+            !calls.iter().any(|(argv, _)| argv.iter().any(|a| a == name)),
+            "{calls:?}"
+        );
+    }
+}
+
+#[test]
+fn supplicant_events_cut_short_or_senseless_leave_no_verdict() {
+    let mut wifi = Evidence::new();
+    for text in [
+        "",
+        "<",
+        "<3>",
+        "<3",
+        "<3>CTRL-EVENT-",
+        "<3>CTRL-EVENT-SSID-TEMP",
+        "<3>CTRL-EVENT-DISCONNECTED bssid=",
+        "<3>CTRL-EVENT-DISCONNECTED reason=99999999999999999999 locally_generated=",
+        "<3>CTRL-EVENT-ASSOC-REJECT status_code=-1",
+        "\u{fffd}\u{fffd}\0\0",
+    ] {
+        wifi.event(text);
+    }
+    assert!(wifi.record().is_none(), "{:?}", wifi.record());
+    wifi.event("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=99999999999999999999 reason=WRONG_KEY");
+    assert_eq!(wifi.record().unwrap()["error"], "handshake_failed");
+}
+
+#[test]
+fn a_damaged_failure_record_never_hides_the_next_wrong_password() {
+    let wrong = "<3>CTRL-EVENT-SSID-TEMP-DISABLED id=3 ssid=\"x\" reason=WRONG_KEY";
+    for damaged in [
+        "",
+        "{",
+        "[]",
+        "null",
+        r#"{"wrong_key":7,"credential":"x","failures":-1,"scan":[]}"#,
+        r#"{"wrong_key":{"count":"2","network_id":{}},"error":5}"#,
+    ] {
+        let mut wifi = Evidence::new();
+        wifi.fixture.put("/run/y2/wifi-failure.json", damaged);
+        wifi.event(wrong);
+        wifi.event(wrong);
+        assert_eq!(
+            wifi.record().unwrap()["credential"]["network_id"],
+            3,
+            "{damaged}"
+        );
+    }
+}

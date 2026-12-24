@@ -73,6 +73,11 @@ impl Ladder {
         None
     }
 
+    /// Show a step that spends no budget.
+    pub fn show(&mut self, rung: Rung, now: Instant) {
+        self.last = Some((rung, now));
+    }
+
     /// The step shown as running (the last one, for a while after it was taken).
     pub fn current(&self, now: Instant) -> Option<&'static str> {
         self.last

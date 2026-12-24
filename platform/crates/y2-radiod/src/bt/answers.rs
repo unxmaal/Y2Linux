@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
     bus::{Answer, Call, Kind},
-    links, Controller,
+    links, pace, Controller,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use y2p_contract::radiod::Scan;
 
 impl Controller {
@@ -66,7 +66,7 @@ impl Controller {
             Err(_) => {
                 self.power.failures += 1;
                 self.power.next =
-                    Instant::now() + Duration::from_secs(5 * u64::from(self.power.failures));
+                    pace::now() + Duration::from_secs(5 * u64::from(self.power.failures));
                 if on && self.power.failures >= 3 {
                     self.power.failures = 0;
                     self.recover(super::ladder::Rung::BluezRestart, None);
@@ -76,7 +76,7 @@ impl Controller {
     }
 
     fn connect_answer(&mut self, address: &str, answer: Answer) {
-        let now = Instant::now();
+        let now = pace::now();
         let error = match answer {
             Ok(()) => {
                 let record = self.record(address);
@@ -143,8 +143,10 @@ impl Controller {
         };
         let result = result.and_then(|()| self.trust(address));
         self.close_pairing_window();
+        let ended = self.pairing.ended.take().as_deref() == Some(address);
         match result {
             Ok(()) => self.use_paired(address),
+            Err(_) if ended => {}
             Err(message) => {
                 self.cancel_pairing(address);
                 self.fail("pair_failed", &message, Some(address));
@@ -182,6 +184,23 @@ impl Controller {
         bus.set_now((&owner, &path, "org.bluez.Device1", "Trusted"), true)
     }
 
+    /// The owner ends the pairing this player started (with this device, if one is given): whether
+    /// there was one.
+    pub(super) fn end_own_pairing(&mut self, address: Option<&str>) -> bool {
+        let pairing = self.bus.as_ref().and_then(|bus| {
+            bus.calls.values().find_map(|call| match &call.kind {
+                Kind::Pair(a) if address.is_none_or(|wanted| wanted == a) => Some(a.clone()),
+                _ => None,
+            })
+        });
+        let Some(address) = pairing else {
+            return false;
+        };
+        self.cancel_pairing(&address);
+        self.pairing.ended = Some(address);
+        true
+    }
+
     fn cancel_pairing(&mut self, address: &str) {
         let (Some(owner), Some(path)) = (
             self.world.bluez.clone(),
@@ -202,6 +221,7 @@ impl Controller {
 
     fn discovery_answer(&mut self, on: bool, answer: Answer) {
         let Err((name, _)) = answer else {
+            self.searched = on;
             return;
         };
         // Already discovering, or an answer later than our wait while the adapter discovers: both

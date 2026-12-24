@@ -2,20 +2,24 @@
 //! toward what the owner wants: the adapter's power, a sleep's power-down, the headset to keep
 //! connected and every connected headset's stream. Stuck steps go to the recovery ladder.
 // SPDX-License-Identifier: GPL-2.0-only
-use super::{bus::Kind, ladder::Rung, links, world, Controller, Sleep};
+use super::{bus::Kind, ladder::Rung, links, pace, world, Controller, Sleep};
 use std::time::{Duration, Instant};
 use y2p_contract::radiod::{Ended, Reply};
 
 const POWER_ON_DEADLINE: Duration = Duration::from_secs(100);
 const POWER_OFF_DEADLINE: Duration = Duration::from_secs(15);
+/// After a look BlueZ did not answer the next one comes this much later (twice that after two).
+const MISSED_LOOK: Duration = Duration::from_secs(2);
 
 impl Controller {
     /// Read the world again when a signal said something changed (and once a minute regardless).
     pub(super) fn observe(&mut self, now: Instant) {
-        if !self.dirty && now < self.observed_at + Duration::from_secs(60) {
+        let again = self.look_again.is_some_and(|at| at <= now);
+        if !self.dirty && !again && now < self.observed_at + Duration::from_secs(60) {
             return;
         }
         self.dirty = false;
+        self.look_again = None;
         self.observed_at = now;
         let Some(bus) = &self.bus else {
             return;
@@ -23,12 +27,15 @@ impl Controller {
         match world::observe(&bus.channel, &mut self.generations) {
             Ok(mut new) => {
                 self.observe_misses = 0;
+                self.end_orphans(&new);
                 self.playing_only_with_a_lease(&mut new);
                 let old = std::mem::replace(&mut self.world, new);
                 self.transitions(&old, now);
             }
             Err(error) => {
                 self.observe_misses += 1;
+                // What the signal told of is still unseen.
+                self.look_again = Some(pace::now() + MISSED_LOOK * self.observe_misses);
                 self.journal.event(
                     "observe_missed",
                     serde_json::json!({"error": error, "misses": self.observe_misses}),
@@ -56,6 +63,18 @@ impl Controller {
                 pcm.running = Some(false);
             }
         }
+    }
+
+    /// The streams of a player that ended: gone once BlueALSA no longer runs them.
+    fn end_orphans(&mut self, world: &world::World) {
+        let (streams, orphans) = (&mut self.streams, &mut self.orphans);
+        orphans.retain(|address| {
+            let running = world.running(address);
+            if !running {
+                streams.remove(address);
+            }
+            running
+        });
     }
 
     /// What started and ended between two looks.
@@ -109,8 +128,14 @@ impl Controller {
         self.journal
             .event("peer_connected", serde_json::json!({"audio": dev.audio}));
         self.fast_packet_types(dev);
-        // A trusted headset that connects becomes the one to reconnect (as y2-bt-reconnect did).
-        if dev.reconnectable() && self.desired.preferred.as_deref() != Some(dev.address.as_str()) {
+        self.prefer(dev);
+    }
+
+    /// A trusted headset that connects becomes the one to reconnect (as y2-bt-reconnect did), unless
+    /// it connects only when asked.
+    pub(super) fn prefer(&mut self, dev: &world::Dev) {
+        let known = self.desired.preferred.as_deref() == Some(dev.address.as_str());
+        if dev.reconnectable() && !known && self.desired.auto_connect(&dev.address) {
             self.desired.preferred = Some(dev.address.clone());
             self.desired.save_preferred(&self.root);
         }
@@ -156,12 +181,16 @@ impl Controller {
             Ended::Unknown
         });
         let record = self.record(&dev.address);
-        let lasted = record.connected_since.map(|since| since.elapsed());
-        record.quick_drops = if links::quick_drop(lasted, ended) {
-            record.quick_drops + 1
-        } else {
-            0
+        let lasted = record
+            .connected_since
+            .map(|since| pace::now().saturating_duration_since(since));
+        record.quick_drops = match lasted {
+            // Cancelled half connected: counted then.
+            None => record.quick_drops,
+            _ if links::quick_drop(lasted, ended) => record.quick_drops + 1,
+            _ => 0,
         };
+        record.cancels = 0;
         let drops = record.quick_drops;
         record.ended = Some(ended);
         record.connected_since = None;
@@ -169,6 +198,7 @@ impl Controller {
         record.profile_asked = false;
         self.codec.ended(&dev.address);
         self.streams.remove(&dev.address);
+        self.orphans.remove(&dev.address);
         if self.target().as_deref() != Some(dev.address.as_str()) || !self.world.powered() {
             return;
         }
@@ -205,28 +235,37 @@ impl Controller {
                 .is_some_and(|d| d.connected && d.audio && !self.world.set_up(d));
             record.unset_since = unset.then(|| record.unset_since.unwrap_or(now));
         }
-        let stuck: Vec<String> = self
-            .records
-            .iter()
-            .filter(|(address, record)| {
-                let dev = self.world.devices.get(*address);
-                let waiting = record.in_progress
-                    && record
-                        .connecting
-                        .is_some_and(|at| now.duration_since(at) >= links::STUCK)
-                    && !dev.is_some_and(|d| d.connected);
-                let changing = self
-                    .in_flight(|k| matches!(k, Kind::Select { address: a, .. } if a == *address));
-                let half = !changing
-                    && record
-                        .unset_since
-                        .is_some_and(|at| now.duration_since(at) >= links::HALF_CONNECTED);
-                waiting || half
+        let stuck = |address: &String, record: &super::Record| {
+            record.in_progress
+                && (record.connecting).is_some_and(|at| now.duration_since(at) >= links::STUCK)
+                && !(self.world.devices.get(address)).is_some_and(|d| d.connected)
+        };
+        // Not while its codec changes or its link is being ended already.
+        let busy = |address: &String| {
+            self.in_flight(|k| match k {
+                Kind::Select { address: a, .. } | Kind::Cancel(a) | Kind::Disconnect(a) => {
+                    a == address
+                }
+                _ => false,
             })
-            .map(|(address, _)| address.clone())
-            .collect();
-        for address in stuck {
+        };
+        let half = |address: &String, record: &super::Record| {
+            (record.unset_since).is_some_and(|at| now.duration_since(at) >= links::HALF_CONNECTED)
+                && !busy(address)
+        };
+        let (mut pages, mut halves) = (Vec::new(), Vec::new());
+        for (address, record) in &self.records {
+            if stuck(address, record) {
+                pages.push(address.clone());
+            } else if half(address, record) {
+                halves.push(address.clone());
+            }
+        }
+        for address in pages {
             self.cancel_connect(&address);
+        }
+        for address in halves {
+            self.cancel_half(&address);
         }
     }
 
@@ -240,7 +279,7 @@ impl Controller {
         if !self.world.powered() || !matches!(self.sleep, Sleep::Awake) {
             return;
         }
-        self.reconcile_discovery();
+        self.reconcile_discovery(now);
         self.repair_found(now);
         self.adopt_welcomed();
         self.reconcile_target(now);
@@ -302,12 +341,15 @@ impl Controller {
 
     /// A scan asked for while the adapter was off starts once it is on; the player is visible to
     /// other devices from then on (`show_to_others`).
-    fn reconcile_discovery(&mut self) {
+    fn reconcile_discovery(&mut self, now: Instant) {
+        self.end_unwanted_search(now);
         let start = self.discovery.as_ref().is_some_and(|d| !d.started);
         if start && !self.in_flight(|k| matches!(k, Kind::Discovery(_))) {
             if let Some(discovery) = self.discovery.as_mut() {
                 discovery.started = true;
             }
+            self.searched = true;
+            self.search_end = now;
             self.discovery_call(true);
             self.show_to_others();
         }
@@ -447,7 +489,7 @@ impl Controller {
         } else {
             Rung::CancelPage
         };
-        let now = Instant::now();
+        let now = pace::now();
         let more = record
             .episode
             .as_mut()
@@ -457,6 +499,27 @@ impl Controller {
             record.episode = None;
         }
         self.recover(wanted, Some(address));
+    }
+
+    /// A link that is up without its services is ended and counts as a quick drop, so a headset that
+    /// never sets up is given up; the adapter, which other devices use, stays on unless BlueZ does
+    /// not end the link either.
+    fn cancel_half(&mut self, address: &str) {
+        let record = self.record(address);
+        record.unset_since = None;
+        record.connected_since = None;
+        record.quick_drops += 1;
+        record.cancels += 1;
+        if record.cancels >= links::QUICK_DROPS {
+            self.recover(Rung::PowerCycle, Some(address));
+            return;
+        }
+        let step = Rung::CancelPage;
+        self.journal
+            .event("recovery", serde_json::json!({"step": step.name()}));
+        self.ladder.show(step, pace::now());
+        self.disconnect(address, Kind::Cancel(address.to_owned()));
+        self.dirty = true;
     }
 
     /// Ask BlueZ to end a link.
@@ -480,7 +543,7 @@ impl Controller {
 
     /// Take a recovery step for a problem that calls for `wanted` first; which one ran.
     pub(super) fn recover(&mut self, wanted: Rung, address: Option<&str>) -> Option<Rung> {
-        let now = Instant::now();
+        let now = pace::now();
         let Some(rung) = self.ladder.choose(wanted, now) else {
             self.fail(
                 "bluetooth_recovery_exhausted",

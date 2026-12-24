@@ -81,7 +81,10 @@ pub fn scan_evidence(root: &Root) -> ScanEvidence {
     };
     let hits: Vec<&Vec<String>> = found
         .iter()
-        .filter(|row| row.len() >= 5 && names.contains(&row[4].as_str()))
+        .filter(|row| {
+            // The runner strips the answer: the last name lost its spaces.
+            row.len() >= 5 && (names.iter()).any(|n| *n == row[4] || n.trim_end() == row[4])
+        })
         .collect();
     result.saved_seen = Some(!hits.is_empty());
     if !hits.is_empty() {
@@ -117,7 +120,11 @@ pub fn scan_evidence(root: &Root) -> ScanEvidence {
         }
         let ids: Vec<&String> = saved_rows
             .iter()
-            .filter(|row| row.len() >= 2 && row[1] == best[4] && digits(&row[0]))
+            .filter(|row| {
+                row.len() >= 2
+                    && (row[1] == best[4] || row[1].trim_end() == best[4])
+                    && digits(&row[0])
+            })
             .map(|row| &row[0])
             .collect();
         let mut managements: Vec<String> = Vec::new();

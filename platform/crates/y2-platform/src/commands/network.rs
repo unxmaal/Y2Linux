@@ -203,12 +203,17 @@ struct Published {
 }
 
 impl Published {
-    /// Whether this is the Authenticated lease of this boot and epoch with the same address, prefix,
-    /// routes and DNS servers: what wlan0 and resolv.conf already carry.
-    fn same(&self, root: &Root, epoch: &str, address: &str, lease: &Lease) -> bool {
+    /// Whether this is an Authenticated lease of this boot and epoch.
+    fn stands(&self, root: &Root, epoch: &str) -> bool {
         self.state.as_deref() == Some("Authenticated")
             && self.epoch.as_deref() == Some(epoch)
             && self.boot_id == root.boot_id()
+    }
+
+    /// Whether this is the Authenticated lease of this boot and epoch with the same address, prefix,
+    /// routes and DNS servers: what wlan0 and resolv.conf already carry.
+    fn same(&self, root: &Root, epoch: &str, address: &str, lease: &Lease) -> bool {
+        self.stands(root, epoch)
             && self.address.as_deref() == Some(address)
             && self.prefix_length == Some(u64::from(lease.prefix_length))
             && self.routes.as_ref() == Some(&lease.routes)
@@ -285,9 +290,7 @@ fn renews(
         .take(3)
         .map(|s| ipv4(s).ok().map(dotted))
         .collect();
-    previous.state.as_deref() == Some("Authenticated")
-        && previous.epoch.as_deref() == Some(epoch)
-        && previous.boot_id == root.boot_id()
+    previous.stands(root, epoch)
         && address.is_some()
         && previous.address == address
         && servers.is_some()
@@ -323,6 +326,26 @@ fn routes(var: &dyn Fn(&str) -> Option<String>) -> Result<Vec<(String, String)>,
         .chunks(2)
         .map(|pair| Ok((network(pair[0])?, dotted(ipv4(pair[1])?))))
         .collect()
+}
+
+/// The address and lease udhcpc's environment offers, or why wlan0 cannot carry it.
+fn offer(var: &dyn Fn(&str) -> Option<String>) -> Result<(String, Lease), Failure> {
+    let address = ipv4(&var("ip").unwrap_or_default())?;
+    let prefix_length = interface(&format!(
+        "{}/{}",
+        dotted(address),
+        var("subnet").unwrap_or_default()
+    ))?;
+    if address == [0, 0, 0, 0] || (224..=239).contains(&address[0]) || address[0] == 127 {
+        return Err(Failure::value("invalid_dhcp_address"));
+    }
+    let lease = Lease {
+        dns_servers: addresses(var, "dns")?,
+        lease_seconds: var("lease"),
+        prefix_length,
+        routes: routes(var)?,
+    };
+    Ok((dotted(address), lease))
 }
 
 /// The `ip` commands that put a lease on wlan0: whatever the interface had goes first.
@@ -362,6 +385,21 @@ pub fn dhcp_event(root: &Root, event: &str) -> Outcome {
     // A renew of the same lease keeps its DNS result: deleting it showed dns_unavailable until the
     // next probe, up to 300 s later. The reader still checks epoch, address and freshness.
     let previous: Published = record::read(root.json_object("/run/y2/dhcp.json"));
+    let offered = matches!(event, "bound" | "renew")
+        .then(|| offer(&var))
+        .transpose();
+    if offered.is_err() {
+        // A senseless renew leaves the lease wlan0 carries; anything else ends the wait for one.
+        if !(event == "renew" && previous.stands(root, &epoch)) {
+            unlink_missing_ok(&runtime.join("dns.json"))?;
+            publish(
+                root,
+                "dhcp",
+                &Dhcp::failed(&epoch, "lease_configuration_failed"),
+            )?;
+        }
+    }
+    let offered = offered?;
     if !(event == "renew" && renews(root, &previous, &epoch, &var)) {
         unlink_missing_ok(&runtime.join("dns.json"))?;
     }
@@ -378,27 +416,12 @@ pub fn dhcp_event(root: &Root, event: &str) -> Outcome {
             }
         }
         "bound" | "renew" => {
-            let address = ipv4(&var("ip").unwrap_or_default())?;
-            let length = interface(&format!(
-                "{}/{}",
-                dotted(address),
-                var("subnet").unwrap_or_default()
-            ))?;
-            if address == [0, 0, 0, 0] || (224..=239).contains(&address[0]) || address[0] == 127 {
-                return Err(Failure::value("invalid_dhcp_address"));
-            }
-            let lease = Lease {
-                dns_servers: addresses(&var, "dns")?,
-                lease_seconds: var("lease"),
-                prefix_length: length,
-                routes: routes(&var)?,
-            };
-            let address = dotted(address);
+            let (address, lease) = offered.ok_or_else(|| Failure::value("unknown_dhcp_event"))?;
             // Owner decision (2026-10-29): udhcpc renews at half the lease time; a renew of the
             // lease wlan0 already carries changes nothing (flushing and adding it again cut the
             // link for a moment each time). Anything else is configured from scratch.
             if !(event == "renew" && previous.same(root, &epoch, &address, &lease)) {
-                let interface = format!("{address}/{length}");
+                let interface = format!("{address}/{}", lease.prefix_length);
                 for argv in configuration(&interface, &lease.routes) {
                     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
                     if !command::run(root, &argv, command::TIMEOUT).ok {

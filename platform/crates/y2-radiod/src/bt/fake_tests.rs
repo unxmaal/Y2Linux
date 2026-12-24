@@ -4,6 +4,8 @@
 //! remote end, the owner's own disconnect, a codec the headphones refuse, a stream that never came,
 //! a codec change that ends the link (#94), a car that pairs from its own side (#116); and the
 //! owner's name for the player (Y2Reborn #217).
+mod hostile;
+
 use super::*;
 use crate::arbiter::Event;
 use dbus::{
@@ -41,6 +43,8 @@ struct Fake {
     codec: String,
     /// The first ConnectProfile answers InProgress (a page racing the headset, F65).
     in_progress_first: bool,
+    /// Every ConnectProfile answers InProgress and no link comes.
+    always_in_progress: bool,
     /// Every ConnectProfile answers "Host is down" (headphones switched off).
     host_down: bool,
     /// The headphones offer AAC too, and refuse it when selected.
@@ -91,6 +95,32 @@ struct Fake {
     /// RemoveDevice and Pair calls the fake got.
     removes: u32,
     pairs: u32,
+    /// Every Powered write, and every StartDiscovery (true) and StopDiscovery (false).
+    powers: Vec<bool>,
+    discoveries: Vec<bool>,
+    discovering: bool,
+    /// StartDiscovery is answered this late (the shared radio is busy).
+    discovery_takes: Duration,
+    /// Pair and ConnectProfile stay unanswered while set.
+    pair_waits: bool,
+    page_waits: bool,
+    /// CancelPairing calls the fake got.
+    pair_cancels: u32,
+    /// A Disconnect ends the link this late (BlueZ closes the profiles first).
+    disconnect_takes: Duration,
+    /// Every link stays without services.
+    never_resolves: bool,
+    /// Other devices nearby, listed by their addresses.
+    crowd: u8,
+    /// Not listed at all; a removed device goes there while `vanishes`.
+    hidden: bool,
+    vanishes: bool,
+    /// The next look at the devices is answered this late.
+    look_takes: Duration,
+    /// BlueZ hangs: it shows its objects to nobody.
+    deaf: bool,
+    /// BlueALSA runs the stream.
+    running: bool,
 }
 
 /// main.conf's `Name`.
@@ -111,7 +141,7 @@ type Objects = HashMap<DbusPath<'static>, HashMap<String, PropMap>>;
 fn bluez_objects(fake: &Fake) -> Objects {
     let mut adapter = PropMap::new();
     adapter.insert("Powered".into(), variant(fake.powered));
-    adapter.insert("Discovering".into(), variant(false));
+    adapter.insert("Discovering".into(), variant(fake.discovering));
     adapter.insert("Alias".into(), variant(fake.alias()));
     let mut device = PropMap::new();
     device.insert("Address".into(), variant(ADDRESS.to_string()));
@@ -124,7 +154,7 @@ fn bluez_objects(fake: &Fake) -> Objects {
     device.insert("Connected".into(), variant(fake.connected));
     device.insert(
         "ServicesResolved".into(),
-        variant(fake.connected && !fake.arrived),
+        variant(fake.connected && !fake.arrived && !fake.never_resolves),
     );
     device.insert(
         "UUIDs".into(),
@@ -135,10 +165,21 @@ fn bluez_objects(fake: &Fake) -> Objects {
         DbusPath::from(ADAPTER),
         HashMap::from([("org.bluez.Adapter1".to_string(), adapter)]),
     );
-    objects.insert(
-        DbusPath::from(DEVICE),
-        HashMap::from([("org.bluez.Device1".to_string(), device)]),
-    );
+    if !fake.hidden {
+        objects.insert(
+            DbusPath::from(DEVICE),
+            HashMap::from([("org.bluez.Device1".to_string(), device)]),
+        );
+    }
+    for n in 0..fake.crowd {
+        let mut other = PropMap::new();
+        other.insert("Address".into(), variant(format!("00:00:00:00:00:{n:02X}")));
+        other.insert("Alias".into(), variant(format!("00-00-00-00-00-{n:02X}")));
+        objects.insert(
+            DbusPath::from(format!("{ADAPTER}/dev_00_00_00_00_00_{n:02X}")),
+            HashMap::from([("org.bluez.Device1".to_string(), other)]),
+        );
+    }
     if fake.connected && fake.transport_volume {
         let mut transport = PropMap::new();
         transport.insert("Device".into(), variant(DbusPath::from(DEVICE)));
@@ -154,7 +195,7 @@ fn bluez_objects(fake: &Fake) -> Objects {
 
 fn bluealsa_objects(fake: &Fake) -> Objects {
     let mut objects = Objects::new();
-    let gap = fake.gap_until.is_some_and(|at| Instant::now() < at);
+    let gap = fake.gap_until.is_some_and(|at| pace::now() < at);
     if fake.connected && !fake.no_pcm && !gap {
         let mut pcm = PropMap::new();
         pcm.insert("Device".into(), variant(DbusPath::from(DEVICE)));
@@ -164,7 +205,7 @@ fn bluealsa_objects(fake: &Fake) -> Objects {
         pcm.insert("Format".into(), variant(0x8210u16));
         pcm.insert("Rate".into(), variant(44_100u32));
         pcm.insert("Channels".into(), variant(2u8));
-        pcm.insert("Running".into(), variant(false));
+        pcm.insert("Running".into(), variant(fake.running));
         pcm.insert("Sequence".into(), variant(fake.connects));
         objects.insert(
             DbusPath::from(PCM),
@@ -229,6 +270,7 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
             match name.as_str() {
                 "Powered" => {
                     fake.powered = on;
+                    fake.powers.push(on);
                     if !on {
                         fake.connected = false;
                     }
@@ -272,7 +314,7 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
         }
         "ConnectProfile" => {
             fake.connects += 1;
-            if fake.in_progress_first && fake.connects == 1 {
+            if fake.always_in_progress || fake.in_progress_first && fake.connects == 1 {
                 return message.error(&"org.bluez.Error.InProgress".into(), c"In Progress");
             }
             if fake.host_down {
@@ -280,7 +322,7 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
             }
             fake.connected = true;
             fake.arrived = false;
-            fake.connected_at = Some(Instant::now());
+            fake.connected_at = Some(pace::now());
             if !fake.negotiates.is_empty() {
                 fake.codec = fake.negotiates.clone();
             }
@@ -294,7 +336,19 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
             fake.paired = false;
             fake.trusted = false;
             fake.connected = false;
+            fake.hidden = fake.vanishes;
             let _ = connection.send(changed(DEVICE, "org.bluez.Device1"));
+            message.method_return()
+        }
+        "StartDiscovery" => {
+            fake.discovering = true;
+            let _ = connection.send(changed(ADAPTER, "org.bluez.Adapter1"));
+            message.method_return()
+        }
+        "StopDiscovery" => {
+            fake.discoveries.push(false);
+            fake.discovering = false;
+            let _ = connection.send(changed(ADAPTER, "org.bluez.Adapter1"));
             message.method_return()
         }
         "Pair" => {
@@ -327,7 +381,9 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
         "SelectCodec" => {
             let codec: String = message.read1().expect("codec");
             fake.selects.push(codec.clone());
-            let after = fake.connected_at.map_or(Duration::MAX, |at| at.elapsed());
+            let after = fake.connected_at.map_or(Duration::MAX, |at| {
+                pace::now().saturating_duration_since(at)
+            });
             fake.select_after.push(after);
             if fake.breaks > 0 || after < fake.fragile_for {
                 fake.breaks = fake.breaks.saturating_sub(1);
@@ -351,7 +407,7 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
             }
             fake.codec = codec;
             if !fake.select_gap.is_zero() {
-                fake.gap_until = Some(Instant::now() + fake.select_gap);
+                fake.gap_until = Some(pace::now() + fake.select_gap);
                 let _ = connection.send(pcm_event(false));
             }
             message.method_return()
@@ -366,6 +422,8 @@ enum Control {
     Drop(&'static str),
     /// The headphones connect by themselves.
     Arrive,
+    /// Something changed (as set in the fake).
+    Changed,
     /// A car pairs from its side: BlueZ asks the agent to confirm its number.
     Pair,
     /// BlueZ bonded the car.
@@ -398,6 +456,7 @@ fn act(fake: &Arc<Mutex<Fake>>, control: Control, connection: &Connection) {
             let _ = connection.send(question);
             return;
         }
+        Control::Changed => {}
         Control::Bond => fake.lock().expect("fake").paired = true,
         Control::Authorize(bus) => {
             let (fake, agent) = (fake.clone(), agent());
@@ -499,6 +558,16 @@ impl Harness {
 
     /// The owner chose this codec before the player started.
     fn choosing(name: &str, fake: Fake, preference: &str) -> Option<Harness> {
+        Harness::prepared(name, fake, preference, |_| {})
+    }
+
+    /// As `choosing`, with the owner's files changed before the player starts.
+    fn prepared(
+        name: &str,
+        fake: Fake,
+        preference: &str,
+        prepare: impl FnOnce(&std::path::Path),
+    ) -> Option<Harness> {
         let bus = private_bus()?;
         if let Ok(mut test_bus) = super::bus::TEST_BUS.lock() {
             *test_bus = Some(bus.address.clone());
@@ -537,6 +606,7 @@ impl Harness {
             format!(r#"{{"schema":1,"codecs":{{"SBC":{approved},"AAC":{approved}}}}}"#),
         )
         .ok()?;
+        prepare(&dir);
         let root = Root::new(&dir);
         let (sender, events) = mpsc::channel();
         let journal = crate::journal::Journal::new(&root);
@@ -550,13 +620,13 @@ impl Harness {
             events,
             handle,
             dir,
-            started: Instant::now(),
+            started: pace::now(),
         })
     }
 
     /// The first published state that satisfies `wanted`, within `within`.
     fn until(&self, within: Duration, wanted: impl Fn(&Bluetooth) -> bool) -> Option<Bluetooth> {
-        let end = Instant::now() + within;
+        let end = Instant::now() + patience(within);
         while Instant::now() < end {
             match self
                 .events
@@ -576,14 +646,20 @@ impl Harness {
 
     /// Ask the controller and read its answer.
     fn ask(&self, request: Request) -> String {
+        self.ask_as(request).0
+    }
+
+    /// The answer, and the id of the client that asked.
+    fn ask_as(&self, request: Request) -> (String, u64) {
         let (client, peer) = std::os::unix::net::UnixStream::pair().expect("pair");
-        self.handle
-            .send(request, crate::server::Client::for_tests(client));
+        let client = crate::server::Client::for_tests(client);
+        let id = client.id;
+        self.handle.send(request, client);
         let mut answer = String::new();
         peer.set_read_timeout(Some(Duration::from_secs(16)))
             .expect("timeout");
         let _ = BufReader::new(peer).read_line(&mut answer);
-        answer
+        (answer, id)
     }
 
     fn fake(&self) -> Fake {
@@ -618,9 +694,14 @@ fn serve(
             .expect("name");
     }
     let answering = fake.clone();
+    let late: hostile::Late = Arc::default();
+    let holding = late.clone();
     connection.start_receive(
         MatchRule::new_method_call(),
         Box::new(move |message, connection| {
+            let Some(message) = hostile::hold(&answering, &holding, message, connection) else {
+                return true;
+            };
             let reply = answer(&answering, &message, connection);
             let _ = connection.send(reply);
             true
@@ -628,13 +709,14 @@ fn serve(
     );
     let _ = ready.send(());
     while !stop.load(Ordering::Acquire) {
-        let _ = connection.process(Duration::from_millis(50));
+        let _ = connection.process(pace::real(Duration::from_millis(50)));
         while let Ok(control) = controls.try_recv() {
             act(&fake, control, &connection);
         }
+        hostile::release(&fake, &late, &connection);
         // The stream is back after a change: BlueALSA announces it.
         let mut state = fake.lock().expect("fake");
-        if state.gap_until.is_some_and(|at| Instant::now() >= at) {
+        if state.gap_until.is_some_and(|at| pace::now() >= at) {
             state.gap_until = None;
             let _ = connection.send(pcm_event(true));
         }
@@ -659,6 +741,20 @@ fn cpu_ticks() -> u64 {
 
 const LONG: Duration = Duration::from_secs(40);
 
+/// Let this much of the controller's time pass (`pace`).
+fn pass(time: Duration) {
+    std::thread::sleep(pace::real(time));
+}
+
+fn since(at: Instant) -> Duration {
+    pace::now().saturating_duration_since(at)
+}
+
+/// How long to really wait for something due within `within`: a busy host gets a second more.
+fn patience(within: Duration) -> Duration {
+    pace::real(within) + Duration::from_secs(1)
+}
+
 /// F65/#92: power on, the adoption window, a page meeting InProgress is cancelled and retried, the
 /// stream becomes Ready, the controller then idles, and a sleep takes the adapter down.
 fn power_on_adoption_in_progress_and_sleep() {
@@ -674,7 +770,7 @@ fn power_on_adoption_in_progress_and_sleep() {
     let ready = h.link(LONG, Link::Ready).expect("headset ready");
     assert!(ready.powered && ready.bluealsa);
     assert!(
-        h.started.elapsed() >= links::ADOPTION,
+        since(h.started) >= links::ADOPTION,
         "no page before adoption"
     );
     assert!(h.fake().connects >= 2, "InProgress was retried");
@@ -711,7 +807,7 @@ fn switched_off_parks_then_returns_by_itself() {
     h.link(LONG, Link::Parked).expect("parked");
     let tries = h.fake().connects;
     assert_eq!(tries, 3, "three tries for a power-on");
-    std::thread::sleep(Duration::from_secs(3));
+    pass(Duration::from_secs(3));
     assert_eq!(h.fake().connects, tries, "no paging while parked");
     let _ = h.control.send(Control::Arrive);
     let back = h
@@ -720,7 +816,7 @@ fn switched_off_parks_then_returns_by_itself() {
     let codec = back.codec.expect("codec decision");
     assert!(codec.eligibility["SBC"].mutually_usable, "{codec:?}");
     assert_eq!(codec.state, "Settled");
-    std::thread::sleep(links::HALF_CONNECTED + Duration::from_secs(1));
+    pass(links::HALF_CONNECTED + Duration::from_secs(1));
     let after = h.fake();
     assert!(
         after.connected,
@@ -755,7 +851,7 @@ fn remote_end_one_look_and_owners_disconnect_none() {
     })
     .expect("owner's end");
     let tries = h.fake().connects;
-    std::thread::sleep(Duration::from_secs(6));
+    pass(Duration::from_secs(6));
     assert_eq!(
         h.fake().connects,
         tries,
@@ -841,7 +937,7 @@ fn a_change_that_ends_the_link_is_not_repeated() {
         })
         .expect("back and ready");
     assert_eq!(back.pcms[0].codec.as_deref(), Some("AAC"));
-    std::thread::sleep(settle::SWITCH_QUIET + Duration::from_secs(2));
+    pass(settle::SWITCH_QUIET + Duration::from_secs(2));
     let fake = h.fake();
     assert_eq!(fake.selects, ["SBC"], "not asked again");
     assert!(fake.connected, "the link stays");
@@ -866,7 +962,7 @@ fn a_codec_change_keeps_a_headset_that_came_by_itself() {
     let _ = h.control.send(Control::Arrive);
     h.link(Duration::from_secs(10), Link::Ready)
         .expect("back by itself");
-    std::thread::sleep(links::HALF_CONNECTED + Duration::from_secs(1));
+    pass(links::HALF_CONNECTED + Duration::from_secs(1));
     let answer = h.ask(Request::CodecPreference {
         preference: "AAC".into(),
     });
@@ -877,7 +973,7 @@ fn a_codec_change_keeps_a_headset_that_came_by_itself() {
         })
         .expect("changed to AAC");
     assert!(changed.devices[0].connected);
-    std::thread::sleep(Duration::from_secs(3));
+    pass(Duration::from_secs(3));
     let fake = h.fake();
     assert!(fake.connected, "the link was cancelled during the change");
     assert_eq!(fake.selects, ["AAC"]);
@@ -916,12 +1012,12 @@ fn codec_reload_reconnects_cleanly() {
         s.devices.iter().any(|d| d.ended == Some(Ended::Local))
     })
     .expect("ended cleanly");
-    let started = Instant::now();
+    let started = pace::now();
     h.link(Duration::from_secs(10), Link::Ready).expect("back");
     assert!(
-        started.elapsed() < Duration::from_secs(6),
+        since(started) < Duration::from_secs(6),
         "{:?}",
-        started.elapsed()
+        since(started)
     );
     assert_eq!(h.fake().connects, tries + 1);
 }
@@ -951,7 +1047,7 @@ fn quick_drops_park_the_headset() {
     assert!(failure.message.contains("pair them again"), "{failure:?}");
     let tries = h.fake().connects;
     assert_eq!(tries, links::QUICK_DROPS);
-    std::thread::sleep(Duration::from_secs(5));
+    pass(Duration::from_secs(5));
     assert_eq!(h.fake().connects, tries, "no paging after giving up");
     let answer = h.ask(Request::Connect {
         address: ADDRESS.into(),
@@ -1016,13 +1112,13 @@ fn pair_on_paired_headphones_pairs_them_again() {
 
 /// The fake's state once `wanted` holds, within `within`.
 fn fake_until(h: &Harness, within: Duration, wanted: impl Fn(&Fake) -> bool) -> Option<Fake> {
-    let end = Instant::now() + within;
+    let end = Instant::now() + patience(within);
     while Instant::now() < end {
         let fake = h.fake();
         if wanted(&fake) {
             return Some(fake);
         }
-        std::thread::sleep(Duration::from_millis(50));
+        pass(Duration::from_millis(50));
     }
     None
 }
@@ -1158,6 +1254,7 @@ fn the_owner_renames_the_player() {
 
 #[test]
 fn field_failures_against_a_fake_bluez() {
+    let _turn = hostile::turn();
     if private_bus().is_none() {
         eprintln!("no dbus-daemon on this host: skipped");
         return;

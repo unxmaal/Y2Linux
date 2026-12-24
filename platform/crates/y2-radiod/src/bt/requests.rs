@@ -2,12 +2,14 @@
 //! once (except a sleep's power-down, answered when it is done); the passes that follow carry it
 //! out and the published state shows how it went. Nothing is refused as busy.
 // SPDX-License-Identifier: GPL-2.0-only
-use super::{bus::Kind, links::Trigger, Controller, Discovery, Sleep};
+use super::{bus::Kind, links::Trigger, pace, Controller, Discovery, Sleep};
 use crate::server::Client;
 use std::time::{Duration, Instant};
-use y2p_contract::radiod::{Ended, Radio, Reply, Request, Scan, NAME_MAX_BYTES};
+use y2p_contract::radiod::{Ended, Message, Radio, Reply, Request, Scan, NAME_MAX_BYTES};
 
 const SCAN_FOR: Duration = Duration::from_secs(15);
+/// BlueZ did not end a search: ask again this much later.
+const SEARCH_END_AGAIN: Duration = Duration::from_secs(5);
 const PAIR_DEADLINE: Duration = Duration::from_secs(70);
 /// How long a pairing this player starts keeps the adapter Pairable.
 const PAIRABLE_FOR: Duration = Duration::from_secs(90);
@@ -17,6 +19,14 @@ impl Controller {
         self.journal
             .event("request", serde_json::json!({"op": operation(&request)}));
         self.dirty = true;
+        self.client = client.id;
+        let opening = match &request {
+            Request::Stream {
+                address,
+                open: true,
+            } => Some(address.clone()),
+            _ => None,
+        };
         let reply = match request {
             Request::BluetoothPower { on, persist } => self.set_power(on, persist),
             Request::Scan { on } => self.scan(on),
@@ -56,7 +66,23 @@ impl Controller {
             }
             _ => Reply::refused("not_a_bluetooth_request"),
         };
-        client.reply(reply);
+        let yes = reply.ok;
+        if let (false, true, Some(address)) = (client.send(&Message::Reply(reply)), yes, opening) {
+            // Nobody heard the yes: nobody will close it.
+            self.stream(address, false);
+        }
+    }
+
+    /// A subscriber's connection ended: its search ends, and with the last one the streams.
+    pub(super) fn client_gone(&mut self, client: u64, last: bool) {
+        self.dirty = true;
+        if self.discovery.as_ref().is_some_and(|d| d.client == client) {
+            self.repair = None;
+            self.stop_discovery(false);
+        }
+        if last {
+            self.orphans = self.streams.keys().cloned().collect();
+        }
     }
 
     fn set_power(&mut self, on: bool, persist: bool) -> Reply {
@@ -85,14 +111,16 @@ impl Controller {
             }
         } else {
             self.asked = None;
+            self.repair = None;
             self.stop_discovery(false);
+            self.end_own_pairing(None);
             self.close_pairing_window();
         }
         if on {
             // The owner is using the player: whatever a sleep left is over.
             self.sleep = Sleep::Awake;
         }
-        self.power.next = Instant::now();
+        self.power.next = pace::now();
         Reply::done()
     }
 
@@ -105,8 +133,15 @@ impl Controller {
             if selecting {
                 return Reply::refused("codec_change_in_progress");
             }
+            // One left by a player that ended does not count with the new one's.
+            if self.orphans.remove(&address) && !self.world.running(&address) {
+                self.streams.remove(&address);
+            }
             *self.streams.entry(address).or_insert(0) += 1;
-        } else if let Some(count) = self.streams.get_mut(&address) {
+            return Reply::done();
+        }
+        self.orphans.remove(&address);
+        if let Some(count) = self.streams.get_mut(&address) {
             *count = count.saturating_sub(1);
             if *count == 0 {
                 self.streams.remove(&address);
@@ -124,9 +159,10 @@ impl Controller {
             self.set_power(true, true);
         }
         self.discovery = Some(Discovery {
-            until: Instant::now() + SCAN_FOR,
+            until: pace::now() + SCAN_FOR,
             seen: self.world.devices.keys().cloned().collect(),
             started: false,
+            client: self.client,
         });
         self.scan = Scan::Scanning;
         Reply::done()
@@ -171,7 +207,20 @@ impl Controller {
         } else {
             self.scan = Scan::Idle;
         }
-        if self.world.adapter.as_ref().is_some_and(|a| a.discovering) {
+        self.end_unwanted_search(pace::now());
+    }
+
+    /// The radio searches for us and nobody wants it any more.
+    pub(super) fn unwanted_search(&self) -> bool {
+        let runs = self.world.adapter.as_ref().is_some_and(|a| a.discovering);
+        self.searched && runs && self.discovery.is_none()
+    }
+
+    /// End a search nobody wants, however late BlueZ started it.
+    pub(super) fn end_unwanted_search(&mut self, now: Instant) {
+        let asked = self.in_flight(|k| matches!(k, Kind::Discovery(_)));
+        if self.unwanted_search() && !asked && now >= self.search_end {
+            self.search_end = now + SEARCH_END_AGAIN;
             self.discovery_call(false);
         }
     }
@@ -180,6 +229,14 @@ impl Controller {
         let Some(dev) = self.world.devices.get(address) else {
             return Reply::refused("device_not_found");
         };
+        if self.in_flight(|k| matches!(k, Kind::Pair(a) if a == address)) {
+            return Reply::done();
+        }
+        if self.in_flight(|k| matches!(k, Kind::Pair(_))) {
+            let message = "Another device is being paired. Wait for it, or disconnect it first.";
+            self.fail("pair_failed", message, Some(address));
+            return Reply::refused("pairing_in_progress");
+        }
         if dev.paired || dev.bonded {
             return self.pair_again(address);
         }
@@ -214,7 +271,7 @@ impl Controller {
             return reply;
         }
         self.failure = None;
-        self.repair = Some((address.to_owned(), Instant::now() + PAIR_DEADLINE));
+        self.repair = Some((address.to_owned(), pace::now() + PAIR_DEADLINE));
         self.scan(true)
     }
 
@@ -223,7 +280,14 @@ impl Controller {
         let Some((address, until)) = self.repair.clone() else {
             return;
         };
-        if self
+        if until <= now {
+            self.repair = None;
+            self.fail(
+                "pair_failed",
+                "Couldn't find the headphones again. Put them in pairing mode and try again.",
+                Some(&address),
+            );
+        } else if self
             .world
             .devices
             .get(&address)
@@ -231,13 +295,6 @@ impl Controller {
         {
             self.repair = None;
             let _ = self.pair(&address);
-        } else if until <= now {
-            self.repair = None;
-            self.fail(
-                "pair_failed",
-                "Couldn't find the headphones again. Put them in pairing mode and try again.",
-                Some(&address),
-            );
         }
     }
 
@@ -256,6 +313,7 @@ impl Controller {
     }
 
     fn user_disconnect(&mut self, address: &str) -> Reply {
+        self.end_own_pairing(Some(address));
         self.held.insert(address.to_owned());
         if self.asked.as_deref() == Some(address) {
             self.asked = None;
@@ -283,6 +341,7 @@ impl Controller {
         ) else {
             return Reply::refused("device_not_found");
         };
+        self.end_own_pairing(Some(address));
         self.held.remove(address);
         if self.asked.as_deref() == Some(address) {
             self.asked = None;
@@ -392,6 +451,16 @@ impl Controller {
         if changed {
             self.desired.save_policy(&self.root);
         }
+        let dev = self.world.devices.get(address).cloned();
+        let connected = dev.as_ref().is_some_and(|d| d.connected);
+        if let Some(dev) = dev.filter(|_| on && connected) {
+            self.prefer(&dev);
+        }
+        // An earlier tap does not outlive the choice, except while it is being carried out.
+        let trying = !connected && (self.records.get(address)).is_some_and(|r| r.episode.is_some());
+        if !on && !trying && self.asked.as_deref() == Some(address) {
+            self.asked = None;
+        }
         Reply::done()
     }
 
@@ -417,6 +486,10 @@ impl Controller {
         if matches!(self.sleep, Sleep::Awake) {
             self.asleep_alone = Some(self.world.connected_audio().next().is_none());
         }
+        // A device that connects only when asked is asked for again after the sleep.
+        if (self.asked.as_ref()).is_some_and(|a| !self.desired.auto_connect(a)) {
+            self.asked = None;
+        }
         self.stop_discovery(false);
         self.confirm(false);
         self.close_pairing_window();
@@ -432,9 +505,9 @@ impl Controller {
             _ => {
                 self.sleep = Sleep::Going {
                     clients: vec![client],
-                    until: Instant::now() + Duration::from_secs(15),
+                    until: pace::now() + Duration::from_secs(15),
                 };
-                self.power.next = Instant::now();
+                self.power.next = pace::now();
             }
         }
     }
