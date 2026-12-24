@@ -155,3 +155,54 @@ fn ssh_without_an_owner_key_waits_as_long_as_when_ready() {
     assert_eq!(wait_seconds(state), wait_seconds("Ready"));
     assert_eq!(wait_seconds("Starting"), 1.0);
 }
+
+#[test]
+fn ssh_never_takes_a_password_and_listens_on_usb_only() {
+    for option in ["-s", "-g", "-j", "-k"] {
+        assert!(DROPBEAR_ARGS.contains(&option), "{option}");
+    }
+    let after = |option: &str| {
+        let at = DROPBEAR_ARGS.iter().position(|a| *a == option).unwrap();
+        DROPBEAR_ARGS[at + 1]
+    };
+    assert_eq!((after("-p"), after("-l")), ("10.42.0.1:22", "usb0"));
+    assert_eq!(DROPBEAR_ARGS.iter().filter(|a| **a == "-p").count(), 1);
+    assert!(!DROPBEAR_ARGS.contains(&"-B"), "blank passwords");
+}
+
+#[test]
+fn ssh_starts_nothing_for_an_empty_missing_or_folder_key_file() {
+    let fixture = Fixture::new().with_answers(Vec::new());
+    fixture.put("/data/.y2data-schema", "1");
+    let state = || prerequisites(&fixture.root, true, Ok(()));
+    let none = ("Unavailable", "no_owner_authorized_key");
+    assert_eq!(state(), none);
+    for damaged in ["", "\n", " \n\t\n"] {
+        fixture.put("/root/.ssh/authorized_keys", damaged);
+        assert_eq!(state(), none, "{damaged:?}");
+    }
+    fixture.remove("/root/.ssh/authorized_keys");
+    fixture.mkdir("/root/.ssh/authorized_keys");
+    assert_eq!(state(), none);
+}
+
+#[test]
+fn ssh_is_no_longer_called_ready_once_the_owner_removed_the_key() {
+    let fixture = Fixture::new().with_answers(vec![ok(&IP, &interface("usb0"))]);
+    fixture
+        .put("/root/.ssh/authorized_keys", "ssh-ed25519 AAAA owner")
+        .put("/data/.y2data-schema", "1")
+        .put(
+            "/proc/net/tcp",
+            "header\n0: 01002A0A:0016 00000000:0000 0A\n",
+        )
+        .mkdir("/run/y2");
+    let mut daemon = Daemon::new(&fixture.root, AddressEvents::on(None));
+    daemon.child = Some(Command::new("/bin/sleep").arg("30").spawn().unwrap());
+    assert_eq!(daemon.tick().unwrap(), "Ready");
+    fixture.remove("/root/.ssh/authorized_keys");
+    assert_ne!(daemon.tick().unwrap(), "Ready");
+    let mut listener = daemon.child.take().unwrap();
+    listener.kill().unwrap();
+    listener.wait().unwrap();
+}

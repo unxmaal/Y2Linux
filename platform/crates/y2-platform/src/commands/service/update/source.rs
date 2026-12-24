@@ -273,7 +273,7 @@ pub(super) enum Stream {
 }
 
 impl Stream {
-    fn read(&mut self, limit: usize, cancellable: bool) -> Result<Vec<u8>> {
+    fn read(&mut self, limit: usize, cancellable: bool, deadline: f64) -> Result<Vec<u8>> {
         match self {
             Stream::File(file) => {
                 if cancellable && CANCELLED.load(Ordering::SeqCst) {
@@ -285,7 +285,9 @@ impl Stream {
                     .read_to_end(&mut out)?;
                 Ok(out)
             }
-            Stream::Http(response) => response.read(limit, cancellable).map_err(Raise::Net),
+            Stream::Http(response) => response
+                .read(limit, cancellable, deadline)
+                .map_err(Raise::Net),
         }
     }
 }
@@ -330,7 +332,17 @@ impl Source {
     }
 }
 
-/// At most `maximum` bytes (exactly `exact`), within `seconds`, keeping the
+/// How long a copy may take.
+#[derive(Clone, Copy)]
+pub(super) enum Limit {
+    /// Seconds for the whole.
+    Whole(f64),
+    /// Seconds for every so many bytes: a slow connection ends, a stalled one does not hold the player
+    /// awake.
+    Progress(f64, i64),
+}
+
+/// At most `maximum` bytes (exactly `exact`), within `limit`, keeping the
 /// reserve; returns the count and the SHA-256. Interrupted bytes stay for explicit diagnostics.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn copy_stream(
@@ -339,7 +351,7 @@ pub(super) fn copy_stream(
     destination: &Path,
     maximum: i64,
     exact: Option<i64>,
-    seconds: f64,
+    limit: Limit,
     cancellable: bool,
     mut report: impl FnMut(i64),
 ) -> Result<(i64, String)> {
@@ -352,17 +364,31 @@ pub(super) fn copy_stream(
         .open(destination)
         .map_err(|e| Raise::os(e, destination))?;
     let mut count: i64 = 0;
-    let deadline = clock::monotonic() + seconds;
+    let (seconds, step) = match limit {
+        Limit::Whole(seconds) => (seconds, i64::MAX),
+        Limit::Progress(seconds, step) => (seconds, step),
+    };
+    let mut deadline = clock::monotonic() + seconds;
+    let mut reached = 0;
     loop {
         if clock::monotonic() >= deadline {
             return Err(Raise::value("download_deadline"));
         }
-        let want = (1024 * 1024).min(maximum - count + 1).max(0) as usize;
-        let chunk = source.read(want, cancellable)?;
+        let want = step.min(1024 * 1024).min(maximum - count + 1).max(0) as usize;
+        let chunk = match source.read(want, cancellable, deadline) {
+            Err(Raise::Net(Net::Timeout)) if clock::monotonic() >= deadline => {
+                return Err(Raise::value("download_deadline"));
+            }
+            read => read?,
+        };
         if chunk.is_empty() {
             break;
         }
         count += chunk.len() as i64;
+        if count - reached >= step {
+            reached = count;
+            deadline = clock::monotonic() + seconds;
+        }
         if count > maximum {
             return Err(Raise::value("download_size_limit"));
         }

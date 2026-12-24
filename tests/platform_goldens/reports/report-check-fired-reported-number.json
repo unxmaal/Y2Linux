@@ -639,7 +639,14 @@
      "seen": {
       "tainted": "boot-a:1"
      },
-     "uploads": {}
+     "uploads": {
+      "<stamp>-<uuid>.tar.gz": {
+       "attempts": 0,
+       "clock_unset": true,
+       "error": "",
+       "next": "<volatile>"
+      }
+     }
     },
     "mode": "0o600",
     "type": "file"

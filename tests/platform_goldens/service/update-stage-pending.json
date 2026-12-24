@@ -30,15 +30,6 @@
     "content": [],
     "mode": "0o600",
     "type": "file"
-   },
-   "/data/updates/download.json": {
-    "content": {
-     "failure": "update_already_pending",
-     "schema": 1,
-     "state": "Failed"
-    },
-    "mode": "0o600",
-    "type": "file"
    }
   },
   "changed": {

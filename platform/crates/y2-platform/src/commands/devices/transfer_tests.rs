@@ -262,10 +262,10 @@ fn same_filesystem_media_still_uses_an_atomic_link() {
     let fixture = fixture();
     use_internal_media(&fixture, None);
     // publish_copy's exclusive temporary name is taken: only the link can publish.
-    fixture.mkdir("/media/internal/music/Album/.track.flac.y2part");
     let root = &fixture.root;
     let payload = payload();
     let (id, path) = start(&fixture, "Album/track.flac");
+    fixture.mkdir(&format!("/media/internal/music/Album/.{id}.y2part"));
     fs::write(&path, &payload).unwrap();
     assert_eq!(locked(|| commit(root, &id)).unwrap()["state"], "Committed");
     assert_eq!(fs::read(fixture.path(TRACK)).unwrap(), payload);
@@ -385,5 +385,108 @@ fn a_tampered_manifest_refuses_before_publishing() {
         );
         assert!(!fixture.exists("/data/music"));
         assert_eq!(fs::read_to_string(&manifest).unwrap(), tampered);
+    }
+}
+
+// ---- attacks: each names what the owner is entitled to -------------------------------------------
+
+#[test]
+fn an_upload_whose_commit_lost_power_can_be_committed_again() {
+    let fixture = fixture();
+    let root = &fixture.root;
+    let (id, path) = start(&fixture, "Album/track.flac");
+    fs::write(&path, payload()).unwrap();
+    // The power went while the sealed copy was written.
+    fs::write(path.with_file_name("sealed.part"), b"half").unwrap();
+    let result = locked(|| commit(root, &id)).map_err(|e| e.message());
+    assert_eq!(result.unwrap()["state"], "Committed");
+    assert_eq!(
+        fs::read(fixture.path("/data/music/Album/track.flac")).unwrap(),
+        payload()
+    );
+}
+
+#[test]
+fn an_upload_sent_again_after_a_damaged_one_can_be_committed() {
+    let fixture = fixture();
+    let root = &fixture.root;
+    let (id, path) = start(&fixture, "Album/track.flac");
+    fs::write(&path, vec![b'x'; payload().len()]).unwrap();
+    assert!(message(locked(|| commit(root, &id))).contains("hash"));
+    fs::write(&path, payload()).unwrap();
+    let result = locked(|| commit(root, &id)).map_err(|e| e.message());
+    assert_eq!(result.unwrap()["state"], "Committed");
+}
+
+#[test]
+fn a_song_whose_publish_lost_power_can_be_uploaded_again() {
+    let fixture = fixture();
+    let Some(elsewhere) = Elsewhere::new(&fixture) else {
+        eprintln!("skipped: no second filesystem on this host");
+        return;
+    };
+    use_internal_media(&fixture, Some(&elsewhere.0));
+    let root = &fixture.root;
+    // The power went while the song was copied onto Internal Storage.
+    fixture.put(
+        "/media/internal/music/Album/.track.flac.y2part",
+        "half a song",
+    );
+    let (id, path) = start(&fixture, "Album/track.flac");
+    fixture.put(
+        &format!("/media/internal/music/Album/.{id}.y2part"),
+        "half a song",
+    );
+    fs::write(&path, payload()).unwrap();
+    let result = locked(|| commit(root, &id)).map_err(|e| e.message());
+    assert_eq!(result.unwrap()["state"], "Committed");
+    assert_eq!(
+        names(&fixture, "/media/internal/music/Album"),
+        ["track.flac"]
+    );
+}
+
+#[test]
+fn a_name_from_a_computer_never_leaves_the_music_folder() {
+    let fixture = fixture();
+    let long = "x".repeat(255);
+    for name in [
+        "../escape.flac",
+        "Album/../../escape.flac",
+        "/data/escape.flac",
+        "Album/..",
+        "a\0b.flac",
+        "a\nb.flac",
+        "\u{1b}[2J.flac",
+        &long,
+    ] {
+        let refused = begin(&fixture.root, Some(name), Some(17), &"a".repeat(64));
+        assert_eq!(
+            refused.map_err(|e| e.message()).unwrap_err(),
+            "invalid_media_name",
+            "{name:?}"
+        );
+    }
+    assert!(!fixture.exists("/data/transfer-staging"));
+}
+
+#[test]
+fn a_file_over_four_gigabytes_is_refused_and_never_wraps() {
+    let fixture = fixture();
+    for size in [
+        (1i64 << 32) + 17,
+        1 << 32,
+        i64::from(u32::MAX),
+        i64::MAX,
+        i64::MIN,
+        0,
+        -1,
+    ] {
+        let refused = begin(&fixture.root, Some("a.flac"), Some(size), &"a".repeat(64));
+        assert_eq!(
+            refused.map_err(|e| e.message()).unwrap_err(),
+            "invalid_transfer_size_or_hash",
+            "{size}"
+        );
     }
 }

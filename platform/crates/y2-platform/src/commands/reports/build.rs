@@ -7,7 +7,7 @@ use super::{
     scrub::{self, Scrubber, SECTION_MAX},
     secrets, sha256_hex, tarball,
 };
-use crate::commands::reports::{loads_bytes, Value};
+use crate::commands::reports::Value;
 use crate::reply::Failure;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
@@ -282,12 +282,13 @@ impl ReportIndex {
     }
 }
 
-/// The tar.gz within BUDGET: the largest optional sections are cut first.
-fn pack(root: &Root, index: &mut ReportIndex, members: &mut [(String, Vec<u8>)]) -> Vec<u8> {
-    let mut optional: Vec<usize> = (0..members.len())
-        .filter(|&i| members[i].0.starts_with("files/"))
-        .collect();
-    optional.sort_by_key(|&i| std::cmp::Reverse(members[i].1.len()));
+/// The tar.gz within `budget`: the largest files are cut first, then the largest command outputs.
+fn pack(
+    root: &Root,
+    index: &mut ReportIndex,
+    members: &mut [(String, Vec<u8>)],
+    budget: usize,
+) -> Vec<u8> {
     loop {
         let mut tar = tarball::Writer::new();
         let body = serde_json::to_string_pretty(index)
@@ -302,19 +303,24 @@ fn pack(root: &Root, index: &mut ReportIndex, members: &mut [(String, Vec<u8>)])
             tar.add(&tarball::Info::file(name, data.len(), now(), 0o600), data);
         }
         let packed = tarball::gzip(&tar.finish(), 6, 0);
-        if packed.len() <= BUDGET || optional.is_empty() {
+        if packed.len() <= budget {
             return packed;
         }
-        let victim = optional.remove(0);
+        let victim = ["files/", "commands/"].iter().find_map(|kind| {
+            (0..members.len())
+                .rev()
+                .filter(|&i| members[i].0.starts_with(kind) && !members[i].1.is_empty())
+                .max_by_key(|&i| members[i].1.len())
+        });
+        let Some(victim) = victim else {
+            return packed; // nothing left to cut
+        };
         let (name, data) = &mut members[victim];
-        let half = data.len() / 2;
-        data.drain(..half);
+        data.drain(..data.len().div_ceil(2));
         if let Some(section) = index.sections.get_mut(name) {
             section.cut = true;
             section.bytes = data.len() as u64;
         }
-        optional.push(victim);
-        optional.sort_by_key(|&i| std::cmp::Reverse(members[i].1.len()));
     }
 }
 
@@ -486,12 +492,7 @@ pub fn build(
     for (name, result) in commands {
         let output = result.output.clone().unwrap_or_default();
         let (data, cut) = tail(output.as_bytes(), SECTION_MAX);
-        let clean = match loads_bytes(&data) {
-            Some(value) => serde_json::to_string_pretty(&scrubber.value(&value, None))
-                .unwrap_or_default()
-                .into_bytes(),
-            None => scrubber.text(&String::from_utf8_lossy(&data)).into_bytes(),
-        };
+        let clean = scrub::output(&mut scrubber, &String::from_utf8_lossy(&data)).into_bytes();
         let source = if result.ok {
             "command".to_owned()
         } else {
@@ -520,7 +521,7 @@ pub fn build(
         );
     }
     index.scrubbed = scrubber.counts.clone();
-    let packed = pack(root, &mut index, &mut members);
+    let packed = pack(root, &mut index, &mut members, BUDGET);
     progress.update(ReportPhase::Pack, 1.0, true, Bytes::NONE);
     Ok((packed, index))
 }

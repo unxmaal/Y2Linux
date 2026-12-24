@@ -4,7 +4,7 @@
 use super::{
     atomic_json, channel, copy_stream, core, download, fs, installed_release, journal_state, json,
     lock, pathlib, private_directory, py, set_signal, shortened, signal_disposition, storage,
-    wait_for_clock, wait_online, Disposition, File, Handler, Io, ManifestUrl, Map, Net,
+    wait_for_clock, wait_online, Disposition, File, Handler, Io, Limit, ManifestUrl, Map, Net,
     OpenOptions, Ordering, Path, PathBuf, Progress, Raise, Result, Root, Source, Value, BACKUPS,
     CANCELLED, CHECK_PROGRESS, FILES, INDEX_MISMATCH, IN_PROGRESS, KEPT_LOGS, MANIFEST_ATTEMPTS,
     RELEASE_CHANGED, RELEASE_WITHDRAWN, RESERVE,
@@ -15,6 +15,10 @@ use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
 use y2p_contract::update::{Download, DownloadPhase};
+
+/// 8.7 KB/s: a release of 57 MiB takes two hours at most.
+const PAYLOAD_LIMIT: Limit = Limit::Progress(120.0, 1024 * 1024);
+const PENDING: &str = "update_already_pending";
 
 fn payload_file(key: &str) -> Option<&'static str> {
     match key {
@@ -510,8 +514,10 @@ impl Staging<'_> {
             Err(e) => return Err(Raise::from(e)),
         }
         if !journal_state(root).terminal() {
-            return Err(Raise::value("update_already_pending"));
+            return Err(Raise::value(PENDING));
         }
+        // What the Software Update page showed: a failed check keeps it.
+        self.previous = read_download(root);
         // An earlier interrupted download is disposable; bounded, named cleanup.
         let old: Vec<PathBuf> = fs::read_dir(&self.directory)
             .map(|entries| {
@@ -538,12 +544,13 @@ impl Staging<'_> {
         // Even the manifest needs the reserve: a nearly full volume is cleaned first, so a check can
         // still find the release (OTA-46).
         let cleaned = make_room(root, io, file, 64 * 1024)?;
-        // What the Software Update page showed: a failed check keeps it.
-        self.previous = read_download(root);
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&self.incoming)
             .map_err(|e| Raise::os(e, &self.incoming))?;
+        if self.offered().is_some() {
+            return Ok(cleaned); // a check that dies leaves the offer
+        }
         // A check only reads the signed manifest; it never shows as a download.
         atomic_json(
             &self.record(),
@@ -558,6 +565,13 @@ impl Staging<'_> {
             true,
         )?;
         Ok(cleaned)
+    }
+
+    /// The release a check found on offer: its record stays until the check has an answer.
+    fn offered(&self) -> Option<Download> {
+        self.previous
+            .clone()
+            .filter(|previous| self.check_only && previous.state == "Checked")
     }
 
     /// The release channel (TLS needs a set clock and entropy, and Wi-Fi online), or the owner's
@@ -621,7 +635,7 @@ impl Staging<'_> {
                     &self.incoming.join(name),
                     maximum,
                     exact,
-                    30.0,
+                    Limit::Whole(30.0),
                     false,
                     |_| {},
                 )
@@ -713,7 +727,7 @@ impl Staging<'_> {
                 &self.incoming.join(name),
                 payload.bytes,
                 Some(payload.bytes),
-                900.0,
+                PAYLOAD_LIMIT,
                 true,
                 |done| {
                     live.done = count + done;
@@ -857,18 +871,18 @@ pub(super) fn stage(
         }
         Err(error) => {
             let text = error.text();
-            let needed = match error {
+            let needed = match &error {
                 Raise::NoSpace(needed) => {
                     let _ = remove_package(&staging.incoming);
-                    Some(needed as i64)
+                    Some(*needed as i64)
                 }
                 _ => None,
             };
-            let offered = staging
-                .previous
-                .clone()
-                .filter(|previous| check_only && previous.state == "Checked");
-            if let Some(mut kept) = offered {
+            if text == PENDING {
+                // The record is the pending update's.
+                return Err(error);
+            }
+            if let Some(mut kept) = staging.offered() {
                 // A check that couldn't reach the server keeps the release the page already offered
                 // (Update Now stays); the error goes to the caller.
                 kept.last_check_failure = Some(shortened(&text, 120));

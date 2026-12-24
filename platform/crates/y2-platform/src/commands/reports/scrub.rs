@@ -73,9 +73,11 @@ mod addresses;
 mod files;
 mod patterns;
 pub use addresses::{ipv4_kind, ipv6_kind, parse_ipv6};
-pub use files::blob;
+pub use files::{blob, output};
 pub use patterns::mac_search;
-use patterns::{email, hex, ipv4_sub, ipv6, ipv6_start, mac_sub, media_sub, serial_field, url};
+use patterns::{
+    email, hex, ipv4_sub, ipv6_sub, mac_sub, media_sub, network_field, serial_field, url, userinfo,
+};
 
 /// What every worker shares: the known values and their one pattern.
 struct Shared {
@@ -232,30 +234,37 @@ impl Scrubber {
         )
     }
 
-    fn known(&mut self, caps: &Captures, text: &str) -> String {
-        let Some(m) = caps.get(0) else {
-            return String::new();
-        };
-        let value = m.as_str();
-        // Word-edged values only replace whole words ("Home", not "Homepage"). A known value is
-        // never empty (secrets keeps three characters or more); an empty match stays as it is.
-        let (Some(first), Some(last)) = (value.chars().next(), value.chars().next_back()) else {
-            return String::new();
-        };
-        if pyre::isalnum(first) && pyre::before(text, m.start()).is_some_and(pyre::isalnum) {
-            return value.to_owned();
-        }
-        if pyre::isalnum(last) && pyre::after(text, m.end()).is_some_and(pyre::isalnum) {
-            return value.to_owned();
-        }
+    /// Every known value replaced, the longest first. Word-edged values only replace whole words
+    /// ("Home", not "Homepage"); where the longest is no whole word, a shorter one may be.
+    fn known(&mut self, pattern: &Regex, text: &str) -> String {
         let shared = Arc::clone(&self.shared);
-        let name = shared.known[value];
-        let original = shared
-            .original
-            .get(value)
-            .map_or(value, String::as_str)
-            .to_owned();
-        self.token(name, &original, "")
+        let inside = |i: usize| {
+            pyre::before(text, i).is_some_and(pyre::isalnum)
+                && pyre::after(text, i).is_some_and(pyre::isalnum)
+        };
+        let mut out = String::with_capacity(text.len());
+        let (mut copied, mut at) = (0, 0);
+        // A known value is never empty (secrets keeps three characters or more).
+        while let Some(m) = pattern.find_at(text, at).filter(|m| !m.is_empty()) {
+            at = m.start() + pyre::after(text, m.start()).map_or(1, char::len_utf8);
+            if inside(m.start()) {
+                continue;
+            }
+            let found = m.as_str().char_indices().rev().find_map(|(i, c)| {
+                let value = &m.as_str()[..i + c.len_utf8()];
+                let name = shared.known.get(value)?;
+                (!inside(m.start() + value.len())).then_some((value, *name))
+            });
+            if let Some((value, name)) = found {
+                let original = shared.original.get(value).map_or(value, String::as_str);
+                out.push_str(&text[copied..m.start()]);
+                out.push_str(&self.token(name, original, ""));
+                at = m.start() + value.len();
+                copied = at;
+            }
+        }
+        out.push_str(&text[copied..]);
+        out
     }
 
     fn mac(&mut self, text: &str, at: usize) -> String {
@@ -281,9 +290,9 @@ impl Scrubber {
         }
     }
 
-    fn ipv6(&mut self, text: &str) -> String {
-        let Some(address) = parse_ipv6(text) else {
-            return text.to_owned();
+    fn ipv6(&mut self, text: &str, address: Option<u128>) -> String {
+        let Some(address) = address else {
+            return self.token("ip6", text, ":public");
         };
         let Some(kind) = ipv6_kind(address) else {
             return text.to_owned(); // loopback, unspecified
@@ -294,12 +303,7 @@ impl Scrubber {
         self.token("ip6", text, &format!(":{kind}"))
     }
 
-    fn media(&mut self, matched: &str) -> String {
-        let text = pyre::rstrip(matched);
-        let extension = text.rsplit_once('.').and_then(|(_, ext)| {
-            (!ext.is_empty() && ext.len() <= 5 && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
-                .then_some(ext)
-        });
+    fn media(&mut self, text: &str, extension: Option<&str>) -> String {
         self.count("media_path");
         let root = if text.starts_with("/media/sd") {
             "/media/sd"
@@ -314,8 +318,56 @@ impl Scrubber {
         )
     }
 
+    /// A network's name or key; a token stays, and so does a bare word after "ssid ".
+    fn network(&mut self, caps: &Captures) -> String {
+        let group = |n: usize| caps.get(n).map(|m| m.as_str());
+        let (field, between) = (&caps[1], &caps[2]);
+        let Some(value) = group(4).or(group(6)).or(group(7)) else {
+            return caps[0].to_owned();
+        };
+        let bare = group(7).is_some();
+        if value.starts_with('<') || (bare && !between.contains(['=', ':'])) {
+            return caps[0].to_owned();
+        }
+        self.count("network_field");
+        caps[0].replacen(
+            &format!("{between}{}{value}", group(3).or(group(5)).unwrap_or("")),
+            &format!(
+                "{between}{}<{}>",
+                group(3).or(group(5)).unwrap_or(""),
+                field.to_lowercase()
+            ),
+            1,
+        )
+    }
+
+    /// Every string below a private key is private, however deep.
+    fn private(&mut self, value: &Value, label: &str) -> Value {
+        match value {
+            Value::Object(items) => Value::Object(
+                items
+                    .iter()
+                    .map(|(k, v)| (self.text(k), self.private(v, label)))
+                    .collect(),
+            ),
+            Value::Array(items) => {
+                Value::Array(items.iter().map(|v| self.private(v, label)).collect())
+            }
+            Value::String(s) if !s.is_empty() => {
+                self.count("private_key");
+                Value::String(format!("<{label}>"))
+            }
+            other => other.clone(),
+        }
+    }
+
     /// `Scrubber.text`.
     pub fn text(&mut self, value: &str) -> String {
+        self.text_as(value, false)
+    }
+
+    /// `text`; `json`: raw JSON, where a string's closing quote ends a path.
+    fn text_as(&mut self, value: &str, json: bool) -> String {
         if value.is_empty() {
             return String::new();
         }
@@ -323,11 +375,17 @@ impl Scrubber {
         // Paths and URLs first: their shape is lost once a name inside is replaced. A pattern runs
         // only when the text holds a character it needs.
         if value.contains("/media/") {
-            value = media_sub(&value, |m| self.media(m));
+            value = media_sub(&value, json, |m, extension| self.media(m, extension));
         }
         if value.contains("://") {
+            value = userinfo().replace_all(&value, "://user@").into_owned();
             value = pyre::sub(url(), &value, 0, pyre::word_start, |caps| {
                 let path = caps.get(3).map_or("", |m| m.as_str());
+                let port = caps[2].rsplit_once(':').map_or("", |(_, port)| port);
+                if !caps[2].contains(['@', '[']) && !port.bytes().all(|b| b.is_ascii_digit()) {
+                    // An account whose password holds a "/".
+                    return format!("{}://user@<path>", &caps[1]);
+                }
                 if path.is_empty() || path == "/" {
                     caps[0].to_owned()
                 } else {
@@ -336,14 +394,7 @@ impl Scrubber {
             });
         }
         if let Some(pattern) = self.shared.pattern.clone() {
-            let text = value.clone();
-            value = pyre::sub(
-                &pattern,
-                &text,
-                0,
-                |_, _| true,
-                |caps| self.known(caps, &text),
-            );
+            value = self.known(&pattern, &value);
         }
         if value.contains('@') {
             value = pyre::sub(
@@ -361,6 +412,18 @@ impl Scrubber {
             );
         }
         let lower = value.to_lowercase();
+        if ["ssid", "psk", "passphrase", "password"]
+            .iter()
+            .any(|w| lower.contains(w))
+        {
+            value = pyre::sub(
+                network_field(),
+                &value,
+                0,
+                |t, at| !pyre::before(t, at).is_some_and(pyre::isalnum),
+                |caps| self.network(caps),
+            );
+        }
         if ["serial", "cid", "machine", "uuid"]
             .iter()
             .any(|w| lower.contains(w))
@@ -372,7 +435,7 @@ impl Scrubber {
         }
         value = mac_sub(&value, |text, at| self.mac(text, at));
         if value.contains(':') {
-            value = pyre::sub(ipv6(), &value, 1, ipv6_start, |caps| self.ipv6(&caps[1]));
+            value = ipv6_sub(&value, |m, address| self.ipv6(m, address));
         }
         if value.contains('.') {
             value = ipv4_sub(&value, |m| self.ipv4(m));
@@ -382,6 +445,11 @@ impl Scrubber {
 
     /// `Scrubber.value`.
     pub fn value(&mut self, value: &Value, key: Option<&str>) -> Value {
+        if let Some(label) = key.map(str::to_lowercase) {
+            if PRIVATE_KEYS.contains(&label.as_str()) {
+                return self.private(value, &label);
+            }
+        }
         match value {
             Value::Object(items) => {
                 let peer = matches!(value.get("address"), Some(Value::String(a)) if mac_search(a));
@@ -404,16 +472,7 @@ impl Scrubber {
                 Value::Object(out.into_iter().collect())
             }
             Value::Array(items) => Value::Array(items.iter().map(|v| self.value(v, key)).collect()),
-            Value::String(s) => {
-                if let Some(key) = key {
-                    let lower = key.to_lowercase();
-                    if PRIVATE_KEYS.contains(&lower.as_str()) && !s.is_empty() {
-                        self.count("private_key");
-                        return Value::String(format!("<{lower}>"));
-                    }
-                }
-                Value::String(self.text(s))
-            }
+            Value::String(s) => Value::String(self.text(s)),
             other => other.clone(),
         }
     }

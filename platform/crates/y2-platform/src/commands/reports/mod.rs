@@ -173,6 +173,7 @@ pub fn loads_text(text: &str) -> Option<Value> {
 }
 
 /// A JSON document of bytes, or none.
+#[cfg(test)]
 pub fn loads_bytes(raw: &[u8]) -> Option<Value> {
     serde_json::from_slice(raw).ok()
 }

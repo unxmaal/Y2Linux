@@ -151,6 +151,8 @@ pub struct UsbService {
     signature: Option<Signature>,
     cached_views: Vec<View>,
     terminal: bool,
+    /// USB power was there on the last pass.
+    plugged: bool,
     /// path -> identity, in insertion order (a dict).
     mounted: Vec<(String, Identity)>,
     sd_window: f64,
@@ -190,6 +192,7 @@ impl UsbService {
             signature: None,
             cached_views: Vec::new(),
             terminal: false,
+            plugged: false,
             mounted: Vec::new(),
             sd_window: 0.0,
             boot_id: None,
@@ -278,6 +281,26 @@ impl UsbService {
         }
     }
 
+    /// Unplugging starts the restart budget anew: the next computer is a new incident. By USB power:
+    /// the controller also reads "not attached" once this service unbinds the gadget.
+    fn unplugged(&mut self) {
+        let online = self
+            .root
+            .read("/sys/class/power_supply/y2-usb-presence/online");
+        let plugged = match online.as_deref() {
+            Some("1") => true,
+            Some("0") => false,
+            _ => self.plugged,
+        };
+        if std::mem::replace(&mut self.plugged, plugged) && !plugged {
+            self.failures = 0;
+            if std::mem::take(&mut self.terminal) {
+                self.note("unplugged", None);
+                self.mode = None;
+            }
+        }
+    }
+
     /// One pass: the record `/run/y2/usb-transfer.json` shows (written only when it changed).
     pub fn tick(&mut self) -> Result<Transfer, Failure> {
         mkdir_parents(&self.root.path("/run/y2"), 0o777)?;
@@ -293,6 +316,7 @@ impl UsbService {
         let udc = &udcs[0];
         let cable = read(&udc.join("state"));
         self.sd_writable(&cable);
+        self.unplugged();
         if self.terminal {
             return self.record(
                 "Failed",

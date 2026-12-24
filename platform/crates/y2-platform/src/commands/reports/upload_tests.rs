@@ -736,3 +736,78 @@ fn the_receiver_accepts_exactly_the_players_triggers_and_schema() {
     )));
     assert!(source.contains(&format!("'{}'", url_path(ENDPOINT))));
 }
+
+#[test]
+fn a_report_made_before_the_clock_was_set_is_sent_once_it_is() {
+    // The battery ran empty in a drawer: the clock starts days back until the first NTP answer.
+    let fixture = Fixture::new();
+    player::player(fixture.base());
+    fixture.put_json(state::UPLOAD_KEY, &json!({"upload_key": KEY}));
+    player::online(fixture.base(), "Online", "boot-1");
+    player::battery(fixture.base(), 80, false);
+    let clock = Arc::new(
+        Manual::at(1_000_000_000_000, 1_000_000_000_000)
+            .with_wall((START - 10.0 * 86_400.0) as u64 * 1_000_000_000),
+    );
+    let early = fixture.root.clone().with_clock(clock);
+    state::set_enabled(&early, true).unwrap();
+    let name = text(&queued(&early), "name");
+    // A minute later NTP answered.
+    let clock = Arc::new(
+        Manual::at(1_060_000_000_000, 1_060_000_000_000).with_wall(START as u64 * 1_000_000_000),
+    );
+    player::clock_ready_on(fixture.base(), &*clock);
+    let root = fixture.root.clone().with_clock(clock);
+    let (result, curls) = send(&root, vec![stored(&root, &name)]);
+    assert_eq!(curls.len(), 1, "never tried: {result}");
+}
+
+#[test]
+fn a_report_made_with_a_clock_years_ahead_is_still_sent() {
+    let fixture = Fixture::new();
+    player::player(fixture.base());
+    fixture.put_json(state::UPLOAD_KEY, &json!({"upload_key": KEY}));
+    player::online(fixture.base(), "Online", "boot-1");
+    player::battery(fixture.base(), 80, false);
+    let ahead = Manual::at(1_000_000_000_000, 1_000_000_000_000)
+        .with_wall((START + 3650.0 * 86_400.0) as u64 * 1_000_000_000);
+    let early = fixture.root.clone().with_clock(Arc::new(ahead));
+    state::set_enabled(&early, true).unwrap();
+    let name = text(&queued(&early), "name");
+    let clock = Arc::new(clock_at_start());
+    player::clock_ready_on(fixture.base(), &*clock);
+    let root = fixture.root.clone().with_clock(clock);
+    let (result, curls) = send(&root, vec![stored(&root, &name)]);
+    assert_eq!(curls.len(), 1, "never tried: {result}");
+}
+
+#[test]
+fn a_captive_portals_page_never_counts_as_a_stored_report_nor_loses_it() {
+    let fixture = setup();
+    let root = &fixture.root;
+    state::set_enabled(root, true).unwrap();
+    let name = text(&queued(root), "name");
+    let argv = request(root, &name);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let page = ok(&refs, "<html>Welcome to the hotel</html>\n302 0 ");
+    let (result, _) = send(root, vec![page]);
+    assert_eq!(text(&uploaded(&result, 0), "outcome"), "retry");
+    assert_eq!(queue_names(root), [name]);
+}
+
+#[test]
+fn a_report_made_before_the_clock_was_set_is_still_given_up_after_three_days() {
+    let clock = Arc::new(clock_at_start());
+    let fixture = setup_with(&clock);
+    let root = &fixture.root;
+    state::set_enabled(root, true).unwrap();
+    fixture.put("/run/y2/time.json", "{}");
+    let name = text(&queued(root), "name");
+    later(&fixture, &clock, 1.0);
+    send(root, vec![http(root, &name, 503, object())]);
+    assert_eq!(queue_names(root).len(), 1);
+    later(&fixture, &clock, GIVE_UP_S + 1.0);
+    let (result, curls) = send(root, Vec::new());
+    assert_eq!(text(&uploaded(&result, 0), "reason"), "expired");
+    assert!(curls.is_empty());
+}

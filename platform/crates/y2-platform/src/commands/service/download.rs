@@ -15,6 +15,7 @@ use std::{
     process::{Child, ChildStdout, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
 };
+use y2p_core::clock;
 
 /// Set by `update stage`'s SIGTERM handler (Reborn's Cancel) while the download may be cancelled.
 pub static CANCELLED: AtomicBool = AtomicBool::new(false);
@@ -213,6 +214,8 @@ pub(super) fn join(base: &str, location: &str) -> String {
 
 pub const USER_AGENT: &str = "Python-urllib/3.15";
 const MAX_REDIRECTIONS: usize = 5;
+/// From the first request to the last response's header.
+const HEAD_SECONDS: f64 = 60.0;
 
 /// One response body being read (`opener.open(url, timeout=10)`).
 pub struct Response {
@@ -276,13 +279,18 @@ fn spawn(url: &str) -> Result<(Child, ChildStdout), Error> {
     }
 }
 
-/// Read from the pipe, waking every quarter second to notice a cancel.
+/// Read from the pipe until `deadline` (`clock::monotonic`), waking every quarter second to notice it
+/// and a cancel.
 fn read_some(
     stdout: &mut ChildStdout,
     buffer: &mut [u8],
     cancellable: bool,
+    deadline: f64,
 ) -> Result<usize, Error> {
     loop {
+        if clock::monotonic() >= deadline {
+            return Err(Error::Timeout);
+        }
         if cancellable && CANCELLED.load(Ordering::SeqCst) {
             return Err(Error::Cancelled);
         }
@@ -326,8 +334,9 @@ fn before_response(code: Option<i32>) -> Error {
 }
 
 /// `opener.open(url, timeout=10)` with `AllowlistedRedirect(hosts)` and no proxy. `cancellable`: a
-/// SIGTERM ends it with `Error::Cancelled`.
+/// SIGTERM ends it with `Error::Cancelled`. A header a byte at a time ends after `HEAD_SECONDS`.
 pub fn open(url: &str, hosts: &[String], cancellable: bool) -> Result<Response, Error> {
+    let deadline = clock::monotonic() + HEAD_SECONDS;
     let mut url = url.to_owned();
     let mut visited: Vec<String> = Vec::new();
     loop {
@@ -338,7 +347,7 @@ pub fn open(url: &str, hosts: &[String], cancellable: bool) -> Result<Response, 
             if let Some(index) = head.windows(4).position(|w| w == b"\r\n\r\n") {
                 break index + 4;
             }
-            let n = match read_some(&mut stdout, &mut buffer, cancellable) {
+            let n = match read_some(&mut stdout, &mut buffer, cancellable, deadline) {
                 Ok(n) => n,
                 Err(error) => {
                     let _ = child.kill();
@@ -409,8 +418,13 @@ pub fn open(url: &str, hosts: &[String], cancellable: bool) -> Result<Response, 
 }
 
 impl Response {
-    /// `response.read(limit)`: up to `limit` bytes, empty at the end.
-    pub fn read(&mut self, limit: usize, cancellable: bool) -> Result<Vec<u8>, Error> {
+    /// `response.read(limit)`: up to `limit` bytes, empty at the end; `Error::Timeout` at `deadline`.
+    pub fn read(
+        &mut self,
+        limit: usize,
+        cancellable: bool,
+        deadline: f64,
+    ) -> Result<Vec<u8>, Error> {
         let mut out = Vec::new();
         if !self.pending.is_empty() {
             let take = limit.min(self.pending.len());
@@ -419,7 +433,7 @@ impl Response {
         let mut buffer = vec![0u8; 65536];
         while out.len() < limit && !self.finished {
             let want = (limit - out.len()).min(buffer.len());
-            let n = read_some(&mut self.stdout, &mut buffer[..want], cancellable)?;
+            let n = read_some(&mut self.stdout, &mut buffer[..want], cancellable, deadline)?;
             if n == 0 {
                 self.finished = true;
                 match self.child.wait().ok().and_then(|s| s.code()) {
@@ -441,6 +455,20 @@ impl Response {
             out.extend_from_slice(&buffer[..n]);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+impl Response {
+    /// A response whose body is what `child` prints (update_tests.rs).
+    pub(super) fn of(mut child: Child) -> Response {
+        Response {
+            stdout: child.stdout.take().expect("piped"),
+            child,
+            pending: Vec::new(),
+            status: 200,
+            finished: false,
+        }
     }
 }
 

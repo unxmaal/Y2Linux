@@ -920,3 +920,79 @@ fn a_drive_that_cannot_bind_falls_back_to_music_transfer() {
     assert_eq!(disk(&record), ("Kept", Some("drive_unavailable")));
     assert!(!usb.fixture.exists("/run/y2/sd-lent.json"));
 }
+
+const PRESENCE: &str = "/sys/class/power_supply/y2-usb-presence/online";
+
+/// The responder exits on every start; whether the service gave up within `passes`.
+fn gives_up(usb: &mut Usb, passes: usize) -> bool {
+    (0..passes).any(|_| {
+        if usb.service.child.is_some() {
+            usb.responder_exits();
+        }
+        usb.tick();
+        usb.service.terminal
+    })
+}
+
+#[test]
+fn a_computer_that_keeps_breaking_the_connection_is_stopped_until_it_is_unplugged() {
+    let mut usb = Usb::new();
+    usb.fixture.put(PRESENCE, "1");
+    usb.ready();
+    assert!(gives_up(&mut usb, 20));
+    // The controller reads "not attached" while the gadget is unbound, cable or not.
+    for cable in ["not attached", "configured", "not attached"] {
+        usb.cable(cable);
+        assert_eq!(usb.tick()["reason"], "responder_restart_budget");
+    }
+}
+
+#[test]
+fn a_responder_that_fails_without_a_cable_is_stopped() {
+    let mut usb = Usb::new();
+    usb.fixture.put(PRESENCE, "0");
+    usb.tick();
+    assert!(gives_up(&mut usb, 20));
+    assert_eq!(usb.tick()["reason"], "responder_restart_budget");
+}
+
+#[test]
+fn a_computer_that_broke_the_connection_five_times_does_not_end_usb_until_a_restart() {
+    let mut usb = Usb::new();
+    usb.fixture.put(PRESENCE, "1");
+    usb.ready();
+    for _ in 0..5 {
+        if usb.service.child.is_some() {
+            usb.responder_exits();
+        }
+        usb.tick();
+        usb.tick();
+    }
+    assert_eq!(usb.tick()["reason"], "responder_restart_budget");
+    // Unplugged, then in another computer.
+    usb.cable("not attached");
+    usb.fixture.put(PRESENCE, "0");
+    usb.tick();
+    usb.tick();
+    usb.descriptors();
+    usb.fixture.put(PRESENCE, "1");
+    usb.cable("configured");
+    usb.tick();
+    let record = usb.tick();
+    assert_eq!(record["state"], "Ready", "{}", record["reason"]);
+}
+
+#[test]
+fn a_damaged_usb_mode_record_still_offers_music_transfer() {
+    for damaged in ["", "{", "[]", "\u{0}\u{0}"] {
+        let mut usb = Usb::new();
+        usb.fixture
+            .put("/data/system/platform/usb-mode.json", damaged);
+        let record = usb.ready();
+        assert_eq!(
+            (&record["mode"], &record["state"]),
+            (&"mtp".into(), &"Ready".into()),
+            "{damaged:?}"
+        );
+    }
+}

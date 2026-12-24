@@ -88,6 +88,12 @@ pub struct Retry {
     pub next: f64,
     /// Why the last try failed (`HTTP_503`, an exception class).
     pub error: String,
+    /// Made before the clock was set: its own time says nothing about its age.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub clock_unset: bool,
+    /// Such a report's age counts from here (the first upload run with a set clock).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<f64>,
 }
 
 /// The last report made (`last`, shown by Reborn's report screen): queued or saved here, then

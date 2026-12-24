@@ -100,6 +100,13 @@ pub fn queue(
     }
     let count = value.count(&day) + 1;
     value.daily.insert(day.clone(), count);
+    if !crate::commands::time::tls_ready(root) {
+        let retry = Retry {
+            clock_unset: true,
+            ..Retry::default()
+        };
+        value.uploads.insert(name.clone(), retry);
+    }
     let mut reported = value.reported(&boot).to_vec();
     reported.extend(triggers.iter().cloned());
     // Only this boot's are kept.
@@ -322,6 +329,9 @@ fn upload_queue(
     let mut results = Vec::new();
     for path in &queued {
         let name = state::name(path);
+        if let Some(entry) = retries.get_mut(&name).filter(|entry| entry.clock_unset) {
+            entry.since.get_or_insert(now);
+        }
         let entry = retries.get(&name).cloned().unwrap_or_default();
         if entry.next > now && !connected {
             continue;
@@ -339,10 +349,9 @@ fn upload_queue(
             results.push(Uploaded::Dropped { reason }.item(name));
             continue;
         };
-        let made = index
-            .created_utc
-            .as_deref()
-            .and_then(clock::fromisoformat)
+        let made = entry
+            .since
+            .or_else(|| index.created_utc.as_deref().and_then(clock::fromisoformat))
             .or_else(|| {
                 use std::os::unix::fs::MetadataExt;
                 std::fs::metadata(path)
@@ -405,6 +414,7 @@ fn upload_queue(
                         attempts,
                         next,
                         error: reason.clone(),
+                        ..entry
                     },
                 );
                 settle(&mut value, &index, "failed", |last| {

@@ -823,7 +823,14 @@
       "unclean": "boot-z",
       "update": "11000:RolledBack"
      },
-     "uploads": {}
+     "uploads": {
+      "<stamp>-<uuid>.tar.gz": {
+       "attempts": 0,
+       "clock_unset": true,
+       "error": "",
+       "next": "<volatile>"
+      }
+     }
     },
     "mode": "0o600",
     "type": "file"
