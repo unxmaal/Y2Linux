@@ -63,7 +63,13 @@ static inline int y2_spm_suspend_arm(const struct y2_spm_io *io, unsigned addres
 	y2_spm_update(io, SPM_CLK_CON, CC_SYSSETTLE_SEL, CC_SYSSETTLE_SEL);
 	io->write(io->context, SPM_CLK_SETTLE, 0);
 	settle = io->read(io->context, SPM_CLK_SETTLE);
-	if (settle > 99) return -ERANGE; /* do not underflow the vendor subtraction */
+	for (n = 0; settle > 99 && n < 10; n++) {
+		io->delay(1);
+		settle = io->read(io->context, SPM_CLK_SETTLE);
+	}
+	/* Do not underflow the vendor subtraction. The suspend PCM was not
+	 * started: a refusal to try again after, not a failed sleep. */
+	if (settle > 99) return -EAGAIN;
 	io->write(io->context, SPM_CLK_SETTLE, 99 - settle);
 	y2_spm_reset_pcm(io);
 	io->write(io->context, SPM_PCM_IM_PTR, address);

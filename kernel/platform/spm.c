@@ -708,6 +708,7 @@ static int y2_spm_enter(suspend_state_t state)
 		ret = y2_spm_suspend_arm(&spm_io, pcm_address, infra, Y2_SPM_TICKS(armed_seconds));
 		if (!ret) uart_busy_recoveries++;
 	}
+	if (ret == -EAGAIN) y2_pm_note("suspend_settle", (int)spm_read(spm_base, SPM_CLK_SETTLE));
 	y2_spm_journal_snapshot();
 	if (!ret) {
 		y2_pm_mark(Y2_PM_PCM_INSTALLED, 0);

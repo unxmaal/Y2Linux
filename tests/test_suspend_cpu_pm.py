@@ -31,7 +31,7 @@ enum { Y2_PM_TIMER_RESTORED, Y2_PM_CIRQ_REPLAYED, Y2_PM_CIRQ_CLONED,
  Y2_PM_AFTER_SPM_RETURN, Y2_PM_CPU_CONTEXT_RESTORED, Y2_PM_NORMAL_PCM_RESTORED,
  Y2_PM_ABORTED };
 enum { SPM_PCM_REG9_DATA, SPM_PCM_TIMER_OUT, SPM_PCM_REG_DATA_INI,
- SPM_PCM_EVENT_REG_STA, SPM_PCM_REG13_DATA, SPM_SLEEP_ISR_STATUS, SPM_SLEEP_CPU_WAKEUP_EVENT };
+ SPM_PCM_EVENT_REG_STA, SPM_CLK_SETTLE, SPM_PCM_REG13_DATA, SPM_SLEEP_ISR_STATUS, SPM_SLEEP_CPU_WAKEUP_EVENT };
 static bool suspend_cirq_pending, spm_broken, cirq_active, core_restored;
 static bool timer_ok=true, cirq_ok=true;
 static unsigned entries, resumes, aborts, suspend_restore_failures;
