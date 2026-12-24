@@ -295,7 +295,15 @@ fn commit(root: &Root, token: &str) -> Result<Manifest, Failure> {
     if data_volume(root)?.generation != volume.generation {
         return Err(Failure::value("data_generation_changed"));
     }
-    publish(root, data.as_fd(), stage.as_fd(), &parts, size, &expected)?;
+    publish(
+        root,
+        data.as_fd(),
+        stage.as_fd(),
+        token,
+        &parts,
+        size,
+        &expected,
+    )?;
     value.state = Some("Committed".into());
     // `staged` refused a manifest without a record.
     if let Some(record) = value.record.as_mut() {
@@ -324,7 +332,8 @@ fn seal(stage: BorrowedFd<'_>, size: i64, expected: &str) -> Result<(), Failure>
         return Err(Failure::value("incomplete_or_invalid_upload"));
     }
     // Copy to an O_EXCL inode: an older SFTP FD cannot mutate the published bytes after
-    // verification. Stale seal files are safe explicit retry artifacts.
+    // verification. An interrupted commit's copy goes first (the stage's lock is held).
+    unlinkat(stage, "sealed.part", 0, true)?;
     let sealed = openat(
         stage,
         "sealed.part",
@@ -370,6 +379,7 @@ fn publish(
     root: &Root,
     data: BorrowedFd<'_>,
     stage: BorrowedFd<'_>,
+    token: &str,
     parts: &[String],
     size: i64,
     expected: &str,
@@ -396,7 +406,7 @@ fn publish(
         if fstat(stage)?.dev == fstat(target.as_fd())?.dev {
             linkat(stage, "sealed.part", target.as_fd(), leaf)?;
         } else {
-            publish_copy(stage, leaf, target.as_fd(), size as u64, expected)?;
+            publish_copy(stage, token, leaf, target.as_fd(), size as u64, expected)?;
         }
     } else {
         // linkat is atomic and fails on an existing name; never overwrite music.
@@ -412,12 +422,17 @@ fn publish(
 /// atomically and never replaces an existing file.
 fn publish_copy(
     stage: BorrowedFd<'_>,
+    token: &str,
     name: &str,
     target: BorrowedFd<'_>,
     size: u64,
     expected: &str,
 ) -> Result<(), Failure> {
-    let temporary = format!(".{name}.y2part");
+    // The upload's own name: another upload of the same song may be copying too.
+    let temporary = format!(".{token}.y2part");
+    unlinkat(target, &temporary, 0, true)?;
+    // An older release's leftover; nothing writes that name now.
+    let _ = unlinkat(target, &format!(".{name}.y2part"), 0, true);
     let source = openat(
         stage,
         "sealed.part",

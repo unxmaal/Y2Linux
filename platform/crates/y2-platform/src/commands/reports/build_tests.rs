@@ -180,3 +180,60 @@ fn progress_writes_at_most_five_times_a_second() {
     progress.close(); // twice is fine
     assert!(!fixture.exists(PROGRESS));
 }
+
+/// Bytes gzip cannot shrink.
+fn noise(size: usize) -> Vec<u8> {
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut noise = Vec::with_capacity(size + 8);
+    while noise.len() < size {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        noise.extend_from_slice(&state.to_le_bytes());
+    }
+    noise
+}
+
+#[test]
+fn a_report_that_cannot_shrink_further_still_ends() {
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let fixture = Fixture::new();
+        let mut members = vec![
+            ("commands/dmesg.txt".to_owned(), noise(64 << 10)),
+            ("files/data/logs/system.log".to_owned(), b"line\n".to_vec()),
+        ];
+        let mut packed = |budget| {
+            pack(
+                &fixture.root,
+                &mut ReportIndex::default(),
+                &mut members,
+                budget,
+            )
+            .len()
+        };
+        let _ = done.send((packed(16 << 10), packed(1)));
+    });
+    let (within, impossible) = ended
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("still packing");
+    assert!(within <= 16 << 10, "the receiver takes no more: {within}");
+    assert!(impossible > 1);
+}
+
+#[test]
+fn a_report_cuts_its_files_before_any_command_output() {
+    let fixture = Fixture::new();
+    let mut members = vec![
+        ("commands/dmesg.txt".to_owned(), noise(8 << 10)),
+        ("files/data/logs/system.log".to_owned(), noise(32 << 10)),
+    ];
+    pack(
+        &fixture.root,
+        &mut ReportIndex::default(),
+        &mut members,
+        16 << 10,
+    );
+    assert_eq!(members[0].1.len(), 8 << 10);
+    assert!(members[1].1.len() < 32 << 10 && !members[1].1.is_empty());
+}

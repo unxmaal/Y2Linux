@@ -73,8 +73,8 @@ class DevicesGoldens(unittest.TestCase):
         self.assertEqual(results['transfer-commit-internal-unverified']['stdout']['reason'],
                          'verified_internal_media_unavailable')
         self.assertEqual(results['transfer-commit-exists']['stdout']['type'], 'FileExistsError')
-        self.assertEqual(results['transfer-commit-sealed-left']['stdout']['reason'],
-                         "[Errno 17] File exists: 'sealed.part'")
+        # What an interrupted commit left never blocks the next one.
+        self.assertEqual(results['transfer-commit-sealed-left']['stdout']['state'], 'Committed')
         self.assertEqual(results['transfer-commit-wrong-hash']['stdout']['reason'], 'upload_hash_or_size_mismatch')
         # A tampered manifest is refused before anything is sealed or published.
         for name in ('transfer-commit-record-not-dict', 'transfer-commit-manifest-list'):

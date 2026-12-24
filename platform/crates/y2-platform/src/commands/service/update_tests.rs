@@ -1278,3 +1278,262 @@ fn a_channel_without_an_index_yet_reads_its_manifest_as_before() {
     let offered = fixture.json("/data/updates/download.json");
     assert!(offered.get("tag").is_none());
 }
+
+// ---- attacks: each names what the owner is entitled to -------------------------------------------
+
+/// A body that never ends, a byte at a time (a throttled or hostile network).
+fn trickle() -> Stream {
+    let child = std::process::Command::new("/bin/sh")
+        .args(["-c", "while printf x; do sleep 0.05; done"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    Stream::Http(Response::of(child))
+}
+
+#[test]
+fn a_trickling_server_never_holds_a_download_past_its_deadline() {
+    let fixture = policy();
+    let destination = fixture.path("/data/updates/manifest.json");
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = copy_stream(
+            &Player,
+            &mut trickle(),
+            &destination,
+            16384,
+            None,
+            Limit::Whole(0.5),
+            false,
+            |_| {},
+        );
+        let _ = done.send(result.err().map(|e| e.text()));
+    });
+    let answer = ended.recv_timeout(Duration::from_secs(10));
+    assert_eq!(
+        answer
+            .expect("a 0.5 s deadline still runs after 10 s")
+            .as_deref(),
+        Some("download_deadline")
+    );
+}
+
+/// What `copy_stream` makes of an endless byte every 50 ms, up to `size` bytes.
+fn trickled(limit: Limit, size: i64) -> Result<(i64, String)> {
+    let fixture = policy();
+    copy_stream(
+        &Player,
+        &mut trickle(),
+        &fixture.path("/data/updates/rootfs.ext4.gz"),
+        size,
+        None,
+        limit,
+        true,
+        |_| {},
+    )
+}
+
+#[test]
+fn a_slow_download_that_moves_goes_on_and_one_that_hardly_moves_ends() {
+    let _serial = serial();
+    let started = std::time::Instant::now();
+    // Four bytes in 0.6 s: 20 bytes take longer than one limit, so only progress can renew it.
+    let slow = trickled(Limit::Progress(0.6, 4), 20);
+    assert_eq!(slow.err().unwrap().text(), "download_size_limit");
+    assert!(started.elapsed() > Duration::from_millis(600));
+    let stalled = trickled(Limit::Progress(0.3, 1000), 5000);
+    assert_eq!(stalled.err().unwrap().text(), "download_deadline");
+}
+
+#[test]
+fn the_owner_can_stop_a_slow_download() {
+    let _serial = serial();
+    CANCELLED.store(false, Ordering::SeqCst);
+    let stop = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(200));
+        CANCELLED.store(true, Ordering::SeqCst);
+    });
+    let stopped = trickled(Limit::Progress(5.0, 4), 5000);
+    stop.join().unwrap();
+    CANCELLED.store(false, Ordering::SeqCst);
+    assert!(stopped.err().unwrap().cancelled());
+}
+
+#[test]
+fn a_check_on_a_full_player_keeps_the_offered_release() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    let fixture = policy();
+    volume(&fixture);
+    fixture.put_json(
+        "/data/updates/download.json",
+        &json!({"schema": 1, "state": "Checked", "release_version": "v36", "sequence": 36}),
+    );
+    let source = package(&fixture, "v36", 4096).path();
+    io.available(|| 0);
+    let (result, _) = answering(&fixture, vec![blkid()], |root| {
+        stage(root, &io, Some(&source), None, true, None)
+    });
+    assert_eq!(result.err().unwrap().text(), "update_data_space_reserve");
+    let shown = fixture.json("/data/updates/download.json");
+    assert_eq!(shown["release_version"], json!("v36"), "{shown}");
+}
+
+#[test]
+fn a_check_while_an_update_is_queued_keeps_its_verified_record() {
+    let _serial = serial();
+    let io = Fake::default();
+    let fixture = policy();
+    volume(&fixture);
+    let source = package(&fixture, "v36", 4096).path();
+    fixture.put_json(
+        "/data/updates/state.json",
+        &json!({"schema": 2, "state": "Queued"}),
+    );
+    fixture.put_json(
+        "/data/updates/download.json",
+        &json!({"schema": 1, "state": "Verified", "release_version": "v36", "bytes": 5700}),
+    );
+    fixture.put("/data/updates/pending/manifest.json", "{}");
+    for check in [true, false] {
+        let (result, _) = answering(&fixture, vec![blkid()], |root| {
+            stage(root, &io, Some(&source), None, check, None)
+        });
+        assert_eq!(result.err().unwrap().text(), "update_already_pending");
+        assert!(fixture.exists("/data/updates/pending/manifest.json"));
+        let shown = fixture.json("/data/updates/download.json");
+        assert_eq!(shown["state"], json!("Verified"), "{shown}");
+    }
+}
+
+#[test]
+fn a_power_cut_at_any_step_of_a_download_leaves_the_next_one_working() {
+    let _serial = serial();
+    let io = Fake::default();
+    let staging = json!({"schema": 1, "state": "Staging", "id": incoming()});
+    let steps: [(&str, Vec<String>); 5] = [
+        ("directory made", vec![]),
+        (
+            "manifest half read",
+            vec![format!("{}/manifest.json", incoming())],
+        ),
+        (
+            "payload half read",
+            vec![
+                format!("{}/manifest.json", incoming()),
+                format!("{}/manifest.sig", incoming()),
+                format!("{}/rootfs.ext4.gz", incoming()),
+            ],
+        ),
+        ("index read", vec![format!("{}/releases.json", incoming())]),
+        (
+            "renamed, not queued",
+            vec!["/data/updates/pending/rootfs.ext4.gz".into()],
+        ),
+    ];
+    for (step, files) in steps {
+        let fixture = policy();
+        volume(&fixture);
+        let package = package(&fixture, "test-v1", 4096);
+        let source = package.path();
+        fixture.mkdir(&incoming());
+        for file in &files {
+            fixture.put(file, "half");
+        }
+        fixture.put_json("/data/updates/download.json", &staging);
+        fixture.put("/data/updates/.stage.lock", "");
+        assert_eq!(
+            json!(status(&fixture.root))["download"]["failure"],
+            json!("download_interrupted"),
+            "{step}"
+        );
+        let answers = vec![blkid(), package.check(), queued()];
+        let (result, _) = answering(&fixture, answers, |root| {
+            stage(root, &io, Some(&source), None, false, None)
+        });
+        assert_eq!(result.unwrap()["state"], json!("Queued"), "{step}");
+        assert_eq!(
+            fs::metadata(fixture.path("/data/updates/pending/rootfs.ext4.gz"))
+                .unwrap()
+                .len(),
+            3000,
+            "{step}"
+        );
+        assert!(fixture.root.glob("/data/updates/.incoming-*").is_empty());
+    }
+}
+
+#[test]
+fn a_package_changed_between_check_and_copy_is_never_queued() {
+    // Longer, shorter, another file of the same size, a captive portal's page, an empty file.
+    let _serial = serial();
+    let io = Fake::default();
+    for (body, failure) in [
+        (vec![0u8; 3001], "download_size_limit"),
+        (vec![0u8; 2999], "incomplete_download"),
+        (vec![0u8; 3000], "download_hash_mismatch"),
+        (b"<html>Welcome</html>".to_vec(), "incomplete_download"),
+        (Vec::new(), "incomplete_download"),
+    ] {
+        let fixture = policy();
+        volume(&fixture);
+        let package = package(&fixture, "test-v1", 4096);
+        fs::write(package.directory.join("rootfs.ext4.gz"), body).unwrap();
+        let source = package.path();
+        let answers = vec![blkid(), package.check(), queued()];
+        let (result, calls) = answering(&fixture, answers, |root| {
+            stage(root, &io, Some(&source), None, false, None)
+        });
+        assert_eq!(result.err().unwrap().text(), failure);
+        assert!(!asked(&calls, "queue"));
+        assert!(!fixture.exists("/data/updates/pending"));
+    }
+}
+
+#[test]
+fn a_local_package_of_links_or_folders_is_refused() {
+    let _serial = serial();
+    let io = Fake::default();
+    let fixture = policy();
+    volume(&fixture);
+    let package = package(&fixture, "test-v1", 4096);
+    let source = package.path();
+    let rootfs = package.directory.join("rootfs.ext4.gz");
+    fs::rename(&rootfs, package.directory.join("other")).unwrap();
+    std::os::unix::fs::symlink("other", &rootfs).unwrap();
+    let answers = || vec![blkid(), package.check(), queued()];
+    let (result, calls) = answering(&fixture, answers(), |root| {
+        stage(root, &io, Some(&source), None, false, None)
+    });
+    assert!(result.is_err() && !asked(&calls, "queue"));
+    fs::remove_file(&rootfs).unwrap();
+    fs::create_dir(&rootfs).unwrap();
+    let (result, calls) = answering(&fixture, answers(), |root| {
+        stage(root, &io, Some(&source), None, false, None)
+    });
+    assert_eq!(
+        result.err().unwrap().text(),
+        "local_package_regular_files_required"
+    );
+    assert!(!asked(&calls, "queue"));
+}
+
+#[test]
+fn a_clock_set_back_by_years_never_stops_the_daily_check() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    let fixture = policy();
+    volume(&fixture);
+    fixture.put_json("/run/y2/network.json", &json!({"state": "Online"}));
+    fixture.put_json(
+        "/data/updates/last-check.json",
+        &json!({"schema": 1, "attempt": 9e9, "time": 9e9, "result": "checked"}),
+    );
+    io.clock(true, true);
+    io.now.set(Some(1.8e9));
+    let package = package(&fixture, "new", 4096);
+    serving(&mut io, &package, false);
+    let answers = vec![blkid(), package.check()];
+    let (result, _) = answering(&fixture, answers, |root| automatic_check(root, &io));
+    assert_eq!(result.unwrap()["result"], json!("checked"));
+}
