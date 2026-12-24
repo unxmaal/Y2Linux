@@ -101,10 +101,11 @@ fn ntp_running(root: &Root) -> bool {
         .is_some_and(|pid| pid > 1 && y2p_core::sys::alive(pid))
 }
 
-/// Reborn drew while the boot journal still waits for it: `boot-stage application_ready`. Whether the
+/// Reborn drew (and the enabled radios are up) while the boot journal still waits for it:
+/// `boot-stage application_ready`. Whether the
 /// journal is past that wait (nothing more to record this boot).
 fn application_drawn(root: &Root) -> bool {
-    if !update::ApplicationReady::read(root).drawn(root) {
+    if !update::ApplicationReady::read(root).drawn(root) || update::radios_starting(root) {
         return false;
     }
     let waiting = matches!(

@@ -10003,7 +10003,7 @@
      "media_verify (spawn when media-mount.json read_only=='checking' and boot_id matches, retry 30 s after each exit)",
      "Online and >=60 s since last: ctx.command S43y2-time start",
      "radio_firmware (every tick until ready; spawn firmware scan if a candidate system.img exists or maintenance due; when ready re-check only on maintenance passes: not present() or leftover_waiting())",
-     "maintenance pass (due): space --cleanup; remember_time; daily_update_check; error_reports; settled |= health_settled(update health-ack); boot-stage application_ready when application-ready.json boot_id==current and first_frame is true and boot.json last_stage in (platform_start, services_started)",
+     "maintenance pass (due): space --cleanup; remember_time; daily_update_check; error_reports; settled |= health_settled(update health-ack); boot-stage application_ready when application-ready.json boot_id==current and first_frame is true and boot.json last_stage in (platform_start, services_started) and no enabled radio is still starting (45 s after boot at most)",
      "monitor.wait(max(0.05, interval-elapsed), wake_fd)"
     ],
     "health_settled": "True once health-ack output parses to a dict with state not in (None, 'PendingHealth', 'Failed') (service.py:59-67); 'null' from a non-pending path parses to None -> not dict -> False. Note update status returned for non-pending journal has state Idle/Acknowledged/... -> settled. settled only lengthens dark maintenance to 300 s",
@@ -10113,7 +10113,7 @@
    },
    "reads": [
     "/media/internal (mountpoint -q)",
-    "boot-gate: /proc/uptime, /run/y2/power.sock (-S), /run/y2/power.json (-s), /run/y2/network.json (-s), /run/dbus/system_bus_socket, /data/network/enabled, /data/bluetooth/enabled, /run/y2/connectivity.pid, /run/y2/factory/ready, /run/y2/calibration-ready, /sys/devices/platform/18070000.connectivity/status, /run/wpa_supplicant/global, /sys/class/net/wlan0, /sys/class/bluetooth/hci0, /run/y2/bluealsa.pid"
+    "boot-gate: /proc/uptime, /run/y2/power.sock (-S), /run/y2/power.json (-s), /run/y2/network.json (-s), /run/dbus/system_bus_socket"
    ],
    "writes": [
     {
@@ -10124,7 +10124,7 @@
     {
      "path": "/run/reborn-splash/phase",
      "how": "boot-gate milestone printf",
-     "shape": "platform_ready|conn_factory|conn_calibration|conn_activated|conn_wifi_wait|conn_wifi|conn_bluetooth_wait|conn_bluetooth|system_ready"
+     "shape": "platform_ready|system_ready"
     },
     {
      "path": "/run/y2/time-boot.log",
@@ -13079,7 +13079,7 @@
      "...status/journal fields"
     ],
     "important_fields": {
-     "state": "not PendingHealth -> full status(); 'PendingHealth' with reason application_first_frame_missing | application_pid_missing | application_generation_changed | core_health_not_OK | application_not_ready; 'Acknowledged' journal from core ack; after 180 s: core rollback + prepare journal (RollbackPending)",
+     "state": "not PendingHealth -> full status(); 'PendingHealth' with reason application_first_frame_missing | radios_starting | application_pid_missing | application_generation_changed | core_health_not_OK | application_not_ready; 'Acknowledged' journal from core ack; after 180 s: core rollback + prepare journal (RollbackPending)",
      "service": "health_settled: settled once state not in (None, PendingHealth, Failed)"
     },
     "failure_shapes": [
