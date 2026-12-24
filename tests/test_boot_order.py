@@ -150,26 +150,15 @@ class BootOrder(unittest.TestCase):
         self.assertGreater(elapsed, .35, 'did not wait for the platform and the bus')
         self.assertLess(elapsed, 3, 'no fixed hold once everything is up')
 
-    def test_radios_are_only_waited_for_when_enabled_and_each_step_is_reported(self):
+    def test_enabled_radios_cost_no_wait(self):
         tree = self.tree
-        status = 'sys/devices/platform/18070000.connectivity/status'
-        tree.put(status, 'activated=0\n')
+        tree.put('sys/devices/platform/18070000.connectivity/status', 'activated=0\n')
         def platform():
             tree.put('run/y2/power.json', '{}\n'); tree.put('run/y2/network.json', '{}\n')
             tree.socket('run/y2/power.sock'); tree.socket('run/dbus/system_bus_socket')
-        stages = [
-            (.1, platform),
-            (.3, lambda: tree.put('run/y2/factory/ready')),
-            (.3, lambda: tree.put('run/y2/calibration-ready')),
-            (.3, lambda: tree.put(status, 'activated=1 mode=full\n')),
-            (.3, lambda: (tree.socket('run/wpa_supplicant/global'),
-                          tree.path('sys/class/net/wlan0').mkdir())),
-            (.3, lambda: (tree.path('sys/class/bluetooth/hci0').mkdir(), tree.put('run/y2/bluealsa.pid', '1\n'))),
-        ]
-        seen, elapsed = self.run_gate(stages, radios=('network', 'bluetooth'))
-        self.assertEqual(seen, ['platform_ready', 'conn_factory', 'conn_calibration', 'conn_activated',
-                                'conn_wifi_wait', 'conn_wifi', 'conn_bluetooth_wait', 'conn_bluetooth', 'system_ready'])
-        self.assertGreater(elapsed, 1.5)
+        seen, elapsed = self.run_gate([(.1, platform)], limit=6, radios=('network', 'bluetooth'))
+        self.assertEqual(seen, ['platform_ready', 'system_ready'])
+        self.assertLess(elapsed, 2, 'the player starts before the radios')
 
     def test_disabled_radios_cost_no_wait(self):
         tree = self.tree
@@ -179,25 +168,6 @@ class BootOrder(unittest.TestCase):
         seen, elapsed = self.run_gate([(.1, platform)])
         self.assertEqual(seen, ['platform_ready', 'system_ready'])
         self.assertLess(elapsed, 2)
-
-    def test_a_dead_connectivity_service_does_not_hold_boot(self):
-        tree = self.tree
-        def platform():
-            tree.put('run/y2/power.json', '{}\n'); tree.put('run/y2/network.json', '{}\n')
-            tree.socket('run/y2/power.sock'); tree.socket('run/dbus/system_bus_socket')
-        victim = subprocess.Popen(['sleep', '60'])
-        stages = [(.1, platform), (.2, lambda: (victim.kill(), victim.wait()))]
-        tree.put('data/network/enabled', '1\n')
-        sleeper = victim
-        tree.put('run/y2/connectivity.pid', f'{sleeper.pid}\n')
-        gate = tree.script(GATE, 'gate')
-        threading.Timer(.1, platform).start()
-        threading.Timer(.4, lambda: (victim.kill(), victim.wait())).start()
-        started = time.monotonic()
-        result = subprocess.run([*SH, str(gate), '30'], capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertLess(time.monotonic() - started, 5, 'gave up on radios as soon as their service was gone')
-        self.assertEqual(tree.phase(), 'system_ready')
 
     def test_gate_never_blocks_boot_for_good(self):
         seen, elapsed = self.run_gate([], limit=1)

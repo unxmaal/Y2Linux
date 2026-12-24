@@ -214,13 +214,17 @@ int main(int argc,char **argv) {
         # The storage setup's media_setup milestones (both directions): platform/crates/y2-platform/src/
         # commands/boot_tests.rs every_milestone_a_producer_reports_is_in_the_table.
         media = {t for t in tokens if re.fullmatch(r'media_setup(_\d+)?', t)}
-        # Reborn's start-up: main.rs and its main loop (main_loop.rs reports `ready` since the 9.1 refactor).
-        main = ''.join((REBORN / 'app/reborn/src' / f).read_text() for f in ('main.rs', 'main_loop.rs'))
+        # Reborn's start-up: main.rs and its main loop.
+        main = ''.join((REBORN / 'app/reborn/src' / f).read_text()
+                       for f in ('main.rs', 'main_loop.rs', 'main_loop/render.rs'))
         reported = set(re.findall(r'startup_phase\(&log, process_started, "(\w+)"\)', main))
         self.assertEqual(reported - tokens, set(), 'Reborn reports a milestone the splash does not know')
         self.assertIn('boot_milestone("ready")', main)
-        # Every milestone the table promises has a producer; nothing is a dead entry.
-        produced = (stages | rcs | gate | media | reported | {'start', 'ready'}) - {'initramfs'}
+        # Every milestone the table promises has a producer; nothing is a dead entry, except the
+        # radios' own steps: Reborn starts before them, and older images still report them.
+        radios = {t for t in tokens if t.startswith('conn_')}
+        self.assertEqual(gate, {'platform_ready', 'system_ready'})
+        produced = (stages | rcs | gate | media | reported | radios | {'start', 'ready'}) - {'initramfs'}
         self.assertEqual(tokens - produced, set(), 'table entries nobody reports')
 
     def test_progress_never_regresses_and_ignores_unknown_names(self):
