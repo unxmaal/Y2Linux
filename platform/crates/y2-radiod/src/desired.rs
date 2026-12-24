@@ -186,4 +186,38 @@ mod tests {
         assert!(odd.policy.manual.is_empty());
         fs::remove_dir_all(dir).expect("cleanup");
     }
+
+    #[test]
+    fn files_cut_off_or_damaged_never_switch_a_radio_on() {
+        let (root, dir) = root();
+        let kept = r#"{"schema":1,"preference":"LDAC","manual":["11:22:33:44:55:66"]}"#;
+        for end in 0..kept.len() {
+            fs::write(dir.join("data/bluetooth/radiod.json"), &kept[..end]).expect("fixture");
+            assert_eq!(Desired::load(&root).policy, Policy::default());
+        }
+        for bad in [&b""[..], b"\n", b"11", b"true", b"\xff\xfe", b"\0\0"] {
+            for name in ["bluetooth/enabled", "network/enabled"] {
+                fs::write(dir.join("data").join(name), bad).expect("fixture");
+            }
+            fs::write(dir.join("data/bluetooth/preferred-audio"), bad).expect("fixture");
+            let desired = Desired::load(&root);
+            assert!(!desired.bluetooth && !desired.wifi && desired.preferred.is_none());
+        }
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_daemon_killed_while_saving_leaves_the_last_choice() {
+        let (root, dir) = root();
+        let mut desired = Desired::load(&root);
+        desired.bluetooth = true;
+        desired.save_bluetooth(&root);
+        // The half-written file of the save that was cut short.
+        fs::write(dir.join("data/bluetooth/.enabled.radiod.tmp"), "").expect("fixture");
+        assert!(Desired::load(&root).bluetooth);
+        desired.bluetooth = false;
+        desired.save_bluetooth(&root);
+        assert!(!Desired::load(&root).bluetooth, "the next save works");
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
 }

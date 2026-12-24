@@ -7,7 +7,7 @@
 //! A search for devices also makes the player visible for a while, so that a device which pairs
 //! from its own side (a car, Y2Linux #116) finds it; the owner confirms its number here as well.
 // SPDX-License-Identifier: GPL-2.0-only
-use super::{bus::Kind, Controller};
+use super::{bus::Kind, pace, Controller};
 use dbus::{blocking::Proxy, Message};
 use std::time::{Duration, Instant};
 use y2p_contract::radiod::Pairing;
@@ -33,9 +33,18 @@ pub struct Agent {
     welcomed: Option<(String, Instant, bool)>,
     /// The PIN the owner is asked to type on the other device, while its question is shown.
     pin: Option<String>,
+    /// The device whose pairing the owner ended: its failure is no news.
+    pub ended: Option<String>,
 }
 
 impl Agent {
+    /// BlueZ ended: nobody waits for these answers, and its next question must be asked.
+    pub fn bluez_ended(&mut self) {
+        self.question = None;
+        self.pin = None;
+        self.welcomed = None;
+    }
+
     pub fn deadline(&self) -> Option<Instant> {
         let question = self.question.as_ref().map(|(_, _, at)| *at + ANSWER_WITHIN);
         let welcome = self
@@ -199,11 +208,9 @@ impl Controller {
                     _ => "Allow audio device?".into(),
                 };
                 self.pairing.pin = pin;
-                self.pairing.question.replace((
-                    message,
-                    Pairing { device, display },
-                    Instant::now(),
-                ));
+                self.pairing
+                    .question
+                    .replace((message, Pairing { device, display }, pace::now()));
             }
             _ => {
                 // RequestPasskey (the owner would type the other device's digits here) and
@@ -218,7 +225,7 @@ impl Controller {
     /// The owner's answer to the question shown.
     pub(super) fn confirm(&mut self, accept: bool) -> bool {
         let Some((message, pairing, _)) = self.pairing.question.take() else {
-            return false;
+            return !accept && self.end_own_pairing(None);
         };
         let pin = self.pairing.pin.take();
         // A pairing this player did not start: the other device pairs from its side.
@@ -227,7 +234,7 @@ impl Controller {
             Some("RequestConfirmation" | "RequestAuthorization" | "RequestPinCode")
         );
         if accept && pairing_question && !self.in_flight(|k| matches!(k, Kind::Pair(_))) {
-            self.pairing.welcomed = Some((pairing.device, Instant::now(), false));
+            self.pairing.welcomed = Some((pairing.device, pace::now(), false));
         }
         if let Some(bus) = &self.bus {
             bus.send(if accept {
@@ -312,7 +319,7 @@ impl Controller {
             bus.set_now(target("Discoverable"), true)
         });
         match shown {
-            Ok(()) => self.pairing.visible_until = Some(Instant::now() + VISIBLE_FOR),
+            Ok(()) => self.pairing.visible_until = Some(pace::now() + VISIBLE_FOR),
             Err(error) => self
                 .journal
                 .event("visible_failed", serde_json::json!({"error": error})),

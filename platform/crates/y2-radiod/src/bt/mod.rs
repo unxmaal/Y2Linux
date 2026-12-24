@@ -10,6 +10,7 @@ mod bus;
 mod codec;
 mod ladder;
 mod links;
+mod pace;
 mod publish;
 mod reconcile;
 mod requests;
@@ -40,6 +41,11 @@ use y2p_core::Root;
 /// An order for the controller: a client's request and where to answer.
 pub enum Order {
     Request(Request, Client),
+    /// A subscriber's connection ended; whether it was the last one.
+    Gone {
+        client: u64,
+        last: bool,
+    },
 }
 
 /// How the arbiter reaches the controller.
@@ -50,13 +56,32 @@ pub struct Handle {
 
 impl Handle {
     pub fn send(&self, request: Request, client: Client) {
+        self.order(Order::Request(request, client));
+    }
+
+    pub fn gone(&self, client: u64, last: bool) {
+        self.order(Order::Gone { client, last });
+    }
+
+    fn order(&self, order: Order) {
         let sent = self
             .orders
             .as_ref()
-            .is_some_and(|orders| orders.send(Order::Request(request, client)).is_ok());
+            .is_some_and(|orders| orders.send(order).is_ok());
         if sent {
             self.waker.wake();
         }
+    }
+}
+
+#[cfg(test)]
+impl Handle {
+    /// A handle without a controller, and what it was told.
+    pub fn for_tests() -> io::Result<(Handle, Receiver<Order>)> {
+        let (orders, told) = channel();
+        let waker = Wake::new()?.waker();
+        let orders = Some(orders);
+        Ok((Handle { orders, waker }, told))
     }
 }
 
@@ -145,6 +170,8 @@ struct Discovery {
     seen: BTreeSet<String>,
     /// StartDiscovery was sent (once the adapter is on).
     started: bool,
+    /// Whose connection asked for it.
+    client: u64,
 }
 
 pub struct Controller {
@@ -161,6 +188,10 @@ pub struct Controller {
     dirty: bool,
     observed_at: Instant,
     observe_misses: u32,
+    /// BlueZ did not answer the last look: the next one then.
+    look_again: Option<Instant>,
+    /// Whose request is being carried out.
+    client: u64,
     records: BTreeMap<String, Record>,
     /// The headset the owner asked for by a tap this run (else the preferred one).
     asked: Option<String>,
@@ -173,12 +204,17 @@ pub struct Controller {
     reload_codecs: bool,
     /// Streams the player holds open, per device (a probe and a sink may overlap).
     streams: BTreeMap<String, u32>,
+    /// Streams whose player's connection ended: over once BlueALSA shows them stopped.
+    orphans: BTreeSet<String>,
     sleep: Sleep,
     /// Set when a sleep begins: whether no headset was connected then. The adapter's next power-on
     /// (the wake) looks for the headset once instead of three times (`links::Trigger::Wake`).
     asleep_alone: Option<bool>,
     power: Power,
     discovery: Option<Discovery>,
+    /// A search of ours may run in the radio, and when to ask BlueZ (again) to end an unwanted one.
+    searched: bool,
+    search_end: Instant,
     /// Pair asked for headphones still paired: their old pairing was removed, and they are paired
     /// again once they show up unpaired, by this deadline (Y2Reborn #292).
     repair: Option<(String, Instant)>,
@@ -201,7 +237,7 @@ impl Controller {
         wake: Wake,
         desired: Desired,
     ) -> Controller {
-        let now = Instant::now();
+        let now = pace::now();
         let seed = y2p_core::clock::boottime_ns() / 1000;
         Controller {
             root: root.clone(),
@@ -218,11 +254,14 @@ impl Controller {
             dirty: true,
             observed_at: now,
             observe_misses: 0,
+            look_again: None,
+            client: 0,
             records: BTreeMap::new(),
             asked: None,
             held: BTreeSet::new(),
             reasons: BTreeMap::new(),
             streams: BTreeMap::new(),
+            orphans: BTreeSet::new(),
             reload_codecs: false,
             sleep: Sleep::Awake,
             asleep_alone: None,
@@ -233,6 +272,8 @@ impl Controller {
                 cycle: None,
             },
             discovery: None,
+            searched: false,
+            search_end: now,
             repair: None,
             scan: Scan::Idle,
             pairing: agent::Agent::default(),
@@ -251,7 +292,7 @@ impl Controller {
         );
         // The first look sees the adapter come on: a power-on for the preferred headset.
         loop {
-            let now = Instant::now();
+            let now = pace::now();
             self.supervise.check(now);
             self.connect_bus(now);
             self.drain_bus();
@@ -259,8 +300,8 @@ impl Controller {
                 return;
             }
             self.observe(now);
-            self.expire(Instant::now());
-            self.reconcile(Instant::now());
+            self.expire(pace::now());
+            self.reconcile(pace::now());
             self.publish();
             self.wait();
         }
@@ -271,6 +312,7 @@ impl Controller {
         loop {
             match self.orders.try_recv() {
                 Ok(Order::Request(request, client)) => self.request(request, client),
+                Ok(Order::Gone { client, last }) => self.client_gone(client, last),
                 Err(std::sync::mpsc::TryRecvError::Empty) => return true,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return false,
             }
@@ -284,7 +326,7 @@ impl Controller {
         if self.drain_bus() > 0 || self.dirty {
             return;
         }
-        let now = Instant::now();
+        let now = pace::now();
         let until = self.next_deadline(now);
         let mut fds = vec![libc::pollfd {
             fd: self.wake.fd(),
@@ -295,7 +337,7 @@ impl Controller {
             fds.push(bus.pollfd());
         }
         fds.extend(self.supervise.pollfds());
-        let left = until.saturating_duration_since(now);
+        let left = pace::real(until.saturating_duration_since(now));
         let _ = y2p_core::sys::poll(&mut fds, left, y2p_core::sys::Rounding::Up);
         self.wake.drain();
         if fds.iter().skip(1).any(|fd| fd.revents != 0) {
@@ -323,6 +365,7 @@ impl Controller {
             consider(Some(self.bus_retry));
         }
         consider(Some(self.observed_at + Duration::from_secs(60)));
+        consider(self.look_again);
         for record in self.records.values() {
             consider(record.episode.as_ref().map(|e| e.next));
             consider(record.connecting.map(|at| at + links::STUCK));
@@ -330,6 +373,8 @@ impl Controller {
             consider(record.pcm_missing_since.map(|at| at + settle::PCM_WAIT));
         }
         consider(self.discovery.as_ref().map(|d| d.until));
+        consider(self.unwanted_search().then_some(self.search_end));
+        consider(self.repair.as_ref().map(|(_, until)| *until));
         consider(self.pairing.deadline());
         consider((!self.power.in_flight).then_some(self.power.next));
         consider(self.power.cycle.map(|at| at + Duration::from_secs(2)));
@@ -361,7 +406,7 @@ impl Controller {
     }
 
     fn trigger(&mut self, address: &str, trigger: links::Trigger) {
-        let now = Instant::now();
+        let now = pace::now();
         let record = self.records.entry(address.to_owned()).or_default();
         record.parked = false;
         record.cancels = 0;

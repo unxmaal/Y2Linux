@@ -2,6 +2,7 @@
 //! the adapter, the devices, their A2DP transports and BlueALSA's PCMs, each PCM with a generation
 //! that changes whenever its stream changes.
 // SPDX-License-Identifier: GPL-2.0-only
+use super::pace;
 use dbus::{
     arg::PropMap,
     blocking::{
@@ -106,6 +107,12 @@ impl World {
         self.pcms.iter().find(|pcm| pcm.playback_for(&device.path))
     }
 
+    /// Whether BlueALSA runs this device's stream.
+    pub fn running(&self, address: &str) -> bool {
+        self.pcm_for(address)
+            .is_some_and(|pcm| pcm.running == Some(true))
+    }
+
     /// A2DP is set up: BlueZ resolved the services, or BlueALSA has the stream. BlueZ looks up no
     /// services for a known headset that connects by itself, so its ServicesResolved stays false.
     pub fn set_up(&self, dev: &Dev) -> bool {
@@ -164,6 +171,9 @@ impl Generations {
     }
 }
 
+/// How long BlueZ may take to show its objects.
+const LOOK_WITHIN: Duration = Duration::from_secs(2);
+
 type Objects = HashMap<dbus::Path<'static>, HashMap<String, PropMap>>;
 
 fn text(p: &PropMap, key: &str) -> String {
@@ -205,7 +215,7 @@ pub fn observe(channel: &Channel, generations: &mut Generations) -> Result<World
         ..World::default()
     };
     if let Some(bluez) = world.bluez.clone() {
-        let objects = Proxy::new(bluez.as_str(), "/", Duration::from_secs(2), channel)
+        let objects = Proxy::new(bluez.as_str(), "/", pace::real(LOOK_WITHIN), channel)
             .get_managed_objects()
             .map_err(|e| e.name().unwrap_or("org.bluez: no answer").to_owned())?;
         bluez_objects(&mut world, objects);

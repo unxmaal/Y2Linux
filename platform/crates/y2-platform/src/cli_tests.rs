@@ -418,3 +418,59 @@ fn contract_json_holds_this_table() {
     let contract: Json = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(contract["arguments"], table());
 }
+
+/// Every command with every option given values that make no sense: a refusal with its usage or a
+/// value of the right type, never a crash.
+#[test]
+fn values_that_make_no_sense_are_refused_or_kept_whole() {
+    let long = "9".repeat(5000);
+    let hostile = [
+        "",
+        " ",
+        "-",
+        "--",
+        "=",
+        "-1",
+        "2147483648",
+        "4294967296",
+        "9223372036854775807",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "1e400",
+        "nan",
+        "inf",
+        "0x10",
+        "1_000",
+        "1.5",
+        "null",
+        "\u{1f3b5}",
+        "\n",
+        "a\0b",
+        &long,
+    ];
+    for command in COMMANDS {
+        for arg in command.args.iter().filter(|a| a.value_type().is_some()) {
+            for value in hostile {
+                let joined = format!("{}={value}", arg.name);
+                let mut lines = vec![vec![command.name, value]];
+                if !arg.positional() {
+                    lines = vec![
+                        vec![command.name, arg.name, value],
+                        vec![command.name, &joined],
+                        vec![command.name, arg.name],
+                    ];
+                }
+                for line in lines {
+                    let Outcome::Parsed(canonical) = parse(&line) else {
+                        continue;
+                    };
+                    if arg.value_type() == Some(Type::Int) {
+                        let last = canonical.iter().rfind(|t| !t.starts_with("--"));
+                        let number = last.map(|t| t.parse::<i64>().map(|n| n.to_string()));
+                        assert_eq!(number, last.cloned().map(Ok), "{line:?}");
+                    }
+                }
+            }
+        }
+    }
+}

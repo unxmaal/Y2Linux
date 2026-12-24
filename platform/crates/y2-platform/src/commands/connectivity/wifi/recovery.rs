@@ -21,7 +21,8 @@ use y2p_core::{command, json::Object, Root};
 /// F60: after a wake the supplicant kept scanning for 45 s and never saw the saved network (scans
 /// found four others, a Join said not found); Wi-Fi off and on in Reborn connected in 5 s at
 /// -59 dBm. Once scans have missed every saved network RESTART_SCANS times over RESTART_AFTER_S,
-/// do what that switch does, at most every RESTART_GAP_S until a connect.
+/// do what that switch does, ever more rarely (RESTART_GAPS_S) until a connect: the network may just
+/// not be there.
 pub struct WifiRecovery {
     root: Root,
     since: Option<f64>,
@@ -30,8 +31,10 @@ pub struct WifiRecovery {
     first_try: Option<f64>,
     /// F60: since when Wi-Fi is up and unconnected, and the supplicant's NETWORK-NOT-FOUND count then.
     unseen: Option<(f64, u64)>,
-    /// F60: the last restart since the last connect.
-    restarted: Option<f64>,
+    /// F60: the last restart since the last connect, and how many there were.
+    restarted: Option<(f64, usize)>,
+    /// Bytes over Wi-Fi at the last look: while they grow somebody uses it.
+    traffic: i64,
 }
 
 impl WifiRecovery {
@@ -39,7 +42,7 @@ impl WifiRecovery {
     pub const BACKOFF_S: [f64; 4] = [30.0, 60.0, 120.0, 300.0];
     pub const RESTART_AFTER_S: f64 = 60.0;
     pub const RESTART_SCANS: u64 = 4;
-    pub const RESTART_GAP_S: f64 = 600.0;
+    pub const RESTART_GAPS_S: [f64; 3] = [600.0, 1800.0, 7200.0];
 
     pub fn new(root: &Root) -> Self {
         Self {
@@ -50,6 +53,7 @@ impl WifiRecovery {
             first_try: None,
             unseen: None,
             restarted: None,
+            traffic: 0,
         }
     }
 
@@ -61,6 +65,10 @@ impl WifiRecovery {
     ) -> Option<&'static str> {
         let root = &self.root.clone();
         let state = value.association.as_deref();
+        let traffic = value.traffic_counters.values().copied().flatten().sum();
+        if std::mem::replace(&mut self.traffic, traffic) < traffic {
+            self.unseen = None;
+        }
         let completed = state == Some("COMPLETED");
         if completed || !value.radio_present || wlan_switched_off(root) {
             if self.tries > 0 && completed {
@@ -159,7 +167,7 @@ impl WifiRecovery {
             scan_entries: signal.len(),
             temp_disabled: saved
                 .iter()
-                .filter(|row| row[3].contains("TEMP-DISABLED"))
+                .filter(|row| flagged(row, "TEMP-DISABLED"))
                 .count(),
             outcome,
             events: monitor.map(|m| m.summary(Some(now))),
@@ -187,7 +195,7 @@ impl WifiRecovery {
             || not_found.saturating_sub(before) < Self::RESTART_SCANS
             || self
                 .restarted
-                .is_some_and(|at| now - at < Self::RESTART_GAP_S)
+                .is_some_and(|(at, times)| now - at < Self::gap(times))
         {
             return None;
         }
@@ -195,7 +203,7 @@ impl WifiRecovery {
         if look.saved.is_empty() || !look.seen().is_empty() {
             return None;
         }
-        self.restarted = Some(now);
+        self.restarted = Some((now, self.restarted.map_or(1, |(_, times)| times + 1)));
         self.unseen = None;
         let radio = restart_radio(&self.root);
         let restart = Restart {
@@ -208,6 +216,11 @@ impl WifiRecovery {
         };
         journal(&self.root, "wifi_restart", &restart);
         Some("wifi_restart")
+    }
+
+    /// F60: how long after the `times`-th restart the next may come.
+    fn gap(times: usize) -> f64 {
+        Self::RESTART_GAPS_S[(times.max(1) - 1).min(Self::RESTART_GAPS_S.len() - 1)]
     }
 }
 
@@ -287,10 +300,10 @@ impl Look {
         let saved = rows(listed.output.as_deref())
             .into_iter()
             .filter(|row| {
-                row.len() >= 4
+                row.len() >= 3
                     && digits(&row[0])
                     && !row[1].is_empty()
-                    && !row[3].contains("[DISABLED]")
+                    && !flagged(row, "[DISABLED]")
             })
             .collect();
         let mut signal: Vec<(String, i64)> = Vec::new();
@@ -307,7 +320,10 @@ impl Look {
     }
 
     fn strength(&self, name: &str) -> Option<i64> {
-        self.signal.iter().find(|(n, _)| n == name).map(|(_, s)| *s)
+        // The runner strips the answer: the last name lost its spaces.
+        (self.signal.iter())
+            .find(|(n, _)| n == name || n == name.trim_end())
+            .map(|(_, s)| *s)
     }
 
     /// The saved networks the last scan saw.
@@ -316,6 +332,11 @@ impl Look {
             .filter(|row| self.strength(&row[1]).is_some())
             .collect()
     }
+}
+
+/// A saved network's flag. The runner strips the answer: a last row without flags has no such column.
+fn flagged(row: &[String], flag: &str) -> bool {
+    row.get(3).is_some_and(|flags| flags.contains(flag))
 }
 
 /// Whether wpa_cli answered `OK`.

@@ -6,6 +6,7 @@ use crate::arbiter::Event;
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
+    net::Shutdown,
     os::unix::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
@@ -45,14 +46,21 @@ impl Client {
         Client::new(stream)
     }
 
-    /// Send one message; false when the client is gone or too slow (a 1 s write timeout).
+    /// Send one message; false when the client is gone or too slow (a 1 s write timeout), and then
+    /// the connection ends: half a line was sent, and a client that only waits must connect again.
     pub fn send(&self, message: &Message) -> bool {
         let Ok(mut line) = serde_json::to_string(message) else {
             return false;
         };
         line.push('\n');
         match self.stream.lock() {
-            Ok(mut stream) => stream.write_all(line.as_bytes()).is_ok(),
+            Ok(mut stream) => {
+                let sent = stream.write_all(line.as_bytes()).is_ok();
+                if !sent {
+                    let _ = stream.shutdown(Shutdown::Both);
+                }
+                sent
+            }
             Err(_) => false,
         }
     }
@@ -114,3 +122,7 @@ fn serve(stream: UnixStream, events: Sender<Event>) {
     }
     let _ = events.send(Event::Gone(client.id));
 }
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod server_tests;

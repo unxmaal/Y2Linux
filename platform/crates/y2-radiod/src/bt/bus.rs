@@ -2,7 +2,7 @@
 //! asynchronously with a deadline of its own, and the dispatch of whatever arrives (signals, the
 //! pairing agent's questions, call answers).
 // SPDX-License-Identifier: GPL-2.0-only
-use super::{Controller, Record};
+use super::{pace, Controller, Record};
 use dbus::{
     arg::{AppendAll, PropMap, Variant},
     blocking::Proxy,
@@ -146,7 +146,7 @@ impl Bus {
             serial,
             Call {
                 kind,
-                deadline: Instant::now() + within,
+                deadline: pace::now() + within,
             },
         );
         true
@@ -240,7 +240,8 @@ impl Controller {
         for call in calls {
             self.answer(call, Err(("bus_lost".into(), String::new())));
         }
-        self.bus_retry = Instant::now() + Duration::from_secs(2);
+        self.pairing.bluez_ended();
+        self.bus_retry = pace::now() + Duration::from_secs(2);
         self.journal.event("bus_lost", serde_json::json!({}));
     }
 
@@ -261,6 +262,9 @@ impl Controller {
         match (interface.as_str(), member.as_str()) {
             ("org.freedesktop.DBus", "NameOwnerChanged") => {
                 if let Ok((name, _, new)) = message.read3::<String, String, String>() {
+                    if name == "org.bluez" {
+                        self.pairing.bluez_ended();
+                    }
                     if name == "org.bluez" || name == "org.bluealsa" {
                         self.dirty = true;
                         self.journal.event(

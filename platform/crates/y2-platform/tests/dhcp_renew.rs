@@ -221,3 +221,79 @@ fn a_changed_lease_or_a_new_bind_drops_it() {
     );
     assert!(!fixture.exists("/run/y2/dns.json"), "a new bind");
 }
+
+#[test]
+fn a_lease_that_cannot_be_used_says_so() {
+    let many = "10.0.0.0/8 192.168.1.1 ".repeat(17);
+    let mut endless = Vec::new();
+    for (changes, what) in [
+        (&[("subnet", "")][..], "no netmask"),
+        (&[("staticroutes", many.as_str())][..], "17 routes"),
+        (&[("ip", "0.0.0.0")][..], "no address"),
+    ] {
+        let fixture = player();
+        fixture.put_mode(
+            "/run/y2/dhcp.json",
+            &format!(
+                r#"{{"boot_id":"boot-a","epoch":"{EPOCH}","error":null,"state":"AcquiringIP"}}"#
+            ),
+            0o600,
+        );
+        lease(&fixture, "bound", "192.168.1.40", "192.168.1.1", changes);
+        let record = fixture.json("/run/y2/dhcp.json");
+        if record["state"] != "Failed" {
+            endless.push((what, record["state"].clone()));
+        }
+    }
+    assert!(
+        endless.is_empty(),
+        "waits for an address without end: {endless:?}"
+    );
+}
+
+#[test]
+fn a_senseless_renew_keeps_the_lease_that_stands() {
+    let fixture = player();
+    event(&fixture, "bound", "192.168.1.40", "192.168.1.1");
+    fixture.put_mode("/run/y2/dns.json", DNS, 0o600);
+    let before = fixture.read("/run/y2/dhcp.json");
+    let run = lease(
+        &fixture,
+        "renew",
+        "192.168.1.40",
+        "192.168.1.1",
+        &[("subnet", "")],
+    );
+    assert_ne!(run.code, Some(0));
+    assert!(run.calls.is_empty(), "{:?}", run.argvs());
+    assert_eq!(fixture.read("/run/y2/dhcp.json"), before);
+    assert!(fixture.exists("/run/y2/dns.json"));
+}
+
+#[test]
+fn a_lease_that_ran_out_leaves_nothing_behind() {
+    let fixture = player();
+    assert_eq!(
+        event(&fixture, "bound", "192.168.1.40", "192.168.1.1").code,
+        Some(0)
+    );
+    fixture.put_mode("/run/y2/dns.json", DNS, 0o600);
+    for name in ["deconfig", "nak", "leasefail"] {
+        let run = event(&fixture, name, "", "");
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stdout);
+        assert_eq!(run.argvs().len(), 2, "address and routes flushed");
+        assert!(!fixture.exists("/run/y2/dns.json"));
+        assert!(!fixture.read("/run/y2/resolv.conf").contains("nameserver"));
+        assert!(fixture.json("/run/y2/dhcp.json")["address"].is_null());
+    }
+}
+
+#[test]
+fn an_answer_for_an_earlier_network_is_refused() {
+    let fixture = player();
+    let old = [("Y2_DHCP_GENERATION", "11111111-2222-3333-4444-555555555555")];
+    let late = lease(&fixture, "bound", "10.0.0.2", "10.0.0.1", &old);
+    assert_ne!(late.code, Some(0));
+    assert!(late.calls.is_empty(), "{:?}", late.argvs());
+    assert!(!fixture.exists("/run/y2/resolv.conf"));
+}

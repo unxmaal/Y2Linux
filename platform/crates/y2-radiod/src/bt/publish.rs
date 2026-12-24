@@ -1,14 +1,17 @@
 //! The controller's state as clients see it (`y2p_contract::radiod::Bluetooth`), sent to the
 //! arbiter whenever it changed.
 // SPDX-License-Identifier: GPL-2.0-only
-use super::{bus::Kind, world, Controller, Sleep};
+use super::{bus::Kind, pace, world, Controller, Sleep};
 use crate::arbiter::Event;
 use std::time::Instant;
 use y2p_contract::radiod::{Bluetooth, Device, Link, Pcm, Service};
 
+/// The most devices a state lists.
+const DEVICES: usize = 128;
+
 impl Controller {
     pub(super) fn publish(&mut self) {
-        let state = self.state(Instant::now());
+        let state = self.state(pace::now());
         if self.published.as_ref() == Some(&state) {
             return;
         }
@@ -24,8 +27,11 @@ impl Controller {
             .values()
             .map(|dev| self.device(dev))
             .collect();
+        // The owner's own devices are never the ones cut off.
+        let stranger = |d: &Device| !d.paired && !d.connected && d.link == Link::Idle;
+        devices.sort_by_key(stranger);
+        devices.truncate(DEVICES);
         devices.sort_by(|a, b| a.name.cmp(&b.name).then(a.address.cmp(&b.address)));
-        devices.truncate(128);
         let codec = self
             .world
             .connected_audio()

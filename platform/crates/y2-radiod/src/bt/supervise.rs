@@ -3,6 +3,7 @@
 //! minutes, five seconds apart), and a recovery step may restart either. Their pidfds wake the
 //! controller.
 // SPDX-License-Identifier: GPL-2.0-only
+use super::pace;
 use crate::journal::Journal;
 use std::{
     collections::VecDeque,
@@ -248,7 +249,7 @@ impl Supervise {
     /// Recovery: BlueALSA again (players see a new stream generation).
     pub fn restart_bluealsa(&mut self) {
         self.stop(Which::Bluealsa);
-        self.check(Instant::now());
+        self.check(pace::now());
     }
 
     /// Recovery: BlueZ again (its init script stops it and waits for it to go).
@@ -257,7 +258,7 @@ impl Supervise {
             return;
         }
         self.bluez.pidfd = None;
-        self.bluez.next = Some(Instant::now() + SPACING);
+        self.bluez.next = Some(pace::now() + SPACING);
         command::run(&self.root, &["/etc/init.d/S40bluetoothd", "restart"], 20.0);
     }
 

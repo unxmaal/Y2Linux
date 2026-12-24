@@ -112,7 +112,13 @@ impl Arbiter {
     fn event(&mut self, event: Event) {
         match event {
             Event::Request(request, client) => self.request(request, client),
-            Event::Gone(id) => self.subscribers.retain(|c| c.id != id),
+            Event::Gone(id) => {
+                let before = self.subscribers.len();
+                self.subscribers.retain(|c| c.id != id);
+                if self.subscribers.len() < before {
+                    self.bt.gone(id, self.subscribers.is_empty());
+                }
+            }
             Event::Bluetooth(state) => {
                 self.bluetooth = *state;
                 self.publish();
@@ -275,7 +281,14 @@ impl Arbiter {
         self.sequence += 1;
         let state = self.state();
         let message = Message::State(Box::new(state.clone()));
-        self.subscribers.retain(|client| client.send(&message));
+        // One that does not take it is cut off, and leaves with its `Gone`.
+        for client in &self.subscribers {
+            client.send(&message);
+        }
         let _ = record::atomic_json(&self.root.path(STATE), &state, false, 0o644);
     }
 }
+
+#[cfg(test)]
+#[path = "arbiter_tests.rs"]
+mod arbiter_tests;
