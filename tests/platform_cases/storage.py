@@ -356,7 +356,8 @@ INTERNAL_CASES = [
     ('internal-setup-keeps-files', ['internal-media', 'setup', '--automatic'], {'commands': [
         STOCK, ok(['umount', '/run/y2/old-storage'])], 'files': {**mounts(OLD), **OLD_FILES, '/run/reborn-splash/.keep': ''}}),
     ('internal-setup-nothing-kept', ['internal-media', 'setup', '--automatic'], {'commands': [STOCK],
-                                                                                 'files': mounts(OLD)}),
+                                                                                 'files': {
+        **mounts(OLD), '/run/y2/old-storage/.nomedia': ''}}),
     ('internal-setup-confirmed', ['internal-media', 'setup', '--confirm-shown'], {'commands': [STOCK], 'files': {
         '/run/y2/internal-media-setup.json': json.dumps({'state': 'Waiting', 'boot_id': 'boot-a', 'serial': SERIAL,
                                                          'files': 900, 'bytes': 10})}}),

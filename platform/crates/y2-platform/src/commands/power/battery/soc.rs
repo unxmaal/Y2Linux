@@ -30,6 +30,8 @@ const OAM_MAX_STEP_SECONDS: f64 = 60.0;
 // point is never seen at rest. The kernel reports Full only after a hold that
 // rests at or above 4.07 V; 4.0 V is the plausibility floor for that claim.
 const FULL_FLOOR_UV: i64 = 4000000;
+// How long the shown value stands while the voltage does not read.
+const HOLD_SECONDS: f64 = 120.0;
 /// `deque(maxlen=3601)`.
 const SAMPLES: usize = 3601;
 
@@ -127,6 +129,19 @@ impl Soc {
                 if r.present == Some(1) && (2500000..=4400000).contains(&v) && now.is_finite() =>
             {
                 v
+            }
+            _ if r.present != Some(0) => {
+                // The pack is there and its voltage did not read: the estimate stands.
+                let held = self.last.map(|last| now - last);
+                if held.is_some_and(|age| (0. ..=HOLD_SECONDS).contains(&age)) {
+                    if let Some((ui, p)) = self.ui.zip(self.profile.as_deref()) {
+                        result.percent = Some(ui);
+                        result.source = BatterySource::VoltageEstimate;
+                        result.confidence = p.confidence();
+                        result.provisional = p.provisional;
+                    }
+                }
+                return result;
             }
             _ => {
                 self.filtered = None;
@@ -277,11 +292,7 @@ impl Soc {
         } else {
             BatterySource::VoltageEstimate
         };
-        result.confidence = if p.provisional {
-            Confidence::Provisional
-        } else {
-            Confidence::CalibratedEstimate
-        };
+        result.confidence = p.confidence();
         result.provisional = p.provisional;
         result.resting = resting;
         result.estimate = Some(Estimate {

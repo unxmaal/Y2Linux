@@ -48,11 +48,23 @@ pub fn run_with(
     root.runner().run(argv, timeout, limit, failure_output)
 }
 
+/// `run` with the exit status, for a command whose non-zero statuses differ in meaning.
+pub fn run_status(root: &Root, argv: &[&str], timeout: f64) -> (Outcome, Option<i32>) {
+    root.runner().run_status(argv, timeout)
+}
+
 /// Who answers a root's subprocess requests.
 pub trait Runner: Send + Sync {
     /// One request: `argv` with its deadline, output bounded by `limit`, the output kept on a
     /// failure only with `failure_output`.
     fn run(&self, argv: &[&str], timeout: f64, limit: usize, failure_output: bool) -> Outcome;
+
+    /// `run` with the exit status of a command that ended by itself, where the runner knows it.
+    fn run_status(&self, argv: &[&str], timeout: f64) -> (Outcome, Option<i32>) {
+        let outcome = self.run(argv, timeout, LIMIT, false);
+        let status = outcome.ok.then_some(0);
+        (outcome, status)
+    }
 
     /// The requests made so far (argv, timeout), for a runner that records them.
     fn calls(&self) -> Vec<(Vec<String>, f64)> {
@@ -66,6 +78,10 @@ pub struct Processes;
 impl Runner for Processes {
     fn run(&self, argv: &[&str], timeout: f64, limit: usize, failure_output: bool) -> Outcome {
         real(argv, timeout, limit, failure_output, None)
+    }
+
+    fn run_status(&self, argv: &[&str], timeout: f64) -> (Outcome, Option<i32>) {
+        real_status(argv, timeout, LIMIT, false, None)
     }
 }
 
@@ -218,11 +234,25 @@ pub(crate) fn real(
     failure_output: bool,
     keep_fd: Option<libc::c_int>,
 ) -> Outcome {
-    let unavailable = Outcome {
-        ok: false,
-        reason: Some("command_unavailable".into()),
-        output: None,
-    };
+    real_status(argv, timeout, limit, failure_output, keep_fd).0
+}
+
+/// `real` with the child's exit status (none when it was killed or never ran).
+fn real_status(
+    argv: &[&str],
+    timeout: f64,
+    limit: usize,
+    failure_output: bool,
+    keep_fd: Option<libc::c_int>,
+) -> (Outcome, Option<i32>) {
+    let unavailable = (
+        Outcome {
+            ok: false,
+            reason: Some("command_unavailable".into()),
+            output: None,
+        },
+        None,
+    );
     let Some((program, args)) = argv.split_first() else {
         return unavailable;
     };
@@ -318,7 +348,7 @@ pub(crate) fn real(
     }
     let ok = failure.is_none() && status.is_some_and(|s| s.success());
     let text = String::from_utf8_lossy(&output);
-    Outcome {
+    let outcome = Outcome {
         ok,
         reason: failure.map(str::to_owned).or(if ok {
             None
@@ -326,7 +356,9 @@ pub(crate) fn real(
             Some("command_failed".into())
         }),
         output: (ok || failure_output).then(|| crate::root::python_strip(&text).to_owned()),
-    }
+    };
+    let exit = status.filter(|_| failure.is_none()).and_then(|s| s.code());
+    (outcome, exit)
 }
 
 /// Every process below `pid`, also those that started their own session (`common.descendants`).
@@ -394,6 +426,21 @@ mod command_timeout_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_exit_status_is_known_only_for_a_command_that_ended_by_itself() {
+        let root = Root::new("/");
+        for (script, timeout, status) in [
+            ("exit 0", 2.0, Some(0)),
+            ("exit 1", 2.0, Some(1)),
+            ("exit 4", 2.0, Some(4)),
+            ("kill -9 $$", 2.0, None),
+            ("sleep 5", 0.1, None),
+        ] {
+            let (outcome, exit) = run_status(&root, &["/bin/sh", "-c", script], timeout);
+            assert_eq!((outcome.ok, exit), (status == Some(0), status), "{script}");
+        }
+    }
 
     #[test]
     fn real_commands_are_bounded() {

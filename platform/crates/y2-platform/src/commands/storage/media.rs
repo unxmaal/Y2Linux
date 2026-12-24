@@ -98,8 +98,12 @@ fn has_partitions(entry: &Path) -> bool {
         })
 }
 
+/// The partition type of an EFI system partition (GPT, MBR), as blkid prints it.
+const EFI_SYSTEM: [&str; 2] = ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef"];
+
+/// The card's supported filesystems; an EFI system partition counts only when it is alone.
 pub(crate) fn candidates(root: &Root) -> Vec<Card> {
-    let mut result = Vec::new();
+    let (mut result, mut system) = (Vec::new(), Vec::new());
     for entry in root.glob("/sys/class/block/*") {
         if emmc_entry(&entry) || !resolve(&entry).to_string_lossy().contains(CONTROLLER) {
             continue;
@@ -129,7 +133,11 @@ pub(crate) fn candidates(root: &Root) -> Vec<Card> {
         let (Some(identity), Some(source_instance)) = (identity, instance) else {
             continue;
         };
-        result.push(Card {
+        let efi = props
+            .get("PART_ENTRY_TYPE")
+            .is_some_and(|t| EFI_SYSTEM.iter().any(|e| e.eq_ignore_ascii_case(t)));
+        let list = if efi { &mut system } else { &mut result };
+        list.push(Card {
             device,
             filesystem,
             uuid: uuid.map(str::to_owned),
@@ -138,7 +146,11 @@ pub(crate) fn candidates(root: &Root) -> Vec<Card> {
             source_instance,
         });
     }
-    result
+    if result.is_empty() {
+        system
+    } else {
+        result
+    }
 }
 
 fn owned_mount(root: &Root, mounted: &Mount) -> bool {
@@ -184,6 +196,26 @@ pub(crate) fn inventory(root: &Root) -> Vec<Inserted> {
     result
 }
 
+/// The cards in the slot (disk sequence, CID), whatever their partitions: compared right before a
+/// write that destroys data.
+fn cards_in_slot(root: &Root) -> Vec<(Option<String>, Option<String>)> {
+    let mut cards: Vec<_> = inventory(root)
+        .into_iter()
+        .map(|(_, _, sequence, cid)| (sequence, cid))
+        .collect();
+    cards.sort();
+    cards.dedup();
+    cards
+}
+
+/// Admit the card again after an owner operation unmounted it and then stopped (`mounted`: it was
+/// mounted before).
+fn readmit(root: &Root, mounted: bool) {
+    if mounted && mounts_at(root, SD).is_empty() {
+        let _ = operation(root, "mount");
+    }
+}
+
 /// media-lifecycle.json: what reconcile last did.
 pub(crate) fn lifecycle(root: &Root) -> MediaRecord {
     y2p_core::lenient::read(root.json_object("/run/y2/media-lifecycle.json"))
@@ -226,7 +258,12 @@ pub fn reconcile(root: &Root) -> Result<MediaRecord, Failure> {
     if !mounts_at(root, SD).is_empty() {
         result.absorb(operation(root, "unmount")?);
         if !mounts_at(root, SD).is_empty() {
-            result.retry = Some(attempts < 4);
+            // USB lets go of a card that is gone by itself: waiting for it uses up no attempt.
+            let usb = result.reason.as_deref() == Some("usb_transfer_connected_or_busy");
+            if usb {
+                result.attempts = Some(attempts);
+            }
+            result.retry = Some(usb || attempts < 4);
             result.reason = Some("source_change_unmount_failed".into());
             atomic_json(&lifecycle, &result, false)?;
             return Ok(result);

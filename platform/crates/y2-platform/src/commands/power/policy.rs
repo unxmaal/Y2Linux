@@ -162,6 +162,8 @@ pub use y2p_contract::power::BatteryState;
 pub struct LowBattery {
     pub state: BatteryState,
     samples: i64,
+    /// Samples in a row without a voltage.
+    missed: i64,
 }
 
 impl LowBattery {
@@ -172,14 +174,12 @@ impl LowBattery {
         present: Option<i64>,
         soc: &BatteryStatus,
     ) -> BatteryState {
-        let Some(policy) = policy else {
-            (self.state, self.samples) = (BatteryState::Unavailable, 0);
+        let Some(policy) = policy.filter(|_| present != Some(0)) else {
+            *self = LowBattery::default();
             return self.state;
         };
-        let Some(voltage) = voltage.filter(|v| present == Some(1) && *v > 0) else {
-            (self.state, self.samples) = (BatteryState::Unavailable, 0);
-            return self.state;
-        };
+        let voltage = voltage.filter(|v| present == Some(1) && *v > 0);
+        self.missed = voltage.map_or(self.missed + 1, |_| 0);
         // USB presence does not prove positive net pack current. The same
         // qualified voltage guard applies while connected to a source.
         let valid_soc = soc.percent.filter(|p| (0..=100).contains(p));
@@ -196,13 +196,13 @@ impl LowBattery {
             && trustworthy
             && !charging
             && valid_soc.is_some_and(|p| p <= policy.shutdown_soc);
-        if voltage <= policy.critical_uv || soc_shutdown {
+        if voltage.is_some_and(|v| v <= policy.critical_uv) || soc_shutdown {
             self.samples += 1;
             self.state = BatteryState::Critical;
             if self.samples >= policy.critical_samples {
                 self.state = BatteryState::ShutdownPending;
             }
-        } else {
+        } else if let Some(voltage) = voltage {
             self.samples = 0;
             if policy.schema2 && valid_soc.is_some_and(|p| p <= policy.critical_soc) {
                 self.state = BatteryState::Critical;
@@ -218,6 +218,9 @@ impl LowBattery {
             ) {
                 self.state = BatteryState::Low;
             }
+        } else if present.is_none() || self.missed >= policy.critical_samples {
+            // The critical samples stay counted: a missing one proves no recovery.
+            self.state = BatteryState::Unavailable;
         }
         self.state
     }

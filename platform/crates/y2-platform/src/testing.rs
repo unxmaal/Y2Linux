@@ -11,6 +11,7 @@ use std::{
 };
 pub use y2p_core::command::testing::{failed, ok};
 pub use y2p_core::command::{Outcome, Scripted};
+use y2p_core::command::{Processes, Runner};
 use y2p_core::Root;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -149,6 +150,40 @@ impl Default for Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+/// A fixture whose `e2fsck` ends with an exit status (a real child's), the rest answered as before.
+pub struct FsckEnds {
+    before: Root,
+    script: String,
+}
+
+impl FsckEnds {
+    pub fn with(fixture: &mut Fixture, status: i32) {
+        let before = fixture.root.clone();
+        let script = format!("exit {status}");
+        let ends = FsckEnds { before, script };
+        fixture.root = fixture.root.clone().with_runner(std::sync::Arc::new(ends));
+    }
+}
+
+impl Runner for FsckEnds {
+    fn run(&self, argv: &[&str], timeout: f64, limit: usize, failure_output: bool) -> Outcome {
+        let runner = self.before.runner();
+        runner.run(argv, timeout, limit, failure_output)
+    }
+
+    fn run_status(&self, argv: &[&str], timeout: f64) -> (Outcome, Option<i32>) {
+        let outcome = self.run(argv, timeout, 0, false);
+        if argv[0] == "e2fsck" {
+            return Processes.run_status(&["/bin/sh", "-c", &self.script], 2.0);
+        }
+        (outcome, None)
+    }
+
+    fn calls(&self) -> Vec<(Vec<String>, f64)> {
+        self.before.calls()
     }
 }
 
