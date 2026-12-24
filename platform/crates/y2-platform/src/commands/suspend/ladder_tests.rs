@@ -185,6 +185,51 @@ fn a_retry_that_proves_nothing_keeps_the_count() {
     assert_eq!(guard["attempts"], 2);
 }
 
+/// A wakeup source stays busy after each return from the kernel: that read of the count is refused.
+/// How often the kernel was entered; `proven` leaves the record of a whole sleep.
+fn busy_after_return(p: &Player, proven: bool) -> Rc<Cell<u32>> {
+    let entries = Rc::new(Cell::new(0));
+    let returned = Rc::new(Cell::new(false));
+    let (n, r, tree) = (entries.clone(), returned.clone(), p.tree.clone());
+    p.enter(move || {
+        n.set(n.get() + 1);
+        r.set(true);
+        if proven {
+            tree.returned(false, false);
+        }
+        Ok(())
+    });
+    p.hooks.borrow_mut().count = Some(Box::new(move || match returned.replace(false) {
+        true => Err(E::refused("wakeup_count_busy")),
+        false => Ok(()),
+    }));
+    entries
+}
+
+#[test]
+fn a_busy_wakeup_source_after_a_proven_return_is_a_whole_sleep() {
+    let p = Player::new();
+    let entries = busy_after_return(&p, true);
+    assert_eq!(p.run_sleep(), 0);
+    assert_eq!(entries.get(), 1);
+    assert_eq!(p.product()["kernel_completed"], true);
+    assert_eq!(p.product()["state"], "restored");
+    assert_eq!(p.guard()["pending"], false);
+}
+
+#[test]
+fn a_busy_wakeup_source_after_an_unproven_return_hides_no_attempt() {
+    let p = Player::new();
+    let entries = busy_after_return(&p, false);
+    for _ in 0..6 {
+        ready_again(&p);
+        p.run_sleep();
+    }
+    assert_eq!(entries.get(), 1);
+    assert_eq!(p.guard()["attempts"], 1);
+    assert_eq!(asked(&p), refused("sleep_recovery_required"));
+}
+
 #[test]
 fn a_guard_cut_by_a_power_loss_waits_and_then_retries_once() {
     for text in ["", "{\"identity\":{\"build_g", "\0\0\0\0", "[1]"] {

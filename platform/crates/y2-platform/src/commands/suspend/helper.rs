@@ -130,19 +130,9 @@ fn execute(root: &Root, fd: i32, pm: &mut dyn Pm) -> Result<i64, E> {
         Err(E::Refused(refusal)) => {
             run.result = 2;
             run.refusal = Some(refusal.clone());
-            match record(
-                root,
-                Stage::new("product_refused", Some(2)).reason(&refusal),
-            ) {
-                // No kernel call followed a rejected wake-count handshake. Only
-                // `wake_event_in_progress` is a Power/RTC wake; `wakeup_count_busy` is a kernel
-                // wakeup source that did not settle.
-                Ok(_) => {
-                    if refusal == "wake_event_in_progress" || refusal == "wakeup_count_busy" {
-                        run.restored_kernel = true;
-                    }
-                }
-                Err(error) => pending_error = Some(error),
+            let refused = Stage::new("product_refused", Some(2)).reason(&refusal);
+            if let Err(error) = record(root, refused) {
+                pending_error = Some(error);
             }
         }
         // Every other failure (an OS, value or runtime error, a record the helper cannot read) is
@@ -263,8 +253,11 @@ impl Run {
             stale_counts = 0;
             self.enter_kernel(root, pm)?;
             // The read after the return completes the handshake; its count is not used (the next
-            // pass reads a fresh one).
-            pm.wakeup_count(root)?;
+            // pass reads a fresh one). A source still busy refuses it, and the return stands.
+            match pm.wakeup_count(root) {
+                Ok(_) | Err(E::Refused(_)) => {}
+                Err(error) => return Err(error),
+            }
             let value = record(root, Stage::new("kernel_resumed", Some(0)))?;
             self.restored_kernel = value.kernel_completed();
             if !self.restored_kernel {

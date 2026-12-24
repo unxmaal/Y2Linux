@@ -73,7 +73,7 @@ suspended them and re-initialise), matching the vendor, which restores only the 
   `state` and `diff` show the last restore; none of this is required for normal operation.
 * Product guard (`/data/system/platform/product-sleep-guard.json`) counts the unproven kernel attempts in a row of
   one image identity, before each entry. `sleep_recovery_required` until the next try (1 h after the first failure,
-  4 h after the second; once another boot followed an attempt, one retry in all, 4 h into a boot), then
+  4 h after the second; once another boot followed an attempt, an ordinary restart too, one retry in all, 4 h into a boot), then
   `sleep_retries_exhausted`. A proven sleep, an owner trial or another image clears it.
 
 ## USB, Wi-Fi and the parent-device lifetime rule
