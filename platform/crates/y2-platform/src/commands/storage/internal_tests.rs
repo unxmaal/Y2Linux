@@ -5,7 +5,7 @@
 use super::{provision::*, setup::*, *};
 use crate::commands::observation::snapshot;
 use crate::commands::storage::{observe::setup_status, sys::statvfs};
-use crate::testing::{Fixture, Outcome};
+use crate::testing::{Fixture, FsckEnds, Outcome};
 use serde_json::{json, Value};
 use std::{
     cell::Cell,
@@ -301,7 +301,7 @@ impl Player {
     }
 
     fn parts(&self) -> bool {
-        walk(&self.path(MUSIC)).iter().any(|w| {
+        walk(&self.path(MUSIC)).unwrap().iter().any(|w| {
             w.files
                 .iter()
                 .chain(&w.directories)
@@ -1119,4 +1119,187 @@ fn y2media_layout_is_pinned_to_the_first_players() {
         [field("Filesystem volume name"), field("Filesystem UUID")],
         [LABEL, UUID]
     );
+}
+
+// ---- the owner's files and library, under faults ------------------------------------------------
+
+/// e2fsck exit 1 is "errors corrected", which the initramfs accepts for Y2DATA.
+#[test]
+fn internal_storage_mounts_after_its_errors_were_corrected() {
+    let mut player = Player::new();
+    player.provisioned();
+    FsckEnds::with(&mut player.fixture, 1);
+    assert_eq!(
+        pair(&player.mount(), "state", "reason"),
+        json!(["Ready", null])
+    );
+}
+
+#[test]
+fn internal_storage_stays_unmounted_while_errors_are_left() {
+    for status in [2, 3, 4, 8, 12] {
+        let mut player = Player::new();
+        player.provisioned();
+        FsckEnds::with(&mut player.fixture, status);
+        assert_eq!(player.mount()["reason"], "filesystem_check_failed");
+        assert!(!player.ran("mount"), "e2fsck exit {status}");
+    }
+}
+
+/// The copy's temporary name is `NAME.part`: the owner may have a file of that name, listed first.
+#[test]
+fn setup_keeps_a_file_whose_name_ends_in_part_beside_its_namesake() {
+    let player = Player::on_battery();
+    let names: Vec<String> = (0..16)
+        .flat_map(|n| {
+            let pair = [format!("Music/{n}.mp3"), format!("Music/{n}.mp3.part")];
+            let [a, b] = pair;
+            if n % 2 == 0 {
+                [a, b]
+            } else {
+                [b, a]
+            }
+        })
+        .collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), n.as_bytes())).collect();
+    player.old(&files);
+    assert_eq!(
+        pair(&player.automatic(), "state", "kept"),
+        json!(["Done", 32])
+    );
+    for name in &names {
+        let kept = player.path(&format!("{MUSIC}/{KEPT}/{name}"));
+        assert_eq!(
+            fs::read(kept).ok().as_deref(),
+            Some(name.as_bytes()),
+            "{name}"
+        );
+    }
+}
+
+/// A folder that is there and cannot be listed (its name is not UTF-8), and its removal.
+fn unlisted(player: &Player, top: &str) -> std::path::PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    let folder = player
+        .path(top)
+        .join(std::ffi::OsStr::from_bytes(b"Caf\xe9"));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("b.mp3"), b"B").unwrap();
+    folder
+}
+
+#[test]
+fn old_storage_with_a_folder_that_cannot_be_listed_is_never_erased() {
+    let player = Player::on_battery();
+    player.old(&[("Music/a.mp3", b"A")]);
+    let folder = unlisted(&player, OLD);
+    for (automatic, confirm) in [(true, None), (false, Some(STOCK_SERIAL))] {
+        let result = player.set_up(automatic, confirm);
+        assert!(!player.ran("mkfs.ext4"), "formatted: {result}");
+        assert_eq!(
+            json!([result["state"], result["reason"], result["serial"]]),
+            json!(["Waiting", "old_storage_unreadable", STOCK_SERIAL])
+        );
+        assert!(!player.fixture.exists(SETUP));
+    }
+    // The cause is gone: the next start sets it up and keeps the files.
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(
+        pair(&player.automatic(), "state", "kept"),
+        json!(["Done", 1])
+    );
+}
+
+#[test]
+fn a_folder_that_fails_only_while_copying_stops_before_formatting() {
+    let player = Player::on_battery();
+    player.old(&[("Music/a.mp3", b"A")]);
+    let folder = unlisted(&player, OLD);
+    let result = player.resume_from("staging", stock(), &[]);
+    assert_eq!(result["state"], "Failed");
+    assert!(!player.ran("mkfs.ext4"), "formatted: {result}");
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(player.automatic()["state"], "Done");
+    assert!(player
+        .fixture
+        .exists(&format!("{MUSIC}/{KEPT}/Music/a.mp3")));
+}
+
+#[test]
+fn a_library_with_a_folder_that_cannot_be_listed_keeps_every_original() {
+    let player = Player::new();
+    player.provisioned();
+    player.music(&[("a.mp3", b"A")]);
+    let folder = unlisted(&player, "/data/music");
+    assert_eq!(player.provision(None)["state"], "Degraded");
+    assert!(folder.join("b.mp3").exists() && player.fixture.exists("/data/music/a.mp3"));
+}
+
+/// The record says "formatting" but a kept file is no longer on Y2DATA.
+#[test]
+fn old_storage_is_not_erased_while_a_kept_file_is_missing() {
+    let player = Player::on_battery();
+    player.old(&[("a.mp3", b"A"), ("b.mp3", b"B")]);
+    let copied = |name: &str| player.path(&format!("{KEPT_STAGING}/{name}"));
+    let result = {
+        player.resume_from("staging", vec![], &[("a.mp3", b"A"), ("b.mp3", b"B")]);
+        let record = json!({"schema": 1, "device": "/dev/mmcblk0p8", "start": START, "size": SIZE,
+                            "serial": STOCK_SERIAL, "phase": "formatting", "files": 2, "bytes": 2});
+        save(player.root(), record.as_object().unwrap()).unwrap();
+        fs::remove_file(copied("b.mp3")).unwrap();
+        player.set(|f| f.fs = stock());
+        player.automatic()
+    };
+    assert_eq!(result["reason"], "kept_files_missing");
+    assert!(!player.ran("mkfs.ext4"));
+    assert_eq!(player.automatic()["state"], "Done");
+    for name in ["a.mp3", "b.mp3"] {
+        assert!(player.fixture.exists(&format!("{MUSIC}/{KEPT}/{name}")));
+    }
+}
+
+/// 390 MB to keep never fits a test's /data with the reserve (its tmpfs has 256 MB).
+#[test]
+fn y2data_filling_up_during_the_setup_asks_the_owner_instead_of_failing_every_start() {
+    let player = Player::on_battery();
+    let data = statvfs(&player.path("/data")).unwrap().available();
+    let size = 390_000_000;
+    if data >= size + DATA_RESERVE {
+        return;
+    }
+    sparse(&player.path(&format!("{OLD}/Music/big.flac")), size);
+    player.old(&[("Music/a.mp3", b"A")]);
+    let result = player.resume_from("staging", stock(), &[("Music/a.mp3", b"A")]);
+    assert_eq!(
+        json!([result["state"], result["reason"], result["files"]]),
+        json!(["Waiting", "old_storage_has_files", 2])
+    );
+    assert!(!player.ran("mkfs.ext4"));
+    assert!(!player.fixture.exists(SETUP) && !player.fixture.exists(KEPT_STAGING));
+    assert!(player.fixture.exists(&format!("{OLD}/Music/a.mp3")));
+    assert_eq!(player.automatic()["state"], "Waiting");
+    assert_eq!(player.set_up(false, Some(STOCK_SERIAL))["state"], "Done");
+}
+
+#[test]
+fn a_damaged_setup_record_never_formats_an_unreadable_partition() {
+    let records: [&[u8]; 9] = [
+        b"",
+        b"{",
+        b"null",
+        b"[]",
+        b"7",
+        b"\xff\xfe{}",
+        b"{}",
+        b"{\"schema\": 1, \"phase\": \"formatting\"}",
+        b"{\"schema\": 99, \"device\": \"/dev/mmcblk0p8\", \"phase\": \"formatting\"}",
+    ];
+    for record in records {
+        let player = Player::on_battery();
+        player.put_bytes(SETUP, record);
+        player.set(|f| f.fs = vec![]);
+        let result = setup(player.root(), true, None).map(|r| json!(r));
+        let text = String::from_utf8_lossy(record);
+        assert!(!player.ran("mkfs.ext4"), "{text}: {:?}", result.ok());
+    }
 }

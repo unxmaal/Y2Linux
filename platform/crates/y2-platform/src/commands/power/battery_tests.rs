@@ -771,3 +771,166 @@ fn sample_reads_the_power_on_ocv() {
         (Some(92), Some("unknown/ocv".into()))
     );
 }
+
+/// 12 % at rest reads as 4 % under the load of Wi-Fi and the screen.
+#[test]
+fn one_missing_voltage_never_turns_a_loaded_player_off() {
+    let fixture = fixture();
+    let policy = stock_policy(&fixture);
+    let mut soc = Soc::new(Some(stock(&fixture)), None);
+    let mut guard = LowBattery::default();
+    let mut second = |now: f64, voltage: Option<i64>| {
+        let reading = Reading {
+            voltage,
+            ..at(0, 1, "Discharging")
+        };
+        let value = soc.observe(now, &reading);
+        let state = guard.observe(Some(&policy), voltage, Some(1), &value);
+        (percent(&value), state)
+    };
+    assert_eq!(second(0., Some(3531000)).0, Some(12));
+    let mut before = (None, BatteryState::Unavailable);
+    for now in 1..30 {
+        before = second(now as f64, Some(3464000));
+        assert_ne!(before.1, BatteryState::ShutdownPending);
+    }
+    second(30., None);
+    for now in 31..40 {
+        let after = second(now as f64, Some(3464000));
+        assert_ne!(
+            after.1,
+            BatteryState::ShutdownPending,
+            "shown {:?} before the missing sample, {:?} after",
+            before.0,
+            after.0
+        );
+    }
+}
+
+#[test]
+fn missing_negative_or_absurd_voltages_never_start_a_shutdown() {
+    let fixture = fixture();
+    let policy = stock_policy(&fixture);
+    for voltage in [None, Some(0), Some(-1), Some(i64::MIN), Some(i64::MAX)] {
+        let mut soc = Soc::new(Some(stock(&fixture)), None);
+        let mut guard = LowBattery::default();
+        for now in 0..20 {
+            let reading = Reading {
+                voltage,
+                ..at(0, 1, "Discharging")
+            };
+            let value = soc.observe(now as f64, &reading);
+            assert_eq!(percent(&value), None);
+            let state = guard.observe(Some(&policy), voltage, Some(1), &value);
+            assert_ne!(state, BatteryState::ShutdownPending, "{voltage:?}");
+        }
+    }
+}
+
+#[test]
+fn a_clock_years_ahead_or_back_leaves_a_steady_battery_as_shown() {
+    let fixture = fixture();
+    let mut soc = Soc::new(Some(stock(&fixture)), None);
+    for now in [1000., 3e8, 3e8 + 1., 5., 6., f64::MAX, 7.] {
+        assert_eq!(
+            shown(&soc.observe(now, &at(3800000, 1, "Discharging"))),
+            54,
+            "{now}"
+        );
+    }
+}
+
+#[test]
+fn a_low_player_on_its_charger_stays_on_until_it_is_unplugged() {
+    let fixture = fixture();
+    let policy = stock_policy(&fixture);
+    let mut guard = LowBattery::default();
+    let low = |status: &str| BatteryStatus {
+        status: Some(status.into()),
+        charging: status == "Charging",
+        ..estimate(4, Confidence::CalibratedEstimate)
+    };
+    let mut state =
+        |status: &str| guard.observe(Some(&policy), Some(3500000), Some(1), &low(status));
+    for _ in 0..4 {
+        assert_eq!(state("Discharging"), "Critical");
+    }
+    // Plugged in at the last sample: the count starts again.
+    assert_eq!(state("Charging"), "Critical");
+    for _ in 0..4 {
+        assert_eq!(state("Discharging"), "Critical");
+    }
+    assert_eq!(state("Discharging"), "ShutdownPending");
+}
+
+/// The policy's state after each voltage of a pack that is present.
+fn states(fixture: &Fixture, status: &str, voltages: &[Option<i64>]) -> Vec<BatteryState> {
+    let policy = stock_policy(fixture);
+    let mut soc = Soc::new(Some(stock(fixture)), None);
+    let mut guard = LowBattery::default();
+    let sample = |(now, voltage): (usize, &Option<i64>)| {
+        let reading = Reading {
+            voltage: *voltage,
+            ..at(0, 1, status)
+        };
+        let value = soc.observe(now as f64, &reading);
+        guard.observe(Some(&policy), *voltage, Some(1), &value)
+    };
+    voltages.iter().enumerate().map(sample).collect()
+}
+
+#[test]
+fn an_empty_battery_still_shuts_down_when_reads_fail_again_and_again() {
+    let fixture = fixture();
+    // On a charger weaker than the load only the voltage counts.
+    for (status, missing) in (1..10).flat_map(|n| [("Discharging", n), ("Charging", n)]) {
+        let mut voltages = Vec::new();
+        for _ in 0..5 {
+            voltages.push(Some(3390000));
+            voltages.extend(vec![None; missing]);
+        }
+        let states = states(&fixture, status, &voltages);
+        let started = states.contains(&BatteryState::ShutdownPending);
+        assert!(
+            started,
+            "{status}: {missing} failed reads between the good ones"
+        );
+        assert_ne!(states[0], BatteryState::ShutdownPending);
+    }
+}
+
+#[test]
+fn failed_reads_alone_start_no_shutdown_and_are_soon_shown_as_unknown() {
+    let fixture = fixture();
+    let mut voltages = vec![Some(3800000)];
+    voltages.extend([None; 200]);
+    let states = states(&fixture, "Discharging", &voltages);
+    assert_eq!(states[0], BatteryState::Normal);
+    assert_eq!(states[4], BatteryState::Normal);
+    let unknown = |s: &BatteryState| *s == BatteryState::Unavailable;
+    assert!(states[5..].iter().all(unknown), "{states:?}");
+}
+
+#[test]
+fn a_missing_voltage_keeps_the_shown_percentage_for_two_minutes() {
+    let fixture = fixture();
+    let mut soc = Soc::new(Some(stock(&fixture)), None);
+    let missing = Reading {
+        voltage: None,
+        ..at(0, 1, "Discharging")
+    };
+    assert_eq!(shown(&soc.observe(0., &at(3800000, 1, "Discharging"))), 54);
+    assert_eq!(percent(&soc.observe(120., &missing)), Some(54));
+    assert_eq!(percent(&soc.observe(121., &missing)), None);
+    assert_eq!(
+        shown(&soc.observe(122., &at(3800000, 1, "Discharging"))),
+        54
+    );
+    // A pack taken out is another one when it comes back.
+    let gone = at(3800000, 0, "Unknown");
+    assert_eq!(percent(&soc.observe(123., &gone)), None);
+    assert_eq!(
+        shown(&soc.observe(124., &at(3900000, 1, "Discharging"))),
+        74
+    );
+}

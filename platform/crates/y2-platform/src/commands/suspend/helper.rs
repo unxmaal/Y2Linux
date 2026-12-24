@@ -422,16 +422,20 @@ impl Run {
     }
 
     fn restore_radios(&self, root: &Root, pm: &mut dyn Pm) -> Result<(), E> {
-        record(root, Stage::new("restoring_radios", Some(self.result)))?;
-        marker(root, pm, "RADIOS_RESTORING")?;
+        // Each radio is asked for, whatever failed before it.
+        let mut first = None;
+        let stage = Stage::new("restoring_radios", Some(self.result));
+        keep(&mut first, record(root, stage).map(|_| ()));
+        keep(&mut first, marker(root, pm, "RADIOS_RESTORING"));
         if self.radios_changed {
             for (radio, directory) in [("wifi", "network"), ("bluetooth", "bluetooth")] {
                 if root.read(&format!("/data/{directory}/enabled")).as_deref() == Some("1") {
-                    service(root, &["/usr/sbin/y2-radio", radio, "on-runtime"])?;
+                    let argv = ["/usr/sbin/y2-radio", radio, "on-runtime"];
+                    keep(&mut first, service(root, &argv));
                 }
             }
         }
-        Ok(())
+        first.map_or(Ok(()), Err)
     }
 }
 

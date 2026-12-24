@@ -3,7 +3,10 @@
 use super::super::records::{MediaRecord, ReadOnly};
 use super::super::sys::{maintenance, mkdir_io, statvfs, try_lock, wall_seconds};
 use super::change::detach_for_change;
-use super::{candidates, milliseconds, operation, owned_mount, prefix, runtime, Card, SD};
+use super::{
+    candidates, cards_in_slot, milliseconds, operation, owned_mount, prefix, readmit, runtime,
+    Card, SD,
+};
 use crate::commands::power::published::{Battery, PowerState};
 use crate::commands::storage::records::OnPlayer;
 use crate::reply::{atomic_json, Failure};
@@ -195,6 +198,7 @@ pub fn repair(root: &Root) -> Result<MediaRecord, Failure> {
     if super::lend::on_computer(root) {
         return Ok(super::refused(MediaRecord::begin(root, "repair")));
     }
+    let mounted = !mounts_at(root, SD).is_empty();
     let mut state = {
         let _lease = maintenance(root)?;
         let (state, record) = repair_locked(root)?;
@@ -207,6 +211,8 @@ pub fn repair(root: &Root) -> Result<MediaRecord, Failure> {
         // Admission after the repair: a clean check mounts it read-write.
         state.absorb(operation(root, "mount")?);
         state.action = Some("repair".into());
+    } else {
+        readmit(root, mounted);
     }
     Ok(state)
 }
@@ -229,13 +235,14 @@ fn repair_locked(root: &Root) -> Result<(MediaRecord, Option<RepairRecord>), Fai
         state.set_state("Failed", Some("repair_needs_charger_or_battery"));
         return Ok((state, None));
     }
+    // An identity or check that cannot be read stops here, before the card is detached.
+    let identity = before.identity_id()?.map(str::to_owned);
+    let findings_before = before.findings()?;
+    let seen = cards_in_slot(root);
     if !detach_for_change(root, &mut state)? {
         return Ok((state, None));
     }
     let available = candidates(root);
-    // An identity or check that cannot be read stops here, after the card was detached and
-    // before a repair record exists.
-    let identity = before.identity_id()?.map(str::to_owned);
     let card = match &available[..] {
         [card] if identity.as_deref() == Some(card.id()) => card,
         _ => {
@@ -247,8 +254,11 @@ fn repair_locked(root: &Root) -> Result<(MediaRecord, Option<RepairRecord>), Fai
         state.set_state("Failed", Some("filesystem_not_repairable"));
         return Ok((state, None));
     };
-    let findings_before = before.findings()?;
     let backup = save_tables(root, card);
+    if cards_in_slot(root) != seen {
+        state.set_state("Failed", Some("card_changed"));
+        return Ok((state, None));
+    }
     let started = Instant::now();
     let mut argv = repairer.to_vec();
     argv.push(&card.device);

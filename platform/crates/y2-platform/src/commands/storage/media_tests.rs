@@ -5,7 +5,7 @@
 use super::{change::*, check::*, repair::*, *};
 use crate::commands::storage::{observe::MEDIA_STATE, sys::statvfs};
 use crate::commands::{observation::snapshot, reports::media::can_write};
-use crate::testing::{Fixture, Outcome};
+use crate::testing::{Fixture, FsckEnds, Outcome};
 use serde_json::{json, Value};
 use std::{
     cell::Cell,
@@ -1168,7 +1168,9 @@ fn large_cards_get_a_bounded_journal() {
         state: Some("Starting".into()),
         ..Default::default()
     };
-    format_steps(card.root(), &mut state, "/dev/mmcblk1", big, &|_| Ok(()));
+    state.sectors = Some(big);
+    let seen = cards_in_slot(card.root());
+    format_steps(card.root(), &mut state, "/dev/mmcblk1", &seen, &|_| Ok(()));
     let mkfs = card
         .argvs()
         .into_iter()
@@ -1413,4 +1415,255 @@ fn the_switch_reads_off_unless_it_says_on() {
     card.fixture
         .put_json(lend::SETTING, &json!({"enabled": true}));
     assert!(lend::enabled(card.root()));
+}
+
+// ---- the owner's card, under faults --------------------------------------------------------------
+
+impl Card {
+    /// Two passes of the service: the card is used again if it can be.
+    fn mounted_again(&self) -> bool {
+        for _ in 0..2 {
+            reconcile(self.root()).unwrap();
+        }
+        !self.fixture.read("/proc/self/mountinfo").is_empty()
+    }
+}
+
+#[test]
+fn a_refused_grow_leaves_the_card_playing() {
+    let card = Card::change();
+    assert!(card.mounted_again());
+    let result = card.change_card("grow", None);
+    assert_eq!(result["reason"], "grow_requires_one_ext4_card");
+    assert!(card.mounted_again(), "the untouched card stays unmounted");
+}
+
+#[test]
+fn a_format_that_wrote_nothing_leaves_the_card_playing() {
+    let card = Card::change();
+    assert!(card.mounted_again());
+    // A card that cannot be opened for writing.
+    fs::remove_file(card.path("/dev/mmcblk1")).unwrap();
+    card.fixture.mkdir("/dev/mmcblk1");
+    let result = card.change_card("format", Some(CID));
+    assert_eq!(result["reason"], "card_not_writable");
+    assert!(card.mounted_again(), "the untouched card stays unmounted");
+}
+
+#[test]
+fn a_card_plays_again_after_its_repair_took_too_long() {
+    let card = repair_fixture(true, 80, false);
+    let (mountinfo, findings) = (
+        card.path("/proc/self/mountinfo"),
+        PULLED_FAT.replace("Dirty bit", &format!("{CHAIN_SHORTER}Dirty bit")),
+    );
+    card.special(move |argv, _| match argv {
+        ["umount", ..] => {
+            fs::write(&mountinfo, "").unwrap();
+            Some(done(""))
+        }
+        ["fsck.fat", "-a", "-w", ..] => Some(answer(false, Some("command_timeout"), None)),
+        ["fsck.fat", ..] => Some(command_failed(Some(&findings))),
+        _ => None,
+    });
+    assert!(card.mounted_again());
+    assert_eq!(card.repair()["reason"], "repair_timed_out");
+    assert!(
+        card.mounted_again(),
+        "the card that played before Repair stays unmounted"
+    );
+}
+
+impl Card {
+    /// Another card is in the slot once `program` ran.
+    fn swapped_during(&self, program: &'static str) {
+        let (mountinfo, sequence, cid) = (
+            self.path("/proc/self/mountinfo"),
+            self.path(&format!("{DISK}/diskseq")),
+            self.path(&format!("{DISK}/device/cid")),
+        );
+        self.special(move |argv, _| {
+            if argv[0] == program {
+                fs::write(&sequence, "18").unwrap();
+                fs::write(&cid, "card-cid-two").unwrap();
+            }
+            (argv[0] == "umount").then(|| {
+                fs::write(&mountinfo, "").unwrap();
+                done("")
+            })
+        });
+    }
+}
+
+#[test]
+fn a_card_swapped_while_the_named_one_is_released_is_never_formatted() {
+    let card = Card::change();
+    card.operation("mount");
+    let before = card.device();
+    card.swapped_during("umount");
+    let result = card.change_card("format", Some(CID));
+    assert!(card.device() == before, "another card was erased: {result}");
+    assert_eq!(result["reason"], "card_changed");
+}
+
+#[test]
+fn a_card_swapped_after_the_partition_table_gets_no_new_filesystem() {
+    let card = Card::change();
+    let swap = |_: &File| fs::write(card.path(&format!("{DISK}/diskseq")), "18");
+    let result = json!(change_card_with(card.root(), "format", Some(CID), &swap).unwrap());
+    assert_eq!(result["reason"], "card_changed");
+    assert!(!card.names().iter().any(|n| n == "mkfs.ext4"));
+}
+
+#[test]
+fn a_card_swapped_during_grow_is_left_alone() {
+    // (swapped while this ran, what must not run any more)
+    for (program, never) in [("blkid", "e2fsck"), ("e2fsck", "resize2fs")] {
+        let card = Card::change();
+        card.fake().filesystem = "ext4";
+        card.swapped_during(program);
+        assert_eq!(card.change_card("grow", None)["reason"], "card_changed");
+        let first = card
+            .argvs()
+            .iter()
+            .any(|a| a[0] == never && !a.iter().any(|o| o == "-n"));
+        assert!(!first, "{never} ran after the swap");
+    }
+}
+
+#[test]
+fn a_card_swapped_before_its_repair_is_left_alone() {
+    let card = repair_fixture(true, 80, false);
+    // A cheap card with the same CID and filesystem UUID: only the disk sequence tells.
+    let (mountinfo, sequence) = (
+        card.path("/proc/self/mountinfo"),
+        card.path(&format!("{DISK}/diskseq")),
+    );
+    card.special(move |argv, _| {
+        if argv[0] == "blkid" {
+            fs::write(&sequence, "18").unwrap();
+        }
+        (argv[0] == "umount").then(|| {
+            fs::write(&mountinfo, "").unwrap();
+            done("")
+        })
+    });
+    assert_eq!(card.repair()["reason"], "card_changed");
+    assert!(!card.fixed());
+}
+
+#[test]
+fn grow_goes_on_only_when_every_error_was_corrected() {
+    for (status, reason) in [
+        (1, json!(null)),
+        (2, json!("filesystem_check_failed")),
+        (4, json!("filesystem_check_failed")),
+    ] {
+        let mut card = Card::change();
+        card.fake().filesystem = "ext4";
+        FsckEnds::with(&mut card.fixture, status);
+        assert_eq!(card.change_card("grow", None)["reason"], reason);
+        assert_eq!(card.names().iter().any(|n| n == "resize2fs"), status == 1);
+    }
+}
+
+impl Card {
+    /// A second partition that blkid describes as `output`.
+    fn beside(&self, output: &'static str) {
+        let second = format!("{DISK}/mmcblk1p2");
+        self.fixture.put(&format!("{second}/partition"), "2");
+        self.fixture.put(&format!("{second}/dev"), "179:10");
+        for link in ["/sys/class/block/mmcblk1p2", "/sys/dev/block/179:10"] {
+            symlink(self.path(&second), self.path(link)).unwrap();
+        }
+        self.special(move |argv, _| {
+            (argv[0] == "blkid" && argv.iter().any(|a| a.ends_with("mmcblk1p2")))
+                .then(|| done(output))
+        });
+    }
+}
+
+/// Disk Utility's GUID scheme puts a small FAT32 "EFI" partition beside the data.
+#[test]
+fn a_card_formatted_on_a_mac_mounts_its_data_partition() {
+    for kind in ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef"] {
+        let card = Card::new("exfat");
+        card.beside(if kind == "0xef" {
+            "TYPE=vfat\nUUID=67E3-17ED\nPART_ENTRY_TYPE=0xef"
+        } else {
+            "TYPE=vfat\nLABEL=EFI\nUUID=67E3-17ED\n\
+             PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+        });
+        assert_eq!(
+            pair(&card.operation("mount"), "state", "device"),
+            json!(["Ready", "/dev/mmcblk1p1"]),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn two_data_partitions_are_refused_whatever_their_names() {
+    for output in [
+        "TYPE=vfat\nLABEL=EFI\nUUID=67E3-17ED",
+        "TYPE=vfat\nLABEL=EFI\nPART_ENTRY_NAME=EFI System Partition\nUUID=67E3-17ED\n\
+         PART_ENTRY_TYPE=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+        "TYPE=exfat\nUUID=67E3-17ED\nPART_ENTRY_TYPE=0x7",
+    ] {
+        let card = Card::new("exfat");
+        card.beside(output);
+        assert_eq!(
+            card.operation("mount")["reason"],
+            "no_unique_supported_filesystem",
+            "{output}"
+        );
+        assert!(card.mount_options().is_empty());
+    }
+}
+
+/// The computer keeps the old card's view longer than the five mount attempts last.
+#[test]
+fn a_card_swapped_with_the_cable_in_mounts_once_usb_lets_go() {
+    let card = Card::change();
+    assert!(card.mounted_again());
+    card.shown_over_usb();
+    card.fixture.put(&format!("{DISK}/diskseq"), "18");
+    for _ in 0..8 {
+        reconcile(card.root()).unwrap();
+    }
+    assert!(!card.called(&["umount", "/media/sd"]));
+    fs::remove_file(card.path("/run/y2/usb-transfer.json")).unwrap();
+    card.clear();
+    reconcile(card.root()).unwrap();
+    assert!(card.called(&["umount", "/media/sd"]) && !card.mount_options().is_empty());
+    assert_eq!(card.sd()["state"], "Ready");
+}
+
+#[test]
+fn damaged_state_files_never_keep_a_good_card_from_mounting() {
+    let texts: [&[u8]; 8] = [
+        b"",
+        b"{",
+        b"null",
+        b"[]",
+        b"\xff\xfe",
+        b"{\"schema\": 99}",
+        b"{\"inventory\": 7, \"retry\": \"x\", \"attempts\": -1}",
+        b"{\"boot_id\": [], \"mount_id\": \"51\", \"holders\": []}",
+    ];
+    for name in [
+        "media.json",
+        "media-mount.json",
+        "media-lifecycle.json",
+        "sd-write.json",
+    ] {
+        for text in texts {
+            let card = Card::new("exfat");
+            card.fixture.mkdir("/run/y2");
+            fs::write(card.path(&format!("/run/y2/{name}")), text).unwrap();
+            let shown = String::from_utf8_lossy(text);
+            assert!(card.mounted_again(), "{name}: {shown}");
+            assert_eq!(card.sd()["state"], "Ready", "{name}: {shown}");
+        }
+    }
 }

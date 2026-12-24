@@ -1,7 +1,7 @@
 //! `internal-media provision`: Y2Media over the stock FAT the owner names, and the verified move
 //! of a music library onto it (also the setup's kept files).
 // SPDX-License-Identifier: GPL-2.0-only
-use super::super::sys::{exists, is_symlink, mkdir, mkdir_io, mounts as all_mounts, name, statvfs};
+use super::super::sys::{is_symlink, mkdir, mkdir_io, mounts as all_mounts, name, statvfs};
 use super::{
     lock_runtime, mkfs, mount_locked, partition, probe, record, valid, Marker, Mounted,
     LEGACY_MUSIC, MUSIC, PATH,
@@ -58,15 +58,13 @@ pub(super) struct Walked {
     pub(super) files: Vec<String>,
 }
 
-/// Every directory below `top`, top-down, symlinks not followed; one that cannot be listed is
-/// left out.
-pub(super) fn walk(top: &Path) -> Vec<Walked> {
-    fn visit(path: &Path, relative: String, out: &mut Vec<Walked>) {
-        let Ok(entries) = fs::read_dir(path) else {
-            return;
-        };
+/// Every directory below `top`, top-down, symlinks not followed; an error for one that cannot be
+/// listed whole: its files must not count as absent.
+pub(super) fn walk(top: &Path) -> Result<Vec<Walked>, Failure> {
+    fn visit(path: &Path, relative: String, out: &mut Vec<Walked>) -> Result<(), Failure> {
         let (mut directories, mut files) = (Vec::new(), Vec::new());
-        for entry in entries.flatten() {
+        for entry in fs::read_dir(path).at(path)? {
+            let entry = entry.at(path)?;
             let entry_name = entry.file_name().to_string_lossy().into_owned();
             if entry.path().is_dir() {
                 directories.push(entry_name);
@@ -84,22 +82,24 @@ pub(super) fn walk(top: &Path) -> Vec<Walked> {
         for child in below {
             let next = path.join(&child);
             if !is_symlink(&next) {
-                visit(&next, normal(&relative, &child), out);
+                visit(&next, normal(&relative, &child), out)?;
             }
         }
+        Ok(())
     }
     let mut out = Vec::new();
-    visit(top, ".".into(), &mut out);
-    out
+    visit(top, ".".into(), &mut out)?;
+    Ok(out)
 }
 
 /// The regular files with their sizes and the directories of a walk, relative to its top.
 type Tree = (Vec<(String, u64)>, Vec<String>);
 
-/// (relative path, size) of every regular file; refuses symlinks and special files.
+/// (relative path, size) of every regular file, by name (`X` is copied before `X.part`, the name of
+/// its temporary copy); refuses symlinks and special files.
 pub(super) fn tree(top: &Path) -> Result<Tree, Failure> {
     let (mut files, mut directories) = (Vec::new(), Vec::new());
-    for walked in walk(top) {
+    for walked in walk(top)? {
         for child in &walked.directories {
             if is_symlink(&walked.path.join(child)) {
                 return Err(Failure::Value(format!(
@@ -121,7 +121,16 @@ pub(super) fn tree(top: &Path) -> Result<Tree, Failure> {
             files.push((normal(&walked.relative, child), info.len()));
         }
     }
+    files.sort();
     Ok((files, directories))
+}
+
+/// Whether `path` is there; an error when that cannot be told.
+pub(super) fn found(path: &Path) -> Result<bool, Failure> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        other => other.at(path).map(|_| true),
+    }
 }
 
 fn open_nofollow(path: &Path) -> Result<File, Failure> {
@@ -183,7 +192,7 @@ pub(super) fn copy_verified(
     size: u64,
     digest: Digest,
 ) -> Result<&'static str, Failure> {
-    if exists(target) {
+    if found(target)? {
         let length = fs::metadata(target).at(target)?.len();
         if length == size && digest(source)? == digest(target)? {
             return Ok("present");
@@ -245,7 +254,7 @@ pub(super) fn migrate(
     digest: Digest,
 ) -> Result<Migration, Failure> {
     let (src, dst) = (root.path(source), root.path(target));
-    if !src.is_dir() {
+    if !found(&src)? {
         return Ok(Migration::default());
     }
     let (files, directories) = tree(&src)?;

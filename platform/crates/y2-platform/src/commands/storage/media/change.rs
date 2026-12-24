@@ -1,8 +1,8 @@
 //! `media format` and `media grow`: the owner changes the removable card he names.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::super::records::MediaRecord;
-use super::super::sys::{exists, isdigit, lock_now, name, read, release_sd, resolve};
-use super::{candidates, operation, owned_mount, runtime, CONTROLLER, SD};
+use super::super::sys::{exists, isdigit, lock_now, name, preened, read, release_sd, resolve};
+use super::{candidates, cards_in_slot, operation, owned_mount, readmit, runtime, CONTROLLER, SD};
 use crate::commands::storage::records::OnPlayer;
 use crate::reply::{atomic_json, Failure};
 use std::{
@@ -78,6 +78,9 @@ pub(super) fn detach_for_change(root: &Root, state: &mut MediaRecord) -> Result<
     Ok(true)
 }
 
+/// What `cards_in_slot` saw.
+pub(super) type Slot = [(Option<String>, Option<String>)];
+
 /// How format has the kernel re-read the partition table it wrote (a test's card is a plain file).
 pub(super) type Reread<'a> = &'a dyn Fn(&File) -> io::Result<()>;
 
@@ -112,11 +115,20 @@ pub(super) fn change_card_with(
     if super::lend::on_computer(root) {
         return Ok(super::refused(MediaRecord::begin(root, action)));
     }
+    let mounted = !mounts_at(root, SD).is_empty();
     let mut state = apply_change(root, action, confirm_cid, reread)?;
     if state.state_is("Starting") {
         // Mount through the normal admission path, after the change released the media lock.
         state.absorb(operation(root, "mount")?);
         state.action = Some(action.into());
+    } else if action == "grow"
+        || matches!(
+            state.reason.as_deref(),
+            Some("card_not_writable" | "card_changed")
+        )
+    {
+        // Nothing of the card was erased: it goes on as before.
+        readmit(root, mounted);
     }
     Ok(state)
 }
@@ -129,6 +141,7 @@ fn apply_change(
 ) -> Result<MediaRecord, Failure> {
     let runtime = runtime(root)?;
     let _lock = lock_now(&runtime.join("media.lock"))?;
+    let seen = cards_in_slot(root);
     let mut state = MediaRecord::begin(root, action);
     let disk = sd_disk(root);
     let cid = disk.as_ref().and_then(|d| read(&d.join("device/cid")));
@@ -153,9 +166,9 @@ fn apply_change(
                 state.device = Some(device.clone());
                 if detach_for_change(root, &mut state)? {
                     if action == "format" {
-                        format_steps(root, &mut state, &device, sectors, reread);
+                        format_steps(root, &mut state, &device, &seen, reread);
                     } else {
-                        grow_steps(root, &mut state);
+                        grow_steps(root, &mut state, &seen);
                     }
                 }
             }
@@ -168,13 +181,23 @@ fn apply_change(
     Ok(state)
 }
 
+/// The slot still holds the cards `seen` when the change began, else the change stops.
+fn same_card(root: &Root, state: &mut MediaRecord, seen: &Slot) -> bool {
+    let same = cards_in_slot(root) == seen;
+    if !same {
+        state.set_state("Failed", Some("card_changed"));
+    }
+    same
+}
+
 pub(super) fn format_steps(
     root: &Root,
     state: &mut MediaRecord,
     device: &str,
-    sectors: u64,
+    seen: &Slot,
     reread: Reread,
 ) {
+    let sectors = state.sectors.unwrap_or(0);
     let Ok(card) = OpenOptions::new()
         .read(true)
         .write(true)
@@ -184,6 +207,9 @@ pub(super) fn format_steps(
         state.set_state("Failed", Some("card_not_writable"));
         return;
     };
+    if !same_card(root, state, seen) {
+        return;
+    }
     // The old table, boot sector and a stale GPT backup must not survive.
     let zero = [0u8; 512];
     let wipe = || -> io::Result<()> {
@@ -225,6 +251,9 @@ pub(super) fn format_steps(
         thread::sleep(Duration::from_millis(50)); // devtmpfs creates the node as the kernel re-reads the table
     }
     argv.push(&partition);
+    if !same_card(root, state, seen) {
+        return;
+    }
     let result = command::run(root, &argv, 180.0);
     if !result.ok {
         let reason = result.reason.as_deref().unwrap_or("None");
@@ -232,7 +261,7 @@ pub(super) fn format_steps(
     }
 }
 
-fn grow_steps(root: &Root, state: &mut MediaRecord) {
+fn grow_steps(root: &Root, state: &mut MediaRecord, seen: &Slot) {
     let available = candidates(root);
     let [card] = &available[..] else {
         state.set_state("Failed", Some("grow_requires_one_ext4_card"));
@@ -244,8 +273,14 @@ fn grow_steps(root: &Root, state: &mut MediaRecord) {
     }
     let device = card.device.as_str();
     // Only a clean (or safely auto-corrected) filesystem is resized.
-    if !command::run(root, &["e2fsck", "-f", "-p", device], 300.0).ok {
+    if !same_card(root, state, seen) {
+        return;
+    }
+    if !preened(root, &["e2fsck", "-f", "-p", device], 300.0) {
         state.set_state("Failed", Some("filesystem_check_failed"));
+        return;
+    }
+    if !same_card(root, state, seen) {
         return;
     }
     let result = command::run(root, &["resize2fs", device], 300.0);

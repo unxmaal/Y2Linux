@@ -615,3 +615,18 @@ fn idle_waits_for_observation_but_never_past_shutdown_deadline() {
     assert_eq!(c.wait_ns(now(&clock) + 1_000_000_000), 1_000_000_000);
     assert_eq!(c.wait_ns(now(&clock) - 1), 0);
 }
+
+/// Reborn says goodbye at once: a charger that comes then finds nothing left to call off. The
+/// power-off goes on, and the loader charges the player.
+#[test]
+fn a_charger_plugged_in_during_the_low_battery_goodbye_still_powers_off() {
+    let (fixture, _) = player(true);
+    reborn(&fixture, 900);
+    let mut c = Coordinator::new(&fixture.root);
+    let id = request(&mut c, "poweroff", "low_battery", 10).value("id");
+    fixture.put("/sys/class/power_supply/BAT0/status", "Charging");
+    c.ack(id.as_str(), 123, Some("Ready")).expect("ack");
+    assert!(c.due());
+    let calls = execute(&mut c, &fixture);
+    assert_eq!(last(&calls), ["/bin/busybox", "poweroff"]);
+}

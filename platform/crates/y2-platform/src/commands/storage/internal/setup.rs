@@ -7,7 +7,7 @@ use super::super::sys::{
     exists, is_symlink, mkdir, mounts as all_mounts, name, release_view, statvfs, Mount,
 };
 use super::gate::automatic_blocked;
-use super::provision::{copy_verified, makedirs, migrate, sha256, sync, tree};
+use super::provision::{copy_verified, found, makedirs, migrate, sha256, sync, tree};
 use super::{
     lock_runtime, mkfs, mount_locked, partition, probe, valid, LEGACY_MUSIC, MUSIC, SIZE, START,
 };
@@ -453,6 +453,9 @@ fn setup_locked(
         let (source, staging) = (root.path(OLD), root.path(KEPT_STAGING));
         let kept = keepable(&source)?;
         let total: u64 = kept.iter().map(|(_, size)| size).sum();
+        if !room_to_keep(root, &kept, &staging)? {
+            return stop_keeping(root, &kept, props.text("UUID")).and_then(|n| publish(root, n));
+        }
         let mut done = 0u64;
         for (relative, size) in &kept {
             let target = staging.join(relative);
@@ -488,6 +491,11 @@ fn setup_locked(
             if all_mounts(root).iter().any(|m| m.source == device) {
                 return note(root, SetupState::Failed, Some("partition_is_mounted"));
             }
+            if props.get("TYPE") == Some("vfat") && kept_files_missing(root, &saved)? {
+                // The old storage still has them all: copy them again at the next try.
+                saved.advance(root, SetupPhase::Staging)?;
+                return note(root, SetupState::Failed, Some("kept_files_missing"));
+            }
             splash(root, 50);
             let made = command::run(root, &mkfs(&device), 300.0);
             if !made.ok {
@@ -511,7 +519,7 @@ fn setup_locked(
         }
         mkdir(&root.path(MUSIC), 0o755)?;
         let staging = root.path(KEPT_STAGING);
-        if staging.is_dir() {
+        if found(&staging)? {
             let target = format!("{MUSIC}/{KEPT}");
             let progress = &mut |done, total| splash(root, tens(60, 90, done, total));
             migrate(root, KEPT_STAGING, &target, progress, sha256)?;
@@ -530,6 +538,64 @@ fn setup_locked(
         return publish(root, done);
     }
     note(root, SetupState::Failed, Some("setup_record_phase"))
+}
+
+/// The old storage waits for the listener, unchanged.
+fn waiting(root: &Root, reason: &str, kept: &[(String, u64)], serial: Option<String>) -> Note {
+    Note {
+        files: Some(kept.len() as u64),
+        bytes: Some(kept.iter().map(|(_, size)| size).sum()),
+        serial: Some(serial),
+        ..Note::new(root, SetupState::Waiting, Some(reason))
+    }
+}
+
+/// Whether Y2DATA still takes the files not copied yet, with its reserve left over.
+fn room_to_keep(root: &Root, kept: &[(String, u64)], staging: &Path) -> Result<bool, Failure> {
+    let mut left = Vec::new();
+    for (relative, size) in kept {
+        if !found(&staging.join(relative))? {
+            left.push((relative.clone(), *size));
+        }
+    }
+    let data = root.path("/data");
+    let free = statvfs(&data).at(&data)?;
+    Ok(decide(&left, free.available()) != 3)
+}
+
+/// Y2DATA filled up since the setup began: its copies go (the old storage still has each file) and
+/// the setup starts over by asking.
+fn stop_keeping(
+    root: &Root,
+    kept: &[(String, u64)],
+    serial: Option<String>,
+) -> Result<Note, Failure> {
+    let (source, staging) = (root.path(OLD), root.path(KEPT_STAGING));
+    for (relative, _) in kept {
+        let copy = staging.join(relative);
+        if found(&copy)? && sha256(&copy)? == sha256(&source.join(relative))? {
+            fs::remove_file(&copy).at(&copy)?;
+        }
+        let part = PathBuf::from(format!("{}.part", copy.display()));
+        if found(&part)? && !kept.iter().any(|(k, _)| *k == format!("{relative}.part")) {
+            fs::remove_file(&part).at(&part)?;
+        }
+    }
+    remove_empty_below(&staging);
+    let _ = fs::remove_dir(&staging);
+    let record = root.path(SETUP);
+    fs::remove_file(&record).at(&record)?;
+    Ok(waiting(root, "old_storage_has_files", kept, serial))
+}
+
+/// Fewer files are kept on Y2DATA than the record says.
+fn kept_files_missing(root: &Root, saved: &Resume) -> Result<bool, Failure> {
+    let expected = saved.files.unwrap_or(0);
+    let staging = root.path(KEPT_STAGING);
+    if expected == 0 {
+        return Ok(false);
+    }
+    Ok(!found(&staging)? || (tree(&staging)?.0.len() as u64) < expected)
 }
 
 /// What a setup without a resume record does: run with the record it saved, or answer at once.
@@ -578,7 +644,14 @@ fn begin_setup(
     let problem = mount_old(root, device)?;
     let mut kept = match problem {
         Some(_) => Vec::new(),
-        None => keepable(&root.path(OLD))?,
+        None => match keepable(&root.path(OLD)) {
+            Ok(kept) => kept,
+            // What cannot be listed is never erased, confirmed or not.
+            Err(_) => {
+                let waiting = waiting(root, "old_storage_unreadable", &[], serial);
+                return publish(root, waiting).map(Start::Answer);
+            }
+        },
     };
     let case = match problem {
         Some(_) => 3,
@@ -591,18 +664,8 @@ fn begin_setup(
     if case == 3 {
         if automatic {
             // Nothing changes; the old files stay readable (Old Storage) until the listener decides.
-            let total: u64 = kept.iter().map(|(_, size)| size).sum();
-            let waiting = Note {
-                files: Some(kept.len() as u64),
-                bytes: Some(total),
-                serial: Some(serial),
-                ..Note::new(
-                    root,
-                    SetupState::Waiting,
-                    Some(problem.unwrap_or("old_storage_has_files")),
-                )
-            };
-            return publish(root, waiting).map(Start::Answer);
+            let reason = problem.unwrap_or("old_storage_has_files");
+            return publish(root, waiting(root, reason, &kept, serial)).map(Start::Answer);
         }
         // confirmed: what was too much to keep is erased
         kept.clear();

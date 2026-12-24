@@ -1713,3 +1713,46 @@ fn a_maintenance_return_waits_for_the_safety_sample_at_most_2_s() {
     assert_eq!(p.run_sleep(), 0);
     assert!((waited.get() - 2.0).abs() < 1e-9, "{}", waited.get());
 }
+
+#[test]
+fn bluetooth_comes_back_after_sleep_even_when_wifi_does_not() {
+    for (failing, other) in [("wifi", "bluetooth"), ("bluetooth", "wifi")] {
+        let p = Player::new();
+        p.write("/data/network/enabled", "1");
+        p.write("/data/bluetooth/enabled", "1");
+        p.command(move |argv| {
+            if argv == ["/usr/sbin/y2-radio", failing, "on-runtime"] {
+                return Outcome {
+                    ok: false,
+                    reason: Some("command_timeout".into()),
+                    output: None,
+                };
+            }
+            done()
+        });
+        p.enter_returning();
+        p.run_sleep();
+        let on = ["/usr/sbin/y2-radio", other, "on-runtime"].map(String::from);
+        assert!(
+            p.commands().contains(&on.to_vec()),
+            "{other} stays off after the wake: {failing} failed"
+        );
+    }
+}
+
+#[test]
+fn both_radios_come_back_when_the_wake_cannot_be_marked() {
+    let p = Player::new();
+    p.write("/data/network/enabled", "1");
+    p.write("/data/bluetooth/enabled", "1");
+    p.control(|_, _, value| match value.contains("RADIOS_RESTORING") {
+        true => Err(os_error(libc::EIO)),
+        false => Ok(()),
+    });
+    p.enter_returning();
+    p.run_sleep();
+    for radio in ["wifi", "bluetooth"] {
+        let on = ["/usr/sbin/y2-radio", radio, "on-runtime"].map(String::from);
+        assert!(p.commands().contains(&on.to_vec()), "{radio}");
+    }
+}

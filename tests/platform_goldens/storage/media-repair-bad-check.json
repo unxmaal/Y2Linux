@@ -3,18 +3,7 @@
   "media",
   "repair"
  ],
- "calls": [
-  {
-   "argv": [
-    "blkid",
-    "-p",
-    "-o",
-    "export",
-    "/dev/mmcblk1p1"
-   ],
-   "timeout": 1.0
-  }
- ],
+ "calls": [],
  "exit": 1,
  "stdout": {
   "reason": "filesystem_check_invalid",

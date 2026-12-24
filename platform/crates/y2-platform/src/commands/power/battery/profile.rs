@@ -1,6 +1,7 @@
 //! The battery profile: the voltage/SOC curve and stock r_profile, validated as loaded (an invalid
 //! override fails closed: no estimate), and interpolation on them.
 // SPDX-License-Identifier: GPL-2.0-only
+use super::status::Confidence;
 use serde::{de::DeserializeOwned, Deserialize, Deserializer};
 use serde_json::Value;
 use y2p_core::{lenient, Root};
@@ -26,6 +27,17 @@ pub struct Profile {
     pub source: String,
     /// `p.get('calibrated_resistance_milliohm')` when it is an int.
     pub calibrated_resistance: Option<i64>,
+}
+
+impl Profile {
+    /// How far an estimate by this profile can be trusted.
+    pub(super) fn confidence(&self) -> Confidence {
+        if self.provisional {
+            Confidence::Provisional
+        } else {
+            Confidence::CalibratedEstimate
+        }
+    }
 }
 
 /// `[[uv, value], ...]`: 2..128 rows, strictly ascending voltage, bounded values (increasing too

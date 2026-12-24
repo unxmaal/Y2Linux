@@ -302,6 +302,12 @@ pub fn release_view(root: &Root, path: &str) -> bool {
     false
 }
 
+/// `e2fsck -p …` left the filesystem clean: exit 0, or 1 (errors corrected), as the initramfs.
+pub fn preened(root: &Root, argv: &[&str], timeout: f64) -> bool {
+    let (outcome, status) = y2p_core::command::run_status(root, argv, timeout);
+    outcome.ok || status == Some(1)
+}
+
 // ---- the Maintenance workload lease ------------------------------------------------------------
 
 /// The scoped `Maintenance` lease (commands::workload), released when dropped.

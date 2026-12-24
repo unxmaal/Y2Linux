@@ -14,7 +14,7 @@
 //! is recorded on Y2DATA and resumes after a power loss.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::records::Properties;
-use super::sys::{device_instance, lock_now, mkdir, name, read, resolve, Mount};
+use super::sys::{device_instance, lock_now, mkdir, name, preened, read, resolve, Mount};
 use crate::reply::{atomic_json, Failure};
 use serde::Serialize;
 use std::{
@@ -252,8 +252,7 @@ fn mount_locked(root: &Root) -> Result<Marker, Failure> {
         return record(root, marker.mounted(Mounted::of(first)));
     }
     // Same policy as Y2DATA in the initramfs: only safe automatic repairs (journal replay etc).
-    let check = command::run(root, &["e2fsck", "-p", &device], 180.0);
-    if !check.ok {
+    if !preened(root, &["e2fsck", "-p", &device], 180.0) {
         let marker = Marker::new(root, "Degraded", Some("filesystem_check_failed"));
         return record(root, marker);
     }
