@@ -13,9 +13,16 @@ RETIRED = {
 }
 
 
+PACKAGING_HOST = {
+    'test_platform_update': 'needs json-c, libsodium, libarchive and git',
+    'test_reborn_splash': 'needs libdrm and Pillow',
+}
+
+
 def named(runner):
-    """Modules the runner names, in commands or as a required packaging-host check."""
-    return set(re.findall(r'\btests\.(test_[a-z0-9_]+)', runner))
+    """Modules the runner's commands name; a comment runs nothing."""
+    commands = '\n'.join(line for line in runner.splitlines() if not line.lstrip().startswith('#'))
+    return set(re.findall(r'\btests\.(test_[a-z0-9_]+)', commands))
 
 
 class RunnerInventory(unittest.TestCase):
@@ -23,9 +30,13 @@ class RunnerInventory(unittest.TestCase):
         present = {path.stem for path in (ROOT/'tests').glob('test_*.py')}
         run = named((ROOT/'tools/production/tests.sh').read_text())
         self.assertGreater(len(run), 100)
-        self.assertEqual(sorted(present - run - set(RETIRED)), [], 'run by nothing')
-        self.assertEqual(sorted((run | set(RETIRED)) - present), [], 'named but missing')
-        self.assertEqual(sorted(run & set(RETIRED)), [], 'both run and retired')
+        listed = {**RETIRED, **PACKAGING_HOST}
+        self.assertEqual(sorted(present - run - set(listed)), [], 'run by nothing')
+        self.assertEqual(sorted((run | set(listed)) - present), [], 'named but missing')
+        self.assertEqual(sorted(run & set(listed)), [], 'both run and listed as not')
+
+    def test_a_comment_runs_nothing(self):
+        self.assertEqual(named('python3 -m unittest tests.test_a -v\n  # tests.test_b is off for now\n'), {'test_a'})
 
 
 if __name__ == '__main__':

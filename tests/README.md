@@ -44,18 +44,18 @@ manifest/storage and source-contract tests, then checks ARM shell scripts and
 the target ABI with Buildroot's ARM tools. Its QEMU checks do not access a Y2.
 
 The explicitly listed `tests.test_*` modules are the current production gate;
-the module list is intentional and new correctness tests belong there when
-they validate the package path. The retained top-level test modules outside
-that list are subsystem or historical/profile-specific regression tests. They
-remain available for focused runs, but are not treated as a current production
-qualification result merely because broad unittest discovery collected them.
+the module list is intentional and new correctness tests belong there.
+`test_runner_inventory` fails when a module is neither in that list nor named
+there as a packaging-host check or as retired, with the reason. Retired modules
+remain available for focused runs, but are not a current production
+qualification result.
 `test_system_update_fallback` uses a real temporary ext4 image to check the
 root-overlay fallback's kernel, filesystem, version and preservation contract.
 It requires native e2fsprogs and blkid on the packaging host. The locked kernel
 environment lacks these tools; its explicit skip must be accompanied by a
 passing packaging-host run, plus validation of the actual fallback image.
-In particular, `test_baseline*`, `test_dev*`, and profile-named hardware
-contracts preserve evidence for their named source/profile boundaries.
+`test_baseline*`, `test_dev*`, and profile-named hardware contracts preserve
+evidence for their named source/profile boundaries.
 
 Host prerequisites are explicit: pinned source/header inputs, Buildroot's ARM
 rootfs and `qemu-arm`, and the production test environment marker. A missing

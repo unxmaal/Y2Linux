@@ -7,7 +7,7 @@
 # The container suite stays the release gate (pinned headers, ARM/QEMU checks).
 set -eu
 cd "$(dirname "$0")/../.."
-modules=$(grep -o 'tests\.test_[a-z0-9_]*' tools/production/tests.sh | sort -u)
+modules=$(grep -v '^ *#' tools/production/tests.sh | grep -o 'tests\.test_[a-z0-9_]*' | sort -u)
 # As in the container (/build): the newest completed build, unless given.
 if [ -z "${Y2_ARTIFACT_TEST_ROOT:-}" ]; then
     Y2_ARTIFACT_TEST_ROOT=$(ls -td "$PWD"/out/build "$PWD"/out/power-final-*-build 2>/dev/null | while read -r build; do

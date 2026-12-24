@@ -66,7 +66,8 @@ if [ -z "$baseline" ]; then
     cd "$project" || exit 1
     log=$(Y2_PLATFORM_RUST="$project/platform/target/debug/y2-platform" PYTHONPATH=.:tests python3 -m unittest \
         tests.test_platform_differential tests.test_platform_devices tests.test_platform_reports \
-        tests.test_platform_observation tests.test_platform_suspend tests.test_platform_power_rpc 2>&1)
+        tests.test_platform_observation tests.test_platform_suspend tests.test_platform_power_rpc \
+        tests.test_runner_inventory 2>&1)
     if ! echo "$log" | tail -1 | grep -q '^OK'; then
         echo "$log" | grep -E '^(FAIL|ERROR)' | head -20
         echo "GATE FAIL goldens"
