@@ -351,6 +351,83 @@
     "mode": "0o600",
     "type": "file"
    },
+   "/run/y2-live": {
+    "mode": "0o750",
+    "type": "dir"
+   },
+   "/run/y2-live/shutdown.json": {
+    "content": {
+     "acknowledgement": {
+      "monotonic_ns": "<volatile>",
+      "outcome": "Ready"
+     },
+     "action": "reboot",
+     "boot_id": "boot-a",
+     "client": {
+      "pid": "<volatile>",
+      "start_ticks": "<volatile>"
+     },
+     "deadline_monotonic_ns": "<volatile>",
+     "failure": "init_shutdown_request_failed",
+     "id": "<uuid>",
+     "reason": "update",
+     "requested_monotonic_ns": "<volatile>",
+     "schema": 1,
+     "state": "Failed",
+     "stop_results": {
+      "S41_bluetooth": {
+       "ok": false,
+       "reason": "fixture"
+      },
+      "S41_daemon": {
+       "ok": false,
+       "reason": "fixture"
+      },
+      "S41_wifi": {
+       "ok": false,
+       "reason": "fixture"
+      },
+      "S41_wifi_removed": {
+       "ok": true,
+       "reason": null
+      },
+      "S90reborn": {
+       "ok": false,
+       "reason": "fixture"
+      },
+      "backlight": {
+       "ok": false,
+       "reason": "no_backlight"
+      },
+      "journal_complete": {
+       "ok": false,
+       "reason": "fixture"
+      },
+      "journal_pending": {
+       "ok": false,
+       "reason": "fixture"
+      },
+      "long_press_reset": {
+       "ok": false,
+       "reason": "long_press_reset_unavailable"
+      },
+      "sync": {
+       "ok": true,
+       "reason": null
+      },
+      "time_remember": {
+       "ok": false,
+       "reason": "fixture"
+      },
+      "watchdog": {
+       "ok": true,
+       "reason": null
+      }
+     }
+    },
+    "mode": "0o640",
+    "type": "file"
+   },
    "/run/y2/power.json": {
     "content": {
      "battery": {
