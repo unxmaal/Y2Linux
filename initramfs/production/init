@@ -79,6 +79,26 @@ charger_online() {
     return 1
 }
 
+# What went wrong, in words, then as init says it: for a photo. 28 columns.
+rescue_words() {
+    case "$1" in
+        update*) echo 'The update did not finish.' ;;
+        missing*|root*|data*|filesystem*|preflight*) echo 'Storage could not be read.' ;;
+        *) echo 'The system did not start.' ;;
+    esac
+}
+rescue_screen() {
+    {
+        echo "Couldn't Start"
+        rescue_words "$1"
+        echo "($1)" | /bin/busybox fold -s -w 28 | sed 's/ *$//' | /bin/busybox head -n 2
+        echo 'Connect the player'
+        echo 'to a computer.'
+    } > /run/y2/recovery-screen
+    # The splash holds the display; the screen program waits for it.
+    /bin/busybox killall reborn-splash 2>/dev/null
+    /sbin/y2-recovery-ui || /sbin/reborn-splash --failed
+}
 rescue() {
     y2_stage rescue
     echo "<3>Y2RESCUE: $*; staying in rescue" > /dev/kmsg
@@ -91,6 +111,8 @@ rescue() {
         /sbin/y2-usb-status
         /sbin/y2-status storage
     } > /dev/tty0
+    # The person who asked for the rescue wants its console, everyone else the reason.
+    case " $(cat /proc/cmdline) " in *' y2.rescue=1 '*) ;; *) rescue_screen "$*" & ;; esac
     # As in the recovery: off after ten minutes without a charger.
     (
         idle=0
@@ -210,7 +232,7 @@ if [ "$update_record" != 0 ]; then
             sync
             poweroff -f
             rescue 'power off failed' ;;
-        *) rescue 'update needs attention; inspect update-boot-check.json' ;;
+        *) rescue 'update needs attention; update-boot-check.json' ;;
     esac
 fi
 [ -n "$rootdev" ] ||
