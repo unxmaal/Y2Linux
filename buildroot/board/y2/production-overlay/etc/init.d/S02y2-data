@@ -20,6 +20,8 @@ chmod 755 /data/system/dbus
 chmod 700 /data/system/entropy
 mkdir -p /run/y2/factory /run/y2/leases /run/wpa_supplicant
 chmod 700 /run/y2/factory /run/y2/leases /run/wpa_supplicant
+mkdir -p /run/y2-live
+chmod 750 /run/y2-live
 for path in /data/network/enabled /data/bluetooth/enabled; do
     [ -e "$path" ] || printf '0\n' > "$path"
     chmod 600 "$path"
