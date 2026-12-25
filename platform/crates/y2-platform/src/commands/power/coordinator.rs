@@ -8,7 +8,7 @@ use steps::{LONG_PRESS_RESET, WATCHDOG_POWERS_OFF};
 
 pub use y2p_contract::power::{Acknowledgement, Intent, IntentState, ShutdownAction};
 
-use crate::reply::{atomic_json, private_directory, Failure};
+use crate::reply::{atomic_json, live_state, private_directory, Failure};
 use serde_json::Value;
 use std::{fs::File, io::Write};
 use y2p_core::{lenient::Shaped, power_identity::process_identity, py, Root};
@@ -94,7 +94,9 @@ impl Coordinator {
             &self.root.path("/run/y2/shutdown.json"),
             &self.intent,
             false,
-        )
+        )?;
+        live_state(&self.root, "shutdown", &self.intent);
+        Ok(())
     }
 
     pub fn request(
@@ -196,3 +198,7 @@ impl Coordinator {
 #[cfg(test)]
 #[path = "coordinator_tests.rs"]
 mod coordinator_tests;
+
+#[cfg(test)]
+#[path = "coordinator_live_tests.rs"]
+mod coordinator_live_tests;

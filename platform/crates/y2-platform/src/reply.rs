@@ -5,13 +5,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use serde::Serialize;
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::Path,
 };
 use y2p_core::{
     json::{dumps, dumps_sorted, Object, ObjectExt},
-    py,
+    live, py, Root,
 };
 
 pub struct Reply {
@@ -216,6 +217,13 @@ pub fn atomic_json_mode<T: Serialize + ?Sized>(
     mode: u32,
 ) -> Result<(), Failure> {
     y2p_core::record::atomic_json(path, value, durable, mode).at(path)
+}
+
+/// A live state beside its old file; a failure is one stderr line and nothing else.
+pub fn live_state<T: Serialize + ?Sized>(root: &Root, name: &str, value: &T) {
+    if let Err(error) = live::publish(&root.path(live::FOLDER), name, value) {
+        let _ = writeln!(std::io::stderr(), "live state {name}: {error}");
+    }
 }
 
 /// `os.open(path, flags | O_CREAT, mode)` for a file whose content does not matter.
