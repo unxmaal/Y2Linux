@@ -164,6 +164,30 @@
     "mode": "0o600",
     "type": "file"
    },
+   "/run/y2-live": {
+    "mode": "0o750",
+    "type": "dir"
+   },
+   "/run/y2-live/shutdown.json": {
+    "content": {
+     "acknowledgement": null,
+     "action": "poweroff",
+     "boot_id": "boot-a",
+     "client": {
+      "pid": 4242,
+      "start_ticks": 4242
+     },
+     "deadline_monotonic_ns": "<volatile>",
+     "failure": null,
+     "id": "<uuid>",
+     "reason": "low_battery",
+     "requested_monotonic_ns": "<volatile>",
+     "schema": 1,
+     "state": "ShutdownPending"
+    },
+    "mode": "0o640",
+    "type": "file"
+   },
    "/run/y2/power.json": {
     "content": {
      "battery": {
