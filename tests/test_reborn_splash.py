@@ -214,9 +214,10 @@ int main(int argc,char **argv) {
         # The storage setup's media_setup milestones (both directions): platform/crates/y2-platform/src/
         # commands/boot_tests.rs every_milestone_a_producer_reports_is_in_the_table.
         media = {t for t in tokens if re.fullmatch(r'media_setup(_\d+)?', t)}
-        # Reborn's start-up: main.rs and its main loop.
-        main = ''.join((REBORN / 'app/reborn/src' / f).read_text()
-                       for f in ('main.rs', 'main_loop.rs', 'main_loop/render.rs'))
+        # Reborn's start-up: main.rs and its main loop, wherever a refactor puts the reports.
+        source = REBORN / 'app/reborn/src'
+        files = [source / 'main.rs', source / 'main_loop.rs', *sorted((source / 'main_loop').rglob('*.rs'))]
+        main = ''.join(f.read_text() for f in files)
         reported = set(re.findall(r'startup_phase\(&log, process_started, "(\w+)"\)', main))
         self.assertEqual(reported - tokens, set(), 'Reborn reports a milestone the splash does not know')
         self.assertIn('boot_milestone("ready")', main)
