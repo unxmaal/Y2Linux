@@ -320,6 +320,7 @@ static void y2_charger_run(struct y2_charger *c)
 	c->cycle.net_drop_uv = c->sense_drop_uv - c->sense_offset_uv;
 	y2_charge_termination(&c->cycle, ktime_get_boottime_seconds(), c->uv, c->active);
 	if (c->cycle.hold) goto inhibit;
+	if (!c->active) y2_charge_start_stage(&c->cycle, c->uv);
 	target = y2_charger_target(c);
 	if (!target) goto inhibit;
 	/* Reprogram current only after a verified engine stop. The session's

@@ -216,6 +216,14 @@ struct y2_charge_cycle {
 	unsigned long long plateau_at;
 };
 
+/* A start at rest near full: 650 mA raised a cell from 4.1225 to 4.2089 V at once, over the
+ * 4.2 V guard (Y2, 2026-12-25). Begin in the finish stage it would reach within minutes. */
+#define Y2_NEAR_FULL_START_UV 4080000
+static inline void y2_charge_start_stage(struct y2_charge_cycle *c, int uv)
+{
+	if (!c->finish && uv >= Y2_NEAR_FULL_START_UV) c->finish = Y2_FINISH_STEP_UA;
+}
+
 static inline int y2_recharge_uv(const struct y2_charge_cycle *c)
 {
 	int uv = Y2_STOCK_RECHARGE_UV;
