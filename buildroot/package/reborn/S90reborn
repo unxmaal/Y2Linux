@@ -1,7 +1,7 @@
 #!/bin/sh
-# Reborn starts last. The platform, system bus and (when enabled) the radios are
-# up first, so its first frame is a complete system; the early splash shows each
-# of those steps as a boot milestone and hands off when Reborn is ready.
+# Reborn starts last, once the platform and the system bus are up; the radios may
+# still be starting. The early splash shows each step as a boot milestone and
+# hands off when Reborn is ready.
 case "$1" in
  start)
     [ ! -e /data/system/platform/maintenance-pending ] || exit 1

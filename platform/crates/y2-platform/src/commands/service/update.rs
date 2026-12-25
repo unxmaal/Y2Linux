@@ -44,7 +44,7 @@ mod source;
 mod staging;
 
 pub(super) use self::check::{read_last_check, within};
-pub(crate) use self::health::ApplicationReady;
+pub(crate) use self::health::{radios_starting, ApplicationReady};
 use self::{apply::*, check::*, health::*, journal::*, source::*, staging::*};
 
 /// What a staging directory may hold (and its cleanup removes): a package, and the release index a
@@ -310,6 +310,58 @@ mod tests {
             Some("update_needs_charger_or_half_battery")
         );
         assert!(fixture.calls().is_empty(), "{:?}", fixture.calls());
+    }
+
+    /// An update whose radio start-up crashes must still be unconfirmed when it does.
+    #[test]
+    fn health_ack_waits_for_the_enabled_radios() {
+        const STATUS: &str = "/sys/devices/platform/18070000.connectivity/status";
+        let clock = std::sync::Arc::new(y2p_core::clock::Manual::at(12_000_000_000, 0));
+        let fixture = Fixture::new()
+            .with_answers(vec![])
+            .with_clock(clock.clone());
+        let reason = || health_ack(&fixture.root).ok().unwrap()["reason"].clone();
+        let (waits, goes_on) = (json!("radios_starting"), json!("application_pid_missing"));
+        fixture
+            .put("/proc/sys/kernel/random/boot_id", "boot-a\n")
+            .put_json(
+                "/data/updates/state.json",
+                &json!({"schema": 2, "state": "PendingHealth"}),
+            )
+            .put_json(
+                "/run/y2/application-ready.json",
+                &json!({"boot_id": "boot-a", "first_frame": true}),
+            )
+            .put(
+                "/run/y2/connectivity.pid",
+                &format!("{}\n", std::process::id()),
+            )
+            .put(STATUS, "activated=0 powered=0\n");
+        assert_eq!(reason(), goes_on, "no radio is enabled");
+        fixture.put("/data/network/enabled", "1\n");
+        assert_eq!(reason(), waits);
+        fixture.put(STATUS, "activated=1 powered=1\n");
+        assert_eq!(reason(), waits, "wlan0 is not there yet");
+        fixture.mkdir("/sys/class/net/wlan0");
+        fixture.put("/run/wpa_supplicant/global", "");
+        assert_eq!(reason(), goes_on);
+        fixture.put("/data/bluetooth/enabled", "1\n");
+        assert_eq!(reason(), waits, "hci0 is not there yet");
+        fixture.mkdir("/sys/class/bluetooth/hci0");
+        assert_eq!(reason(), waits, "BlueALSA does not run yet");
+        fixture.put("/run/y2/bluealsa.pid", "7\n");
+        assert_eq!(reason(), goes_on);
+        // Radios that cannot come up do not cost an update its confirmation.
+        fixture.put(STATUS, "activated=0 powered=0\n");
+        assert_eq!(reason(), waits);
+        fixture.put("/run/y2/connectivity.pid", "0\n");
+        assert_eq!(reason(), goes_on, "the connectivity service ended");
+        fixture.put(
+            "/run/y2/connectivity.pid",
+            &format!("{}\n", std::process::id()),
+        );
+        clock.advance(33_000_000_000);
+        assert_eq!(reason(), goes_on, "45 s after the start");
     }
 
     #[test]
