@@ -55,8 +55,9 @@ current core decodes the segments on four threads. An index that is present but 
 lengths, sum, segment size) refuses the package. `package.py` decodes every segment on its own before
 it signs.
 
-The channel is shipped in `/etc/y2linux/update-channel.json`: GitHub Releases of SchulzCode/Y2Linux,
-`releases/latest/download/manifest.json`. `/data/updates/channel.json` may override `manifest_url`.
+The channel is shipped in `/etc/y2linux/update-channel.json`. This fork names no release server there and
+turns the `ota` capability off, so a player never replaces it with another project's release.
+`/data/updates/channel.json` may set `manifest_url`.
 HTTPS redirects are followed only to the listed hosts (`github.com`, `objects.githubusercontent.com`,
 `release-assets.githubusercontent.com`); authenticity comes from the signature, not from TLS. The
 installed release's own sequence and the accepted high-water mark on Y2DATA refuse replays and
