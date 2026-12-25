@@ -33,7 +33,7 @@ class RecoveryKeepsFirmware(unittest.TestCase):
             (temp / 'newdata/firmware/mt6582').mkdir(parents=True)
         script = (ROOT / 'initramfs/production/recovery.sh').read_text()
         start = script.index('RADIO_FIRMWARE=')
-        end = script.index('charger_online() {')
+        end = script.index('\ny2_stage recovery\n')
         body = script[start:end]
         block = body.split("RADIO_FIRMWARE='", 1)[1].split("'", 1)[0]
         listed = '\n'.join('%s  %s' % (sha(d), n) for n, d in files.items()

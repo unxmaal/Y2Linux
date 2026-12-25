@@ -205,14 +205,6 @@ recovery_keep_radio_firmware() {
     umount /oldroot 2>/dev/null
 }
 
-charger_online() {
-    for supply in /sys/class/power_supply/*; do
-        case "$(cat "$supply/type" 2>/dev/null)" in USB|Mains) ;; *) continue ;; esac
-        [ "$(cat "$supply/online" 2>/dev/null)" = 1 ] && return 0
-    done
-    return 1
-}
-
 y2_stage recovery
 recovery_step start
 # e2fsck of a dirty Y2DATA is the slowest step before the install.
