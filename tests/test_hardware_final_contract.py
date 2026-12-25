@@ -32,6 +32,12 @@ class HardwareFinalContract(unittest.TestCase):
         self.assertFalse(caps['bluetooth_aac']['enabled'])
         self.assertFalse(caps['bluetooth_aac']['qualified'])
 
+    def test_updates_never_come_from_another_projects_releases(self):
+        channel = json.loads((ROOT/'tools/update/channel.json').read_text())
+        self.assertFalse([k for k in channel if k.endswith('_url')])
+        ota = json.loads((ROOT/'platform/capabilities.json').read_text())['capabilities']['ota']
+        self.assertFalse(ota['enabled'])
+
     def test_module_allowlist_cannot_smuggle_extra_modules(self):
         paths = ['drivers/gpu/drm/mediatek/mediatek-drm', 'drivers/usb/gadget/function/usb_f_ncm',
                  'drivers/usb/gadget/legacy/g_ncm']

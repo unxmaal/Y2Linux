@@ -1537,3 +1537,27 @@ fn a_clock_set_back_by_years_never_stops_the_daily_check() {
     let (result, _) = answering(&fixture, answers, |root| automatic_check(root, &io));
     assert_eq!(result.unwrap()["result"], json!("checked"));
 }
+
+/// The channel this fork ships names no release server: the daily check never leaves the player.
+#[test]
+fn the_shipped_channel_asks_nobody() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    let asked = Rc::new(Cell::new(false));
+    let seen = asked.clone();
+    io.remote(move |_| {
+        seen.set(true);
+        Err(Raise::value("asked"))
+    });
+    let fixture = policy();
+    volume(&fixture);
+    fixture.put(
+        CHANNEL,
+        include_str!("../../../../../../tools/update/channel.json"),
+    );
+    fixture.put_json("/run/y2/network.json", &json!({"state": "Online"}));
+    let answer = automatic_check(&fixture.root, &io).ok().unwrap();
+    assert_eq!(answer["reason"], json!("no_channel"), "{answer}");
+    assert!(!asked.get() && !fixture.exists("/data/updates/download.json"));
+}

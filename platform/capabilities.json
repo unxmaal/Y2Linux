@@ -207,7 +207,7 @@
     },
     "ota": {
       "implemented": true,
-      "enabled": true,
+      "enabled": false,
       "qualified": false,
       "targets": [
         "BOOTIMG",
@@ -221,9 +221,9 @@
       "health_deadline_seconds": 180,
       "physical_gate": "recovery entry, installation, interruption, readback and restore on the device",
       "experimental": false,
-      "reason": "physical qualification of this exact candidate pending",
+      "reason": "this fork publishes no releases of its own yet",
       "installer": "Y2 recovery image (RECOVERY) after power-off; MISC boot-recovery request",
-      "channel": "GitHub Releases (SchulzCode/Y2Linux), daily check, never automatic install"
+      "channel": "none"
     },
     "automatic_bootimg_update": {
       "implemented": true,
