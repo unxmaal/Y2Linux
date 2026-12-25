@@ -571,6 +571,10 @@ impl UsbService {
 mod usb_tests;
 
 #[cfg(test)]
+#[path = "usb_live_tests.rs"]
+mod usb_live_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

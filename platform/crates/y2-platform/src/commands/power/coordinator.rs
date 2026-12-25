@@ -196,3 +196,7 @@ impl Coordinator {
 #[cfg(test)]
 #[path = "coordinator_tests.rs"]
 mod coordinator_tests;
+
+#[cfg(test)]
+#[path = "coordinator_live_tests.rs"]
+mod coordinator_live_tests;
