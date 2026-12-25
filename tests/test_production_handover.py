@@ -235,6 +235,45 @@ exit 0
         self.assertEqual(result.returncode,99,result.stderr)
         self.assertNotIn('mount -t ext4',events)
 
+    def rescued(self,supplies,plugged='',unplugged=''):
+        """The real rescue(), its console loop replaced by a wait; A charger comes and goes at these checks."""
+        script=(ROOT/'initramfs/production/init').read_text()
+        body=script[script.index('charger_online() {'):script.index('\n# OTA-35',script.index('rescue() {'))]
+        loop=body.index('    while :; do\n        /bin/busybox sh')
+        body=body[:loop]+'    wait\n}\n'
+        with tempfile.TemporaryDirectory() as directory:
+            p=Path(directory)
+            for d in ('dev','sys/class/backlight/y2','bin'): (p/d).mkdir(parents=True)
+            (p/'sys/class/backlight/y2/bl_power').write_text('0\n')
+            for name,(kind,online) in supplies.items():
+                (p/'sys/class/power_supply'/name).mkdir(parents=True)
+                (p/'sys/class/power_supply'/name/'type').write_text(kind+'\n')
+                (p/'sys/class/power_supply'/name/'online').write_text(online+'\n')
+            stubs="""y2_stage() { :; }
+n=0
+sleep() { n=$((n+1)); [ "$n" != "$PLUGGED" ] || echo 1 > ROOT/sys/class/power_supply/usb/online
+ [ "$n" != "$UNPLUGGED" ] || echo 0 > ROOT/sys/class/power_supply/usb/online
+ [ "$n" -lt 400 ] || { echo "waited $n" >> ROOT/ledger; exit 0; }; }
+sync() { echo sync >> ROOT/ledger; }
+poweroff() { echo "poweroff $* after $n, light $(cat ROOT/sys/class/backlight/y2/bl_power)" >> ROOT/ledger; }
+""".replace('ROOT',str(p))
+            body=re.sub(r'(?<![A-Za-z0-9_./])/(?:sbin|dev|sys)(?=/)',lambda m:str(p)+m.group(),body)
+            result=subprocess.run(['sh','-c',stubs+body+"rescue 'storage'\n"],env=os.environ|{'PLUGGED':plugged,'UNPLUGGED':unplugged},
+                                  text=True,capture_output=True,timeout=60)
+            self.assertEqual(result.returncode,0,result.stderr)
+            return (p/'ledger').read_text().splitlines()
+
+    def test_rescue_turns_off_after_ten_minutes_without_a_charger(self):
+        off=['sync','poweroff -f after 300, light 4']
+        self.assertEqual(self.rescued({'BAT0':('Battery','1'),'usb':('USB','0')}),off)
+        self.assertEqual(self.rescued({}),off)
+
+    def test_rescue_stays_on_with_a_charger(self):
+        for kind in ('USB','Mains'):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.rescued({'usb':(kind,'1')}),['waited 400'])
+        self.assertEqual(self.rescued({'usb':('USB','0')},plugged='299',unplugged='310'),['waited 400'])
+
     def test_running_system_restarts_after_a_panic_but_the_rescue_never_does(self):
         # Owner decision 2026-10-28: panic=10 from the handover on (the command
         # line's panic=0 stays for the rescue); a failed handover puts it back.

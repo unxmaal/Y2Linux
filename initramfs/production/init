@@ -71,6 +71,14 @@ start_observer() {
     if [ -x /sbin/y2-observer ]; then /sbin/y2-observer & observer=$!; fi
 }
 . /sbin/y2-storage
+charger_online() {
+    for supply in /sys/class/power_supply/*; do
+        case "$(cat "$supply/type" 2>/dev/null)" in USB|Mains) ;; *) continue ;; esac
+        [ "$(cat "$supply/online" 2>/dev/null)" = 1 ] && return 0
+    done
+    return 1
+}
+
 rescue() {
     y2_stage rescue
     echo "<3>Y2RESCUE: $*; staying in rescue" > /dev/kmsg
@@ -83,6 +91,19 @@ rescue() {
         /sbin/y2-usb-status
         /sbin/y2-status storage
     } > /dev/tty0
+    # As in the recovery: off after ten minutes without a charger.
+    (
+        idle=0
+        while [ "$idle" -lt 300 ]; do
+            if charger_online; then idle=0; else idle=$((idle+1)); fi
+            sleep 2
+        done
+        echo '<3>Y2RESCUE: ten minutes on battery; power off' > /dev/kmsg
+        [ ! -c /dev/pmsg0 ] || echo 'rescue power off' > /dev/pmsg0
+        for bl in /sys/class/backlight/*/bl_power; do [ ! -w "$bl" ] || echo 4 > "$bl"; done
+        sync
+        poweroff -f
+    ) &
     # A failed exec in a subshell cannot terminate rescue PID1.
     while :; do
         /bin/busybox sh </dev/console >/dev/console 2>&1
