@@ -11,7 +11,7 @@ use crate::commands::storage::{
     observe::setup_status,
     sys::{emmc_entry, mounts, read, Mount},
 };
-use crate::reply::{atomic_json, mkdir_parents, write_text, Failure};
+use crate::reply::{atomic_json, live_state, mkdir_parents, write_text, Failure};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{fs, path::Path, thread, time::Duration};
@@ -252,6 +252,7 @@ impl UsbService {
         };
         if self.last_record.as_ref() != Some(&record) {
             atomic_json(&self.root.path("/run/y2/usb-transfer.json"), &record, false)?;
+            live_state(&self.root, "usb", &record);
             self.last_record = Some(record.clone());
         }
         Ok(record)
