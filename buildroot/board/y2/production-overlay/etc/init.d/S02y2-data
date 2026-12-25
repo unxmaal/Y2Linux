@@ -24,8 +24,23 @@ for path in /data/network/enabled /data/bluetooth/enabled; do
     [ -e "$path" ] || printf '0\n' > "$path"
     chmod 600 "$path"
 done
-if [ ! -e /data/network/wpa_supplicant.conf ]; then
-    printf '%s\n' 'ctrl_interface=/run/wpa_supplicant' 'update_config=1' 'country=00' > /data/network/wpa_supplicant.conf
+# Empty: a joined network is never saved. Cut short: Wi-Fi does not start. Whole networks are kept.
+wifi=/data/network/wpa_supplicant.conf
+if ! grep -qs '^update_config=1$' "$wifi" ||
+    [ "$(grep -c '={$' "$wifi")" != "$(grep -c '^}$' "$wifi")" ]; then
+    {
+        printf '%s\n' 'ctrl_interface=/run/wpa_supplicant' 'update_config=1' 'country=00'
+        block=
+        [ ! -f "$wifi" ] || while IFS= read -r line; do
+            case "$block$line" in
+                'network={'*) block="$block$line
+" ;;
+            esac
+            [ "$line" != '}' ] || { printf '%s' "$block"; block=; }
+        done < "$wifi"
+    } > "$wifi.new"
+    sync
+    mv "$wifi.new" "$wifi"
 fi
 chmod 600 /data/network/wpa_supplicant.conf
 mkdir -p /var/lib/bluetooth /var/lib/bluealsa /tmp/dbus

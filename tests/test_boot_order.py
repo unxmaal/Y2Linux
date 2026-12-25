@@ -135,6 +135,35 @@ class BootOrder(unittest.TestCase):
         # The last reported service milestone is the last one with a name here.
         self.assertEqual(tree.phase(), 'rc_readiness')
 
+    # ---- saved data ----------------------------------------------------------------------------------
+
+    def wifi_settings(self, before):
+        """The Wi-Fi settings file after the data script's part for it ran."""
+        name = 'data/network/wpa_supplicant.conf'
+        if before is not None:
+            self.tree.put(name, before)
+        source = (OVERLAY / 'etc/init.d/S02y2-data').read_text()
+        part = source[source.index('wifi=/data'):source.index('chmod 600 /data/network/wpa_supplicant.conf')]
+        script = self.tree.path('wifi-part')
+        script.write_text('set -eu\numask 077\n' + rooted(part, self.tree.root))
+        result = subprocess.run([*SH, str(script)], capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertFalse(self.tree.path(name + '.new').exists())
+        return self.tree.path(name).read_text()
+
+    def test_damaged_wifi_settings_are_repaired_and_whole_networks_kept(self):
+        head = 'ctrl_interface=/run/wpa_supplicant\nupdate_config=1\ncountry=00\n'
+        rooted_head = head.replace('/run', str(self.tree.root) + '/run')
+        home = 'network={\n\tssid="Home \\ 1"\n\tpsk="a}b={"\n\tpriority=2\n}\n'
+        cafe = 'network={\n\tssid="Caf'
+        for name, before, after in (
+                ('missing', None, rooted_head), ('empty', '', rooted_head), ('zeros', '\0' * 200, rooted_head),
+                ('no head', home, rooted_head + home), ('cut', head + home + cafe, rooted_head + home),
+                ('whole', head.replace('00', 'AT') + '\n' + home, head.replace('00', 'AT') + '\n' + home)):
+            with self.subTest(name):
+                self.tree.path('data/network/wpa_supplicant.conf').unlink(missing_ok=True)
+                self.assertEqual(self.wifi_settings(before), after)
+
     # ---- gate ----------------------------------------------------------------------------------------
 
     def test_gate_reports_each_real_step_and_waits_for_what_reborn_needs(self):
