@@ -185,6 +185,87 @@
     "mode": "0o755",
     "type": "dir"
    },
+   "/run/y2-live": {
+    "mode": "0o750",
+    "type": "dir"
+   },
+   "/run/y2-live/usb.json": {
+    "content": {
+     "active": false,
+     "block_export": false,
+     "boot_id": "boot-a",
+     "cable": "not attached",
+     "changes": [
+      {
+       "at": "<volatile>",
+       "detail": "none to mtp, drive false",
+       "event": "setup"
+      },
+      {
+       "at": "<volatile>",
+       "detail": "[Errno 2] No such file or directory: '/usr/sbin/umtprd'",
+       "event": "failed"
+      },
+      {
+       "at": "<volatile>",
+       "detail": "none to mtp, drive false",
+       "event": "setup"
+      },
+      {
+       "at": "<volatile>",
+       "detail": "[Errno 2] No such file or directory: '/usr/sbin/umtprd'",
+       "event": "failed"
+      },
+      {
+       "at": "<volatile>",
+       "detail": "none to mtp, drive false",
+       "event": "setup"
+      },
+      {
+       "at": "<volatile>",
+       "detail": "[Errno 2] No such file or directory: '/usr/sbin/umtprd'",
+       "event": "failed"
+      },
+      {
+       "at": "<volatile>",
+       "detail": "none to mtp, drive false",
+       "event": "setup"
+      },
+      {
+       "at": "<volatile>",
+       "detail": "[Errno 2] No such file or directory: '/usr/sbin/umtprd'",
+       "event": "failed"
+      },
+      {
+       "at": "<volatile>",
+       "detail": "none to mtp, drive false",
+       "event": "setup"
+      },
+      {
+       "at": "<volatile>",
+       "detail": "[Errno 2] No such file or directory: '/usr/sbin/umtprd'",
+       "event": "failed"
+      }
+     ],
+     "error": null,
+     "filesystem_owner": "linux",
+     "functions": [],
+     "mode": null,
+     "reason": "responder_restart_budget",
+     "refresh_generation": 0,
+     "restarts": 5,
+     "schema": "org.y2linux.usb-transfer/v1",
+     "sd_disk": {
+      "enabled": false,
+      "reason": null,
+      "state": "Off"
+     },
+     "state": "Failed",
+     "views": []
+    },
+    "mode": "0o640",
+    "type": "file"
+   },
    "/run/y2/coexistence.json": {
     "content": {
      "bluetooth_link": {},
