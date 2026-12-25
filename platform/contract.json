@@ -7093,8 +7093,8 @@
      "shape": "{\"connected / disconnected / service_restart\": \"int raw counts per event name (lowercased), incremented on every call\", \"real_disconnects\": \"int: DISCONNECTED while association_active and no wlan rfkill soft-block\", \"radio_off_disconnects\": \"int: DISCONNECTED while association_active and wlan rfkill soft=1 (sleep/owner off; Beta 1 counted these as real)\", \"reconnects\": \"int: CONNECTED when not active and connected count >0\", \"association_active\": \"bool = (event == CONNECTED)\", \"last_event\": \"CONNECTED|DISCONNECTED|SERVICE_RESTART\", \"link_counts_since_s\": \"float monotonic of first record this boot\", \"schema/boot_id/monotonic_s\": \"added by publish(); file reset to {} when boot_id differs\"}"
     },
     {
-     "path": "/run/y2/resolv.conf",
-     "how": "temp .resolv.conf.<uuid4 hex> write_text, chmod 0644, os.replace (resolv())",
+     "path": "/run/resolv/resolv.conf",
+     "how": "temp .resolv.conf.<uuid4 hex> write_text, chmod 0644, os.replace (resolv()); the folder is 0755, so apps read it too",
      "shape": "exactly \"options timeout:2 attempts:1\\n\" (no nameserver)"
     },
     {
@@ -7247,8 +7247,8 @@
      "shape": "{\"connected / disconnected / service_restart\": \"int raw counts per event name (lowercased), incremented on every call\", \"real_disconnects\": \"int: DISCONNECTED while association_active and no wlan rfkill soft-block\", \"radio_off_disconnects\": \"int: DISCONNECTED while association_active and wlan rfkill soft=1 (sleep/owner off; Beta 1 counted these as real)\", \"reconnects\": \"int: CONNECTED when not active and connected count >0\", \"association_active\": \"bool = (event == CONNECTED)\", \"last_event\": \"CONNECTED|DISCONNECTED|SERVICE_RESTART\", \"link_counts_since_s\": \"float monotonic of first record this boot\", \"schema/boot_id/monotonic_s\": \"added by publish(); file reset to {} when boot_id differs\"}"
     },
     {
-     "path": "/run/y2/resolv.conf",
-     "how": "temp .resolv.conf.<uuid4 hex> write_text, chmod 0644, os.replace (resolv())",
+     "path": "/run/resolv/resolv.conf",
+     "how": "temp .resolv.conf.<uuid4 hex> write_text, chmod 0644, os.replace (resolv()); the folder is 0755, so apps read it too",
      "shape": "exactly \"options timeout:2 attempts:1\\n\" (no nameserver)"
     },
     {
@@ -7401,8 +7401,8 @@
      "shape": "{\"connected / disconnected / service_restart\": \"int raw counts per event name (lowercased), incremented on every call\", \"real_disconnects\": \"int: DISCONNECTED while association_active and no wlan rfkill soft-block\", \"radio_off_disconnects\": \"int: DISCONNECTED while association_active and wlan rfkill soft=1 (sleep/owner off; Beta 1 counted these as real)\", \"reconnects\": \"int: CONNECTED when not active and connected count >0\", \"association_active\": \"bool = (event == CONNECTED)\", \"last_event\": \"CONNECTED|DISCONNECTED|SERVICE_RESTART\", \"link_counts_since_s\": \"float monotonic of first record this boot\", \"schema/boot_id/monotonic_s\": \"added by publish(); file reset to {} when boot_id differs\"}"
     },
     {
-     "path": "/run/y2/resolv.conf",
-     "how": "temp .resolv.conf.<uuid4 hex> write_text, chmod 0644, os.replace (resolv())",
+     "path": "/run/resolv/resolv.conf",
+     "how": "temp .resolv.conf.<uuid4 hex> write_text, chmod 0644, os.replace (resolv()); the folder is 0755, so apps read it too",
      "shape": "exactly \"options timeout:2 attempts:1\\n\" (no nameserver)"
     },
     {
@@ -7549,7 +7549,7 @@
      "shape": "removed"
     },
     {
-     "path": "/run/y2/resolv.conf",
+     "path": "/run/resolv/resolv.conf",
      "how": "temp + chmod 0644 + replace",
      "shape": "\"options timeout:2 attempts:1\\n\" only"
     },
@@ -7595,7 +7595,7 @@
    ],
    "notes": [
     "Epoch check happens under the lock before any change; stale udhcpc from a previous association can never configure wlan0.",
-    "Search domains from DHCP are never imported; only Wi-Fi supplies DNS; /etc/resolv.conf is a symlink into /run/y2/resolv.conf.",
+    "Search domains from DHCP are never imported; only Wi-Fi supplies DNS; /etc/resolv.conf is a symlink into /run/resolv/resolv.conf.",
     "Validation (ValueError) happens before the ip commands for bad env; a partial ip failure leaves wlan0 partially configured but publishes Failed.",
     "deconfig is also what udhcpc runs at start and on release (-R) - state AcquiringIP, error null."
    ]
@@ -7691,7 +7691,7 @@
      "shape": "removed"
     },
     {
-     "path": "/run/y2/resolv.conf",
+     "path": "/run/resolv/resolv.conf",
      "how": "temp + chmod 0644 + replace",
      "shape": "\"options timeout:2 attempts:1\\n\" only"
     },
@@ -7737,7 +7737,7 @@
    ],
    "notes": [
     "Epoch check happens under the lock before any change; stale udhcpc from a previous association can never configure wlan0.",
-    "Search domains from DHCP are never imported; only Wi-Fi supplies DNS; /etc/resolv.conf is a symlink into /run/y2/resolv.conf.",
+    "Search domains from DHCP are never imported; only Wi-Fi supplies DNS; /etc/resolv.conf is a symlink into /run/resolv/resolv.conf.",
     "Validation (ValueError) happens before the ip commands for bad env; a partial ip failure leaves wlan0 partially configured but publishes Failed."
    ]
   },
@@ -7832,7 +7832,7 @@
      "shape": "removed"
     },
     {
-     "path": "/run/y2/resolv.conf",
+     "path": "/run/resolv/resolv.conf",
      "how": "temp + chmod 0644 + replace",
      "shape": "\"options timeout:2 attempts:1\\n\" only"
     },
@@ -7878,7 +7878,7 @@
    ],
    "notes": [
     "Epoch check happens under the lock before any change; stale udhcpc from a previous association can never configure wlan0.",
-    "Search domains from DHCP are never imported; only Wi-Fi supplies DNS; /etc/resolv.conf is a symlink into /run/y2/resolv.conf.",
+    "Search domains from DHCP are never imported; only Wi-Fi supplies DNS; /etc/resolv.conf is a symlink into /run/resolv/resolv.conf.",
     "Validation (ValueError) happens before the ip commands for bad env; a partial ip failure leaves wlan0 partially configured but publishes Failed."
    ]
   },
@@ -7975,7 +7975,7 @@
      "shape": "removed"
     },
     {
-     "path": "/run/y2/resolv.conf",
+     "path": "/run/resolv/resolv.conf",
      "how": "temp + chmod 0644 + replace",
      "shape": "\"nameserver <ip>\\n\" per DNS server (<=3) + \"options timeout:2 attempts:1\\n\""
     },
@@ -8031,7 +8031,7 @@
    ],
    "notes": [
     "Epoch check happens under the lock before any change; stale udhcpc from a previous association can never configure wlan0.",
-    "Search domains from DHCP are never imported; only Wi-Fi supplies DNS; /etc/resolv.conf is a symlink into /run/y2/resolv.conf.",
+    "Search domains from DHCP are never imported; only Wi-Fi supplies DNS; /etc/resolv.conf is a symlink into /run/resolv/resolv.conf.",
     "Validation (ValueError) happens before the ip commands for bad env; a partial ip failure leaves wlan0 partially configured but publishes Failed."
    ]
   },
@@ -8128,7 +8128,7 @@
      "shape": "removed"
     },
     {
-     "path": "/run/y2/resolv.conf",
+     "path": "/run/resolv/resolv.conf",
      "how": "temp + chmod 0644 + replace",
      "shape": "\"nameserver <ip>\\n\" per DNS server (<=3) + \"options timeout:2 attempts:1\\n\""
     },
@@ -8184,7 +8184,7 @@
    ],
    "notes": [
     "Epoch check happens under the lock before any change; stale udhcpc from a previous association can never configure wlan0.",
-    "Search domains from DHCP are never imported; only Wi-Fi supplies DNS; /etc/resolv.conf is a symlink into /run/y2/resolv.conf.",
+    "Search domains from DHCP are never imported; only Wi-Fi supplies DNS; /etc/resolv.conf is a symlink into /run/resolv/resolv.conf.",
     "Validation (ValueError) happens before the ip commands for bad env; a partial ip failure leaves wlan0 partially configured but publishes Failed.",
     "renew flushes and re-adds the same address (brief outage); a renew that repeats this boot and epoch's Authenticated lease (same address and DNS servers) keeps dns.json (fixed after the port (2026-10-29): every renew deleted it, so status wifi showed dns_unavailable for up to 300 s); other renews delete it"
    ]
@@ -10003,7 +10003,7 @@
      "media_verify (spawn when media-mount.json read_only=='checking' and boot_id matches, retry 30 s after each exit)",
      "Online and >=60 s since last: ctx.command S43y2-time start",
      "radio_firmware (every tick until ready; spawn firmware scan if a candidate system.img exists or maintenance due; when ready re-check only on maintenance passes: not present() or leftover_waiting())",
-     "maintenance pass (due): space --cleanup; remember_time; daily_update_check; error_reports; settled |= health_settled(update health-ack); boot-stage application_ready when application-ready.json boot_id==current and first_frame is true and boot.json last_stage in (platform_start, services_started)",
+     "maintenance pass (due): space --cleanup; remember_time; daily_update_check; error_reports; settled |= health_settled(update health-ack); boot-stage application_ready when application-ready.json boot_id==current and first_frame is true and boot.json last_stage in (platform_start, services_started) and no enabled radio is still starting (45 s after boot at most)",
      "monitor.wait(max(0.05, interval-elapsed), wake_fd)"
     ],
     "health_settled": "True once health-ack output parses to a dict with state not in (None, 'PendingHealth', 'Failed') (service.py:59-67); 'null' from a non-pending path parses to None -> not dict -> False. Note update status returned for non-pending journal has state Idle/Acknowledged/... -> settled. settled only lengthens dark maintenance to 300 s",
@@ -10113,7 +10113,7 @@
    },
    "reads": [
     "/media/internal (mountpoint -q)",
-    "boot-gate: /proc/uptime, /run/y2/power.sock (-S), /run/y2/power.json (-s), /run/y2/network.json (-s), /run/dbus/system_bus_socket, /data/network/enabled, /data/bluetooth/enabled, /run/y2/connectivity.pid, /run/y2/factory/ready, /run/y2/calibration-ready, /sys/devices/platform/18070000.connectivity/status, /run/wpa_supplicant/global, /sys/class/net/wlan0, /sys/class/bluetooth/hci0, /run/y2/bluealsa.pid"
+    "boot-gate: /proc/uptime, /run/y2/power.sock (-S), /run/y2/power.json (-s), /run/y2/network.json (-s), /run/dbus/system_bus_socket"
    ],
    "writes": [
     {
@@ -10124,7 +10124,7 @@
     {
      "path": "/run/reborn-splash/phase",
      "how": "boot-gate milestone printf",
-     "shape": "platform_ready|conn_factory|conn_calibration|conn_activated|conn_wifi_wait|conn_wifi|conn_bluetooth_wait|conn_bluetooth|system_ready"
+     "shape": "platform_ready|system_ready"
     },
     {
      "path": "/run/y2/time-boot.log",
@@ -13079,7 +13079,7 @@
      "...status/journal fields"
     ],
     "important_fields": {
-     "state": "not PendingHealth -> full status(); 'PendingHealth' with reason application_first_frame_missing | application_pid_missing | application_generation_changed | core_health_not_OK | application_not_ready; 'Acknowledged' journal from core ack; after 180 s: core rollback + prepare journal (RollbackPending)",
+     "state": "not PendingHealth -> full status(); 'PendingHealth' with reason application_first_frame_missing | radios_starting | application_pid_missing | application_generation_changed | core_health_not_OK | application_not_ready; 'Acknowledged' journal from core ack; after 180 s: core rollback + prepare journal (RollbackPending)",
      "service": "health_settled: settled once state not in (None, PendingHealth, Failed)"
     },
     "failure_shapes": [
@@ -15066,7 +15066,7 @@
    "signals": [],
    "f_numbers": [],
    "env": [],
-   "notes": "Target paths per scope maintenance.py:113-128 (settings: reborn/state/session.json, reborn/state/lastfm.json, reborn/state/scrobbles.jsonl; network: network; bluetooth-bonds: bluetooth/preferred-audio + bluetooth/bluez/*; library: reborn/library.db{,-wal,-shm,-journal}; caches: reborn/cache, cache; full-user: reborn, music, network, settings, apps, y2player, cache, logs, bluetooth/enabled, bluetooth/preferred-audio, bluetooth/bluez/*, bluetooth/bluealsa/*). busy needles: reborn, reborn-supervise, service-daemon, readiness-supervise (+ connectivity, wpa_supplicant, udhcpc, bluealsad, bluetoothd, y2-bt-reconnect). Note 'service-daemon' needle matches y2-platform service-daemon itself, so plan returns NeedsQuiescence while the platform service runs (by design: it must be stopped). Own PID excluded only for real root."
+   "notes": "Target paths per scope maintenance.py:113-128 (settings: reborn/state/session.json, reborn/state/lastfm.json, reborn/state/scrobbles.jsonl, reborn/state/copies/session.json.*; network: network; bluetooth-bonds: bluetooth/preferred-audio + bluetooth/bluez/*; library: reborn/library.db{,-wal,-shm,-journal}; caches: reborn/cache, cache; full-user: reborn, music, network, settings, apps, y2player, cache, logs, bluetooth/enabled, bluetooth/preferred-audio, bluetooth/bluez/*, bluetooth/bluealsa/*). busy needles: reborn, reborn-supervise, service-daemon, readiness-supervise (+ connectivity, wpa_supplicant, udhcpc, bluealsad, bluetoothd, y2-bt-reconnect). Note 'service-daemon' needle matches y2-platform service-daemon itself, so plan returns NeedsQuiescence while the platform service runs (by design: it must be stopped). Own PID excluded only for real root."
   },
   {
    "group": "E",

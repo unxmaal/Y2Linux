@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
     atomic_json, data_volume, inspect, open_data, os, private_directory, sha256_hex, uuid4, volume,
-    Failure, Plan, PlanTarget, Requirements, Root, LASTFM, SCOPES, SETTINGS,
+    Failure, Plan, PlanTarget, Requirements, Root, COPIES, LASTFM, SCOPES, SESSION_COPY, SETTINGS,
 };
 use crate::commands::service::update::JournalState;
 use serde::Serialize;
@@ -120,7 +120,12 @@ fn child_paths(root: &Root, relative: &str) -> Result<Vec<String>, Failure> {
 fn paths(root: &Root, scope: &str) -> Result<Vec<String>, Failure> {
     let own = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     Ok(match scope {
-        "settings" => own(&[SETTINGS, LASTFM[0], LASTFM[1]]),
+        "settings" => {
+            let mut v = own(&[SETTINGS, LASTFM[0], LASTFM[1]]);
+            let copies = child_paths(root, COPIES)?;
+            v.extend(copies.into_iter().filter(|p| p.starts_with(SESSION_COPY)));
+            v
+        }
         "network" => own(&["network"]),
         "bluetooth-bonds" => {
             let mut v = own(&["bluetooth/preferred-audio"]);

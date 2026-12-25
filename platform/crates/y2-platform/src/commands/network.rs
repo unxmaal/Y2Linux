@@ -5,7 +5,8 @@ use crate::reply::At;
 mod ipv4;
 
 use crate::reply::{
-    atomic_json, lock, private_directory, unlink_missing_ok, write_text, Failure, Outcome, Reply,
+    atomic_json, lock, mkdir_parents, private_directory, unlink_missing_ok, write_text, Failure,
+    Outcome, Reply,
 };
 use ipv4::{dotted, interface, ipv4, network};
 use serde::{Deserialize, Serialize};
@@ -66,10 +67,13 @@ pub(crate) fn wlan_switched_off(root: &Root) -> bool {
         .any(|base| root.read(&format!("{base}/soft")).as_deref() == Some("1"))
 }
 
-/// `/etc/resolv.conf` is a production-owned symlink into /run; only Wi-Fi supplies DNS in this
-/// product. Never import search strings from DHCP.
+/// `/etc/resolv.conf` is a production-owned symlink to this file; only Wi-Fi supplies DNS in this
+/// product. Never import search strings from DHCP. Every user may read it, so not in `/run/y2` (0700).
 fn resolv(root: &Root, servers: &[String]) -> Result<(), Failure> {
-    let path = root.path("/run/y2/resolv.conf");
+    let folder = root.path("/run/resolv");
+    mkdir_parents(&folder, 0o755)?;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).at(&folder)?;
+    let path = folder.join("resolv.conf");
     let id = py::uuid4().at(Path::new("/dev/urandom"))?.replace('-', "");
     let temporary = path.with_file_name(format!(".resolv.conf.{id}"));
     let text: String = servers
