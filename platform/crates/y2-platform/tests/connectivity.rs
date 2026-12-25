@@ -10,6 +10,8 @@ use common::{Fixture, Run, BINARY};
 use serde_json::{json, Value};
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
     process::{Child, Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -96,7 +98,7 @@ fn dhcp_timeout_epoch_replacement_and_dns_lifecycle() {
     assert_eq!(result["state"], "Authenticated");
     assert!(result["error"].is_null());
     assert!(fixture
-        .read("/run/y2/resolv.conf")
+        .read("/run/resolv/resolv.conf")
         .contains("nameserver 192.0.2.1"));
     assert!(bound
         .argvs()
@@ -107,7 +109,48 @@ fn dhcp_timeout_epoch_replacement_and_dns_lifecycle() {
     assert_eq!(stale.code, Some(1));
     assert_eq!(stale.json()["reason"], "stale_dhcp_epoch");
     assert!(stale.calls.is_empty());
-    assert!(!fixture.read("/run/y2/resolv.conf").contains("nameserver"));
+    assert!(!fixture
+        .read("/run/resolv/resolv.conf")
+        .contains("nameserver"));
+}
+
+/// Apps run as a user of their own and look names up through `/etc/resolv.conf`.
+#[test]
+fn every_user_can_read_the_file_etc_resolv_conf_points_to() {
+    let build = common::repository().join("buildroot/board/y2/post-build-production.sh");
+    let build = fs::read_to_string(build).unwrap();
+    let link = |line: &str| -> Option<String> {
+        let target = line.strip_prefix("ln -s ")?;
+        Some(
+            target
+                .strip_suffix(" \"$target/etc/resolv.conf\"")?
+                .to_owned(),
+        )
+    };
+    let target = build.lines().find_map(link).unwrap();
+    let fixture = player();
+    let mode = |name: &str| {
+        fs::metadata(fixture.path(name))
+            .unwrap()
+            .permissions()
+            .mode()
+    };
+    let set = |name: &str, mode| {
+        fs::create_dir_all(fixture.path(name)).unwrap();
+        fs::set_permissions(fixture.path(name), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set("/run", 0o755);
+    // As the callers' umask 077 would leave it.
+    set("/run/resolv", 0o700);
+    link_event(&fixture, "CONNECTED");
+    assert_eq!(mode(&target) & 0o777, 0o644);
+    for folder in Path::new(&target).ancestors().skip(1) {
+        let folder = folder.to_str().unwrap();
+        if folder != "/" {
+            assert_eq!(mode(folder) & 0o777, 0o755, "{folder}");
+        }
+    }
+    assert_eq!(mode("/run/y2") & 0o777, 0o700);
 }
 
 #[test]

@@ -342,7 +342,7 @@ class PlatformGoldens(unittest.TestCase):
         bound = results['dhcp-bound']
         self.assertEqual(bound['stdout']['state'], 'Authenticated')
         self.assertEqual([c['argv'] for c in bound['calls']], [c['argv'] for c in IP_OK])
-        self.assertEqual(touched(bound)['/run/y2/resolv.conf']['content'],
+        self.assertEqual(touched(bound)['/run/resolv/resolv.conf']['content'],
                          ['nameserver 192.168.1.1', 'nameserver 9.9.9.9', 'options timeout:2 attempts:1'])
         # The epoch is a new uuid (normalised as the fixture's), so only the events record shows the change.
         self.assertIn('/run/y2/wifi-events.json', results['wifi-event']['tree']['changed'])

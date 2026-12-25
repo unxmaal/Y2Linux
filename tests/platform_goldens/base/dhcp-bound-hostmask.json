@@ -92,6 +92,19 @@
  },
  "tree": {
   "added": {
+   "/run/resolv": {
+    "mode": "0o755",
+    "type": "dir"
+   },
+   "/run/resolv/resolv.conf": {
+    "content": [
+     "nameserver 192.168.1.1",
+     "nameserver 9.9.9.9",
+     "options timeout:2 attempts:1"
+    ],
+    "mode": "0o644",
+    "type": "file"
+   },
    "/run/y2/dhcp.json": {
     "content": {
      "address": "192.168.1.40",
@@ -120,15 +133,6 @@
    "/run/y2/dhcp.lock": {
     "content": [],
     "mode": "0o600",
-    "type": "file"
-   },
-   "/run/y2/resolv.conf": {
-    "content": [
-     "nameserver 192.168.1.1",
-     "nameserver 9.9.9.9",
-     "options timeout:2 attempts:1"
-    ],
-    "mode": "0o644",
     "type": "file"
    }
   },
