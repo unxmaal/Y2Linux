@@ -152,6 +152,36 @@ fn settings_reset_keeps_a_schema_3_queue_of_song_references() {
 }
 
 #[test]
+fn settings_reset_takes_the_copies_of_the_session_and_leaves_the_others() {
+    let fixture = fixture(&session());
+    let root = &fixture.root;
+    let copies = "/data/reborn/state/copies";
+    let session_copies = [
+        "session.json.1-1766000000-90-boot",
+        "session.json.2-1766090000-90-boot",
+    ];
+    for name in session_copies {
+        fixture.put_json(&format!("{copies}/{name}"), &session());
+    }
+    fixture.put(
+        &format!("{copies}/books.json.1-1766000000-90-boot"),
+        "books",
+    );
+    let plan = plan(root, Some("settings")).unwrap();
+    let mut expected = vec![SETTINGS.to_owned()];
+    expected.extend(session_copies.map(|n| format!("reborn/state/copies/{n}")));
+    assert_eq!(targets(&plan), expected);
+    execute(root, Some(text(&plan, "confirmation")), false, false).unwrap();
+    for name in session_copies {
+        assert!(!fixture.exists(&format!("{copies}/{name}")), "{name}");
+    }
+    assert_eq!(
+        fixture.read(&format!("{copies}/books.json.1-1766000000-90-boot")),
+        "books"
+    );
+}
+
+#[test]
 fn settings_reset_forgets_the_lastfm_sign_in_and_its_waiting_plays() {
     let original = session();
     let fixture = fixture(&original);
