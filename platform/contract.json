@@ -11919,7 +11919,7 @@
      "seconds": 1900
     },
     {
-     "what": "away from the unmount on, when the repairer ended with another status than 0 and the card had been mounted",
+     "what": "away from the unmount on, when the repairer started and did not end with 0 and the card had been mounted",
      "seconds": 12
     }
    ],
