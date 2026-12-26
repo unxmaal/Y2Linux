@@ -13,7 +13,7 @@ use std::{
     io::{self, Write},
     os::unix::process::CommandExt,
     path::Path,
-    process::{Command, Stdio},
+    process::{ChildStdout, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -43,6 +43,15 @@ fn record(argv: &[&str]) {
             let _ = file.write_all(line.as_bytes());
         }
     }
+}
+
+/// Start `program` for a request, its output on a pipe.
+pub fn piped(
+    _program: &Path,
+    _args: &[String],
+    _parent: Option<u32>,
+) -> Result<(Child, ChildStdout), Failure> {
+    todo!()
 }
 
 /// Start `argv` with its standard streams on /dev/null; an OSError when it cannot start.

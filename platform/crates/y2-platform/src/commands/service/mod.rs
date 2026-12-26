@@ -5,6 +5,7 @@ mod download;
 mod image;
 mod process;
 pub mod radiofw;
+mod requests;
 mod storage;
 pub mod update;
 mod usb;
