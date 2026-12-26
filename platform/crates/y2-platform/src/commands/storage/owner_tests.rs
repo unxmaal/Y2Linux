@@ -765,6 +765,7 @@ fn the_state_goes_from_running_to_ready_with_the_number_changed() {
     let mut during = Vec::new();
     let (report, order) = alone_with(&fixture, |_| {
         during.push(fixture.read(STATE));
+        assert!(!is_free(&fixture), "nothing holds the lock");
         Ok(())
     });
     assert_eq!((report.state, order.len()), (State::Ready, 4 + 3 + 1));
