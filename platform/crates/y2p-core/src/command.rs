@@ -527,6 +527,10 @@ pub fn kill_tree(pid: libc::pid_t) {
 }
 
 #[cfg(test)]
+#[path = "command_output_tests.rs"]
+mod command_output_tests;
+
+#[cfg(test)]
 #[path = "command_writer_tests.rs"]
 mod command_writer_tests;
 
