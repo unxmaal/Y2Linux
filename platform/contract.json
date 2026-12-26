@@ -2702,6 +2702,12 @@
      ],
      "default": null,
      "notes": "positional; player: /data/reborn; music: /media/internal/music and /data/music. No path can be given"
+    },
+    {
+     "name": "--wait",
+     "type/choices": "flag",
+     "default": false,
+     "notes": "music only: after another repair that works, 15 minutes at most"
     }
    ],
    "exit_codes": [
@@ -2711,7 +2717,7 @@
     },
     {
      "code": 1,
-     "when": "Incomplete"
+     "when": "Incomplete; music: another repair works"
     },
     {
      "code": 2,
@@ -2749,9 +2755,20 @@
      "path": "/data/reborn/** (player); /media/internal/music/**, /data/music/** (music)",
      "how": "owner and group 991 through /proc/self/fd of the O_PATH descriptor that was looked at; files before their folder, the top last",
      "shape": "owner only: no mode, time or name"
+    },
+    {
+     "path": "/run/y2-live/music-owner.json (music)",
+     "how": "atomic replace",
+     "shape": "{state: Running|Ready|Incomplete, boottime_s, changed}"
     }
    ],
-   "locks": [],
+   "locks": [
+    {
+     "path": "/run/y2/music-owner.lock (music)",
+     "mode": "flock LOCK_EX|LOCK_NB; with --wait tried for 15 minutes at most",
+     "on_busy": "Failed 'another repair works', exit 1; the state is left alone"
+    }
+   ],
    "timeouts": [
     {
      "what": "player: state and library.db*",
@@ -2760,6 +2777,10 @@
     {
      "what": "player: everything else",
      "seconds": 14
+    },
+    {
+     "what": "music",
+     "seconds": 840
     }
    ],
    "subprocesses": [],
@@ -2773,6 +2794,84 @@
     "player: at most 50000 entries, state and library.db* first; a limit counts only there. music: 400000 entries, nice 19 and the idle I/O class.",
     "A folder is changed only when nothing in it failed and a look through it found nothing new, so a run may be cut off anywhere; the next one also goes into folders that are the player's.",
     "A file with more than one name: player changes it when all its names are in the tree, music leaves it."
+   ]
+  },
+  {
+   "group": "A",
+   "command": "data-owner",
+   "action": "give-up",
+   "handler": "storage::owner::give_up (platform/crates/y2-platform/src/commands/storage/owner.rs)",
+   "arguments": [
+    {
+     "name": "action",
+     "type/choices": [
+      "give-up"
+     ],
+     "default": null,
+     "notes": "positional"
+    },
+    {
+     "name": "tree",
+     "type/choices": [
+      "music"
+     ],
+     "default": null,
+     "notes": "positional; player is refused"
+    }
+   ],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "always, given up or not"
+    },
+    {
+     "code": 1,
+     "when": "player, --wait, or the lock cannot be opened"
+    },
+    {
+     "code": 2,
+     "when": "argument error; usage on stderr, no stdout"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": true,
+    "schema_id": null,
+    "top_level_keys": [
+     "given_up"
+    ],
+    "important_fields": {
+     "given_up": "false while a repair works, and when the last one ended with a result"
+    },
+    "failure_shapes": []
+   },
+   "reads": [
+    "/run/y2-live/music-owner.json"
+   ],
+   "writes": [
+    {
+     "path": "/run/y2-live/music-owner.json",
+     "how": "atomic replace",
+     "shape": "state Incomplete; changed is one more after a Running"
+    }
+   ],
+   "locks": [
+    {
+     "path": "/run/y2/music-owner.lock",
+     "mode": "flock LOCK_EX|LOCK_NB",
+     "on_busy": "given_up false, exit 0; nothing is written"
+    }
+   ],
+   "timeouts": [],
+   "subprocesses": [],
+   "trail_lines": [
+    "none"
+   ],
+   "signals": "none",
+   "f_numbers": [],
+   "env": [],
+   "notes": [
+    "S90reborn runs it when a repair of the music ended with an error or was killed."
    ]
   },
   {
