@@ -462,6 +462,62 @@ class Shell:
                 path.unlink()
                 target.rmdir()
 
+    def broken_folder(self, name, breaks):
+        """A start with and without a user of its own when `breaks` has spoilt the folder `name`."""
+        for own in (False, True):
+            with self.subTest(name, own=own):
+                for old in ('data/reborn', 'run/reborn', 'etc/y2linux/player-user', 'run/y2/player/start-refused'):
+                    if (self.root / old).is_dir() and not (self.root / old).is_symlink():
+                        shutil.rmtree(self.root / old)
+                    (self.root / old).unlink(missing_ok=True)
+                (self.root / name).parent.mkdir(exist_ok=True)
+                breaks(self.root / name)
+                self.put('dev/kmsg', '')
+                self.put('log', '')
+                if own:
+                    self.own_user()
+                self.assertEqual(self.run_script(), 0 if own else 1)
+                self.assertEqual(len(self.launched()), int(own), 'the supervisor')
+                self.assertEqual(self.refused(), own)
+                self.assertEqual(self.repaired(), [])
+                self.assertEqual(len(self.lines('dev/kmsg')), int(own))
+                if own:
+                    self.assertIn(' /%s ' % name, self.lines('dev/kmsg')[0])
+
+    def test_a_link_in_place_of_a_folder_shows_the_failure(self):
+        target = self.root / 'elsewhere'
+        target.mkdir(mode=0o755)
+        for name in FOLDERS + ['run/reborn']:
+            self.broken_folder(name, lambda path: path.symlink_to(target))
+            self.assertEqual((os.listdir(target), target.stat().st_mode & 0o7777), ([], 0o755))
+        self.assertNotIn('chown 991:991 /run/reborn', self.lines(), 'the owner goes through the link')
+
+    def test_a_file_in_place_of_a_folder_shows_the_failure(self):
+        for name in FOLDERS + ['run/reborn']:
+            self.broken_folder(name, lambda path: path.write_text('kept'))
+
+    def test_a_folder_that_cannot_be_made_shows_the_failure(self):
+        self.write('S90', rooted(S90.read_text(), self.root, PROGRAMS + ('mkdir',)))
+        for name in FOLDERS + ['run/reborn']:
+            self.tool('stand/mkdir', 'case "$2" in %s|%s/*) exit 1;; esac\nexec %s "$@"\n'
+                      % (self.root / name, self.root / name, shutil.which('mkdir')))
+            self.broken_folder(name, lambda path: None)
+
+    def test_a_link_put_there_after_the_look_is_not_followed(self):
+        target, state = self.root / 'elsewhere', self.root / 'data/reborn/state'
+        target.mkdir(mode=0o755)
+        swap = 'if [ -d %s ] && [ ! -L %s ]; then mv %s %s.old; ln -s %s %s; fi\n' % (
+            state, state, state, state, target, state)
+        real = {name: shutil.which(name) for name in ('mkdir', 'chmod')}
+        for name, body in (('mkdir', real['mkdir'] + ' "$@"\n' + swap), ('chmod', swap + real['chmod'] + ' "$@"\n')):
+            with self.subTest(name):
+                shutil.rmtree(self.root / 'data/reborn', ignore_errors=True)
+                self.write('S90', rooted(S90.read_text(), self.root, PROGRAMS + (name,)))
+                self.tool('stand/' + name, body)
+                self.run_script()
+                self.assertTrue(state.is_symlink(), 'no swap')
+                self.assertEqual(target.stat().st_mode & 0o7777, 0o755)
+
     @unittest.skipUnless(NAMESPACE, 'no user namespace to mount in (unshare -rm)')
     def test_a_full_or_read_only_data_still_reaches_the_supervisor(self):
         data = self.root / 'data'
