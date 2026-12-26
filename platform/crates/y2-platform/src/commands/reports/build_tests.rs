@@ -267,6 +267,35 @@ fn the_startup_log_keeps_its_name_in_the_archive() {
 }
 
 #[test]
+fn the_startup_log_in_memory_is_the_last_starts_and_is_there_once() {
+    let memory = "/run/y2/player/startup-last.jsonl";
+    let name = "files/data/reborn/logs/startup-last.jsonl";
+    // The supervisor takes it away when a later start has its log on /data.
+    for others in [
+        &[][..],
+        &["/data/logs/player/startup-last.jsonl"][..],
+        &["/data/reborn/logs/startup-last.jsonl"][..],
+    ] {
+        let fixture = Fixture::new();
+        fixture.put(memory, "memory\n");
+        for path in others {
+            fixture.put(path, "earlier\n");
+        }
+        let (data, index) = built(&fixture.root, "manual", "", None);
+        let held: Vec<_> = player::members(&data)
+            .into_iter()
+            .filter(|(name, _)| name.ends_with("startup-last.jsonl"))
+            .collect();
+        assert_eq!(
+            held,
+            [(name.to_owned(), b"memory\n".to_vec())],
+            "{others:?}"
+        );
+        assert_eq!(index["sections"][name]["source"], memory);
+    }
+}
+
+#[test]
 fn only_the_startup_log_is_renamed_in_the_archive() {
     let fixture = Fixture::new();
     player::player(fixture.base());

@@ -365,6 +365,9 @@ class Supervise(unittest.TestCase):
 
     # ---- where root writes ----------------------------------------------------------------------------
 
+    # The player's error output when /data takes none.
+    MEMORY = 'run/y2/player/startup-last.jsonl'
+
     def told(self, end='exit 101'):
         """Reborn says one fatal line and notes the pid it is, the log it got and what is in it before."""
         self.put('says', self.fatal('no panel') + '\n')
@@ -429,17 +432,18 @@ class Supervise(unittest.TestCase):
                 (self.root / 'reborn.log').unlink(missing_ok=True)
                 make()
                 self.told()
-                self.assertEqual(self.exhausted()[2], '(exit 101)')
-                self.assertEqual(self.logs(), ['/dev/null'] * 5)
+                shown = self.exhausted()
+                self.stop()
+                self.assertEqual(self.logs(), [self.MEMORY] * 5)
+                self.assertEqual(shown[2], '(no panel)')
                 for path in (logs, player):
                     if path.is_file():
                         self.assertEqual(path.read_text(), 'keep')
-                self.stop()
 
     def test_the_screen_and_report_come_without_the_run_folder(self):
         self.put('run/y2/player', 'keep')
         self.told()
-        self.exhausted()
+        self.assertEqual(self.exhausted()[2], '(no panel)')
         self.assertEqual(self.logs(), ['data/logs/player/startup-last.jsonl'] * 5)
         self.assertEqual(self.reports()[0], 'report save --to internal --topic crash')
         self.assertEqual((self.root / 'run/y2/player').read_text(), 'keep')
@@ -455,13 +459,13 @@ class Supervise(unittest.TestCase):
         fill = 'mkdir -p %s/logs/player; cp %s/old %s/logs/player/startup-last.jsonl; ' % (data, self.root, data)
         written = 'data/logs/player/startup-last.jsonl'
         for name, mount, logs in (
-                ('full, no folder', 'mount -t tmpfs -o nr_inodes=2 t %s; mkdir %s/logs' % (data, data), '/dev/null'),
+                ('full, no folder', 'mount -t tmpfs -o nr_inodes=2 t %s; mkdir %s/logs' % (data, data), self.MEMORY),
                 ('full, with the folder', 'mount -t tmpfs -o size=8k t %s; %s'
                  'cat /dev/zero > %s/fill 2>/dev/null || :' % (data, fill, data), written),
                 ('read-only, no folder',
-                 'mount -t tmpfs t %s; mkdir %s/logs; mount -o remount,bind,ro %s' % ((data,) * 3), '/dev/null'),
+                 'mount -t tmpfs t %s; mkdir %s/logs; mount -o remount,bind,ro %s' % ((data,) * 3), self.MEMORY),
                 ('read-only, with the folder',
-                 'mount -t tmpfs t %s; %smount -o remount,bind,ro %s' % (data, fill, data), '/dev/null'),
+                 'mount -t tmpfs t %s; %smount -o remount,bind,ro %s' % (data, fill, data), self.MEMORY),
                 ('late', '', None)):
             with self.subTest(name):
                 (self.root / 'reborn.log').unlink(missing_ok=True)
@@ -473,16 +477,16 @@ class Supervise(unittest.TestCase):
                     start_new_session=True, env=dict(os.environ, PATH=path))
                 self.addCleanup(self.end, self.process)
                 shown = self.saved_screen()
-                self.assertEqual(self.logs(), [logs or written] * 5)
-                if logs == '/dev/null':         # an earlier start's log says nothing about this one
-                    self.assertEqual(shown[2], '(exit 101)')
                 self.stop()
+                self.assertEqual(self.logs(), [logs or written] * 5)
+                # An earlier start's log says nothing about this one.
+                self.assertEqual(shown[2], '(no panel)')
 
     def test_no_link_or_file_in_the_way_is_followed_or_emptied(self):
         victim = self.root / 'victim'
         folder = self.root / 'victims'
         names = ('data/logs/player/startup-last.jsonl', 'data/logs/player/supervisor-last.json',
-                 'run/y2/player/process.pid', 'run/y2/player/report-saved')
+                 'run/y2/player/process.pid', 'run/y2/player/report-saved', self.MEMORY)
 
         def start():
             (self.root / 'reborn.log').unlink(missing_ok=True)
@@ -527,13 +531,45 @@ class Supervise(unittest.TestCase):
         self.assertFalse((self.root / 'made').exists())
         self.assertFalse((self.root / 'run/y2/player/report-saved').is_symlink())
 
+    def no_log_on_data(self):
+        """An earlier start's log lies in the way of a new one."""
+        path = self.root / 'data/logs/player/startup-last.jsonl'
+        path.mkdir(parents=True)
+        (path / 'x').write_text('')
+
     def test_an_old_log_is_not_the_reason_when_none_is_written(self):
-        player = self.root / 'data/logs/player'
-        (player / 'startup-last.jsonl').mkdir(parents=True)
-        (player / 'startup-last.jsonl/x').write_text('')
+        self.no_log_on_data()
+        (self.root / self.MEMORY / 'x').mkdir(parents=True)
         self.put('data/reborn/logs/startup-last.jsonl', self.fatal('old') + '\n')
         self.told()
         self.assertEqual(self.exhausted()[1:3], ['The app stopped 5 times.', '(exit 101)'])
+        self.assertEqual(self.logs(), ['/dev/null'] * 5)
+
+    def test_a_log_in_memory_is_made_new_and_only_for_root(self):
+        self.no_log_on_data()
+        path, victim = self.root / self.MEMORY, self.root / 'victim'
+        path.parent.mkdir()
+        for link in (None, Path.symlink_to, Path.hardlink_to):
+            with self.subTest(link):
+                (self.root / 'reborn.log').unlink(missing_ok=True)
+                victim.write_text('keep')
+                path.unlink(missing_ok=True)
+                link(path, victim) if link else path.write_text(self.fatal('old') + '\n')
+                self.told()
+                shown = self.exhausted()
+                self.stop()
+                self.assertEqual(self.logs(), [self.MEMORY] * 5)
+                self.assertEqual(shown[2], '(no panel)')
+                self.assertEqual(path.read_text(), self.fatal('no panel') + '\n')
+                self.assertEqual(stat.S_IMODE(path.lstat().st_mode), 0o600)
+                self.assertEqual(victim.read_text(), 'keep')
+
+    def test_a_log_in_memory_goes_when_a_later_start_has_one_on_data(self):
+        self.no_log_on_data()
+        self.told(end='rm -rf %s\nexit 101' % (self.root / 'data/logs'))
+        self.exhausted()
+        self.assertEqual(self.logs(), [self.MEMORY] + ['data/logs/player/startup-last.jsonl'] * 4)
+        self.assertFalse((self.root / self.MEMORY).exists())
 
     # ---- a refused start: the player's files are not its own ------------------------------------------
 

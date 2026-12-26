@@ -86,9 +86,13 @@ run() {
     attempt=0
     while [ "$attempt" -lt "$1" ]; do
         read started rest </proc/uptime; started=${started%%.*}
-        # Y2DATA can be full or read-only: Reborn starts without its log then.
+        # Y2DATA can be full or read-only: the log is in memory then, for the last start only.
+        [ -L "$RUN" ] || rm -f "$RUN/startup-last.jsonl" 2>/dev/null
         startup=$LOGS/startup-last.jsonl
-        record "$startup" '' || startup=/dev/null
+        record "$startup" '' || {
+            startup=$RUN/startup-last.jsonl
+            record "$startup" '' || startup=/dev/null
+        }
         /usr/bin/reborn 2>"$startup" &
         child=$!
         record "$RUN/process.pid" '%s\n' "$child"
