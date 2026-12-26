@@ -73,10 +73,10 @@ def conversation(binary, fixture, scratch):
     shutil.copytree(fixture, root, symlinks=True)
     for name, text in power.battery(3850000).items():
         (root / name.lstrip('/')).write_text(text)
-    # This process plays Reborn: its pid in /run/reborn/process.pid, its exe is the fixture's /usr/bin/reborn.
+    # This process plays Reborn: its pid in /run/y2/player/process.pid, its exe is the fixture's /usr/bin/reborn.
     pid = os.getpid()
-    (root / 'run/reborn').mkdir(parents=True, exist_ok=True)
-    (root / 'run/reborn/process.pid').write_text('%d\n' % pid)
+    (root / 'run/y2/player').mkdir(parents=True, exist_ok=True)
+    (root / 'run/y2/player/process.pid').write_text('%d\n' % pid)
     (root / 'proc' / str(pid)).mkdir(parents=True)
     (root / 'proc' / str(pid) / 'exe').write_text('')
     (root / 'proc' / str(pid) / 'stat').write_text('%d (reborn) S 1 %d %d 0 -1 0 0 0 0 0 5 3 0 0 20 0 3 0 777 1 1\n'

@@ -64,8 +64,21 @@ pub(super) const COMMANDS: [(&str, &[&str], f64, usize); 13] = [
     ),
 ];
 
+/// The supervisor's record of Reborn's last start.
+const STARTUP_LOG: &str = "/data/logs/player/startup-last.jsonl";
+
+/// A file's path in the archive: its own, but the startup log keeps the one it had until it moved
+/// (tools/reports/summary.py). An older image's log there is left out when the new one is taken.
+pub(super) fn archived(path: &str) -> &str {
+    if path == STARTUP_LOG {
+        "/data/reborn/logs/startup-last.jsonl"
+    } else {
+        path
+    }
+}
+
 /// Files copied whole (logs keep their newest end). Globs are bounded by `Root::glob`.
-pub(super) const FILES: [&str; 71] = [
+pub(super) const FILES: [&str; 72] = [
     "/sys/fs/pstore/*",
     "/data/logs/system.log",
     "/data/logs/system.log.0",
@@ -135,6 +148,7 @@ pub(super) const FILES: [&str; 71] = [
     "/data/bluetooth/radiod.json",
     "/data/network/enabled",
     "/data/network/power-save.json",
+    STARTUP_LOG,
     "/data/reborn/logs/*.jsonl",
     "/data/reborn/logs/panic-last.json",
     "/data/reborn/diagnostics/*.tar.gz",

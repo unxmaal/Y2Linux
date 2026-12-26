@@ -237,3 +237,57 @@ fn a_report_cuts_its_files_before_any_command_output() {
     assert_eq!(members[0].1.len(), 8 << 10);
     assert!(members[1].1.len() < 32 << 10 && !members[1].1.is_empty());
 }
+
+#[test]
+fn the_startup_log_keeps_its_name_in_the_archive() {
+    let new = "/data/logs/player/startup-last.jsonl";
+    let old = "/data/reborn/logs/startup-last.jsonl";
+    // An older image's log counts only while the new one is missing; never both.
+    for (written, text) in [
+        (&[new][..], "new\n"),
+        (&[old][..], "old\n"),
+        (&[old, new][..], "new\n"),
+    ] {
+        let fixture = Fixture::new();
+        for path in written {
+            fixture.put(path, if *path == new { "new\n" } else { "old\n" });
+        }
+        let (data, index) = built(&fixture.root, "manual", "", None);
+        let members = player::members(&data);
+        let held: Vec<_> = members
+            .iter()
+            .filter(|(name, _)| name.ends_with("startup-last.jsonl"))
+            .map(|(name, data)| (name.as_str(), &data[..]))
+            .collect();
+        let name = "files/data/reborn/logs/startup-last.jsonl";
+        assert_eq!(held, [(name, text.as_bytes())], "{written:?}");
+        let source = written.last().unwrap();
+        assert_eq!(index["sections"][name]["source"], *source);
+    }
+}
+
+#[test]
+fn only_the_startup_log_is_renamed_in_the_archive() {
+    let fixture = Fixture::new();
+    player::player(fixture.base());
+    let new = "/data/logs/player/startup-last.jsonl";
+    fixture.put(new, "new\n");
+    let (_, index) = built(&fixture.root, "manual", "", None);
+    let mut renamed = Vec::new();
+    let mut files = 0;
+    for (name, section) in index["sections"].as_object().unwrap() {
+        let source = section["source"].as_str().unwrap();
+        if !name.starts_with("files/") {
+            continue;
+        }
+        files += 1;
+        // A scrubbed archive is packed again without gzip.
+        let plain = source.strip_suffix(".gz").unwrap_or(source);
+        if *name != format!("files{plain}") {
+            renamed.push((name.as_str(), source));
+        }
+    }
+    assert!(files > 5, "{files}");
+    let name = "files/data/reborn/logs/startup-last.jsonl";
+    assert_eq!(renamed, [(name, new)]);
+}

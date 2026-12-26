@@ -54,7 +54,7 @@ mod sources;
 pub use facts::large_json;
 use facts::{hardware, library_statistics, session_projection};
 pub use progress::{Bytes, Progress};
-use sources::{never, COMMANDS, FILES};
+use sources::{archived, never, COMMANDS, FILES};
 
 /// The newest `limit` bytes, from the first line start within 4 KiB; and whether it was cut.
 pub fn tail(data: &[u8], limit: usize) -> (Vec<u8>, bool) {
@@ -469,10 +469,11 @@ pub fn build(
         };
         for path in paths {
             let relative = rel(root, &path);
-            if seen.contains(&relative) || never(&relative) || !path.is_file() {
+            let name = archived(&relative);
+            if seen.contains(name) || never(&relative) || !path.is_file() {
                 continue;
             }
-            seen.insert(relative.clone());
+            seen.insert(name.to_owned());
             if let Some((data, cut)) = read_bytes(root, &relative) {
                 files.push((relative, data, cut));
             }
@@ -508,10 +509,11 @@ pub fn build(
     }
     for ((relative, _, cut), clean) in files.iter().zip(cleaned) {
         // Scrubbed archives are re-packed uncompressed (the report itself is gzip).
-        let name = relative
+        let name = archived(relative);
+        let name = name
             .strip_suffix(".gz")
-            .filter(|_| relative.ends_with(".tar.gz"))
-            .unwrap_or(relative);
+            .filter(|_| name.ends_with(".tar.gz"))
+            .unwrap_or(name);
         add(
             &mut index,
             &format!("files{name}"),
