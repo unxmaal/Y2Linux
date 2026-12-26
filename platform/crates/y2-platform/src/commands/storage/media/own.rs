@@ -16,7 +16,7 @@ pub(super) const PLACE: &str = "/run/y2/card";
 
 /// A mount may have to replay the journal, an unmount to write every changed inode.
 const MOUNT_SECONDS: f64 = 60.0;
-const UNMOUNT_SECONDS: f64 = 120.0;
+pub(super) const UNMOUNT_SECONDS: f64 = 120.0;
 
 /// The reason while the card cannot leave `PLACE`: no second mount is tried.
 pub(super) const STILL_MOUNTED: &str = "card_still_in_use";
