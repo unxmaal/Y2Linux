@@ -8,6 +8,9 @@ export Y2_REBORN_COMMIT=$REBORN_COMMIT Y2_PLATFORM_TREE=$PLATFORM_TREE Y2_BUILD_
 # The third-party step's list, printed there.
 rm -f /tmp/git-unknown
 br() { nice make -C $BRSRC O=$OUT/buildroot BR2_EXTERNAL=$PROJECT/buildroot "$@"; }
+# The old way's key functions are imported from its build script, which reads Reborn's FFmpeg
+# version when it is loaded.
+export Y2_REBORN_SOURCE=/tmp/reborn
 python3 /usr/local/lib/keys.py $PROJECT $OUT /run/secrets/lastfm /run/secrets/report
 # As the old way does before it builds the root again: an empty target folder.
 rm -rf $OUT/buildroot/target
