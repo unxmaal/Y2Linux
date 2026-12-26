@@ -39,7 +39,8 @@ fn socket(flags: libc::c_int) -> Result<OwnedFd, Failure> {
     )?)
 }
 
-/// `bind(path)`, `chmod(path, 0o600)`, `listen(4)`; non-blocking for the timed accept.
+/// `bind(path)`, the player's group, `chmod(path, 0o660)`, `listen(4)`; non-blocking for the timed
+/// accept.
 pub fn listen(path: &Path) -> Result<UnixListener, Failure> {
     listen_for(path, |path| chown(path, None, Some(PLAYER)))
 }
@@ -47,11 +48,16 @@ pub fn listen(path: &Path) -> Result<UnixListener, Failure> {
 /// [`listen`] with the call that sets the socket's group.
 fn listen_for(
     path: &Path,
-    _set_group: impl FnOnce(&Path) -> io::Result<()>,
+    set_group: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<UnixListener, Failure> {
     let fd = socket(libc::SOCK_NONBLOCK)?;
     y2p_core::sys::bind_unix(fd.as_fd(), &address(path)?)?;
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).at(path)?;
+    match set_group(path) {
+        // No root, or a user namespace without the group.
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EINVAL)) => {}
+        result => result.at(path)?,
+    }
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o660)).at(path)?;
     y2p_core::sys::listen(fd.as_fd(), 4)?;
     Ok(UnixListener::from(fd))
 }
@@ -158,16 +164,23 @@ pub fn recv_until(
     end: Instant,
 ) -> Result<usize, Failure> {
     use std::io::Read;
-    read_until(end, |_left| stream.read(buffer))
+    read_until(end, |left| {
+        stream.set_read_timeout(Some(left))?;
+        stream.read(buffer)
+    })
 }
 
-/// `read(time left)` until it is not interrupted.
+/// `read(time left)` until it is not interrupted; an interruption gives it no more time.
 fn read_until(
-    _end: Instant,
+    end: Instant,
     mut read: impl FnMut(Duration) -> io::Result<usize>,
 ) -> Result<usize, Failure> {
     loop {
-        match read(Duration::from_millis(200)) {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(timed_out());
+        }
+        match read(left) {
             Ok(n) => return Ok(n),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e)

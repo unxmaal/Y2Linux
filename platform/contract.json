@@ -3004,7 +3004,7 @@
     },
     {
      "path": "/run/y2/power.sock",
-     "how": "unlink stale socket (only if S_ISSOCK), bind AF_UNIX SOCK_STREAM, chmod 0o600, listen(4); unlink(missing_ok) at exit",
+     "how": "unlink stale socket (only if S_ISSOCK), bind AF_UNIX SOCK_STREAM, chgrp 991 (EPERM and EINVAL passed over), chmod 0o660, listen(4); unlink(missing_ok) at exit",
      "shape": "unix socket"
     },
     {
@@ -3318,7 +3318,7 @@
     "Two clocks: LowBattery/shutdown scheduling uses CLOCK_MONOTONIC (time.monotonic_ns); Soc uses CLOCK_BOOTTIME seconds (includes suspend). power.json monotonic_ns is CLOCK_MONOTONIC and sleep admission compares it with time.monotonic_ns (age 0..10 s).",
     "Tick order: sample BAT0 -> maybe write battery-ui.json -> LowBattery.observe -> auto request(poweroff, low_battery) -> journal.observe -> write power.json -> if due: journal row shutdown_execute (durable) + execute() -> compute wait -> accept one client.",
     "Only one client is served per loop iteration; while execute() runs (up to ~29 s) the socket is not accepted (backlog 4): clients connect but time out after 1 s.",
-    "RPC protocol (/run/y2/power.sock, AF_UNIX stream): one request line JSON + \"\\n\", <=2048 bytes; peer uid must be 0 (SO_PEERCRED unpack \"3i\"); request {\"action\":\"poweroff|reboot\",\"reason\":\"user|low_battery|update|service\"} (reason default user) or {\"operation\":\"ack\",\"id\":<intent id>,\"outcome\":\"Ready|Failed\"}; response one line {\"ok\":true,\"result\":<intent>} or {\"ok\":false,\"error\":\"<str(exception)>\"}; KeyError message is the quoted key e.g. \"'id'\".",
+    "RPC protocol (/run/y2/power.sock, AF_UNIX stream): one request line JSON + \"\\n\", <=2048 bytes; the whole request within 0.4 s of the accept; peer uid must be 0 or 991 (SO_PEERCRED unpack \"3i\"), and for 991 the reason is always recorded as user; request {\"action\":\"poweroff|reboot\",\"reason\":\"user|low_battery|update|service\"} (reason default user) or {\"operation\":\"ack\",\"id\":<intent id>,\"outcome\":\"Ready|Failed\"}; response one line {\"ok\":true,\"result\":<intent>} or {\"ok\":false,\"error\":\"<str(exception)>\"}; KeyError message is the quoted key e.g. \"'id'\".",
     "Error strings: invalid_shutdown_request, invalid_grace, different_shutdown_already_pending, stale_shutdown_ack, ack_client_identity_changed, invalid_ack_outcome, owner_privilege_required, invalid_power_request, JSON decode messages.",
     "Idempotence: a second request with the same action returns the existing intent unchanged (even when state is Failed — no retry); a different action is refused.",
     "Ack accepted only from the Reborn pid recorded at request time (/run/reborn/process.pid + /proc exe == /usr/bin/reborn + start_ticks); Reborn absent at request -> client null -> every ack refused -> full 10 s grace.",
@@ -3363,9 +3363,9 @@
      "/run/y2/shutdown.json"
     ],
     "rpc": {
-     "socket": "/run/y2/power.sock AF_UNIX SOCK_STREAM mode 0600, listen(4), one request per connection",
-     "auth": "SO_PEERCRED uid == 0 else error owner_privilege_required; peer pid used for ack identity",
-     "framing": "request: UTF-8 JSON object + \"\\n\", total <= 2048 bytes (recv 2049 chunks, 0.2 s timeout); response: json.dumps(result) + \"\\n\"",
+     "socket": "/run/y2/power.sock AF_UNIX SOCK_STREAM group 991 mode 0660, listen(4), one request per connection",
+     "auth": "SO_PEERCRED uid 0 or 991 (poweroff, reboot and ack only, reason always user) else error owner_privilege_required; peer pid used for ack identity",
+     "framing": "request: UTF-8 JSON object + \"\\n\", total <= 2048 bytes (recv 2049 chunks, 0.2 s timeout each, 0.4 s for the whole request); response: json.dumps(result) + \"\\n\"",
      "requests": [
       {
        "action": "poweroff|reboot",

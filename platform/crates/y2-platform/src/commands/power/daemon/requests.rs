@@ -1,5 +1,5 @@
-//! The power socket's requests: one line from one root client (a `shutdown` client or Reborn's
-//! acknowledgement), one line back.
+//! The power socket's requests: one line from one client, root or the player's user (a `shutdown`
+//! client, Reborn's request or its acknowledgement), one line back.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::super::{
     coordinator::{Coordinator, Intent},
@@ -17,6 +17,8 @@ use y2p_core::{json::dumps, lenient};
 const REQUEST_LIMIT: usize = 2048;
 /// How long one client's whole request may take.
 const REQUEST_TIME: Duration = Duration::from_millis(400);
+/// How long one read of it, or one write of the answer, may wait.
+const STEP_TIME: Duration = Duration::from_millis(200);
 
 /// One request on the power socket.
 enum Request {
@@ -74,6 +76,26 @@ impl Request {
     }
 }
 
+/// What becomes of a request of the user `uid`; `None`: it may ask for nothing.
+fn admitted(uid: u32) -> Option<fn(Request) -> Result<Request, String>> {
+    match uid {
+        0 => Some(Ok),
+        unix::PLAYER => Some(|request| match request {
+            Request::Ack { .. } => Ok(request),
+            Request::Transition { action, .. }
+                if matches!(action.as_deref(), Some("poweroff" | "reboot")) =>
+            {
+                Ok(Request::Transition {
+                    action,
+                    reason: Some("user".into()),
+                })
+            }
+            Request::Transition { .. } => Err("invalid_shutdown_request".into()),
+        }),
+        _ => None,
+    }
+}
+
 /// One request line from one client; the answer is one line, `{"ok": true, "result": intent}` or
 /// `{"ok": false, "error": str(error)}`.
 pub(super) fn serve_client(client: UnixStream, coordinator: &mut Coordinator) {
@@ -118,15 +140,14 @@ fn handle(
     coordinator: &mut Coordinator,
 ) -> Result<Intent, String> {
     let end = Instant::now() + REQUEST_TIME;
-    unix::timeouts(client, Duration::from_millis(200)).map_err(|e| e.message())?;
+    unix::timeouts(client, STEP_TIME).map_err(|e| e.message())?;
     let (pid, uid) = peer.map_err(|e| e.message())?;
-    if uid != 0 {
-        return Err("owner_privilege_required".into());
-    }
+    let admit = admitted(uid).ok_or("owner_privilege_required")?;
     let mut data = Vec::new();
     while !data.contains(&b'\n') {
         let mut part = [0u8; REQUEST_LIMIT + 1];
-        let n = unix::recv_until(client, &mut part, end).map_err(|e| e.message())?;
+        let n = unix::recv_until(client, &mut part, end.min(Instant::now() + STEP_TIME))
+            .map_err(|e| e.message())?;
         if n == 0 || data.len() + n > REQUEST_LIMIT {
             return Err("invalid_power_request".into());
         }
@@ -134,7 +155,7 @@ fn handle(
     }
     // Accepted difference: text that is not JSON is refused with serde's message, not json's.
     let request = serde_json::from_slice::<Value>(&data).map_err(|e| e.to_string())?;
-    match Request::of(request)? {
+    match admit(Request::of(request)?)? {
         Request::Ack { id, outcome } => coordinator.ack(id.as_deref(), pid, outcome.as_deref()),
         Request::Transition { action, reason } => {
             coordinator.request(action.as_deref(), reason.as_deref(), 10)
