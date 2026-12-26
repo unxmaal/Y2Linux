@@ -381,7 +381,7 @@ fn the_first_error_leaves_its_folder_and_every_folder_above_unchanged() {
     }
     assert!(has(&order, &format!("{TOP}/state/deep/deeper")));
     // A folder that cannot be changed holds up those above it too.
-    let bad = format!("{TOP}/logs");
+    let bad = format!("{TOP}/state/deep");
     let (report, order) = repair_with(&fixture, Tree::Player, LARGE, |path| {
         if path == bad {
             return Err(io::Error::from_raw_os_error(libc::EROFS));
@@ -389,7 +389,96 @@ fn the_first_error_leaves_its_folder_and_every_folder_above_unchanged() {
         Ok(())
     });
     assert_eq!(report.state, State::Incomplete);
-    assert!(has(&order, &format!("{TOP}/state")) && !has(&order, TOP));
+    assert!(has(&order, &format!("{TOP}/logs")) && !has(&order, TOP));
+    assert!(!has(&order, &format!("{TOP}/state")));
+}
+
+#[test]
+fn an_error_in_what_the_player_can_do_without_is_still_ready() {
+    let fixture = player();
+    fixture.put(&format!("{TOP}/cache/a/x"), "");
+    // The first one looked at in its folder, a later one, a folder, and a file in the top.
+    for (bad, unchanged) in [
+        ("cache/a/x", &["cache/a", "cache"][..]),
+        ("cache/d", &["cache"]),
+        ("logs", &[]),
+        ("other", &[]),
+    ] {
+        let bad = format!("{TOP}/{bad}");
+        let (report, order) = repair_with(&fixture, Tree::Player, LARGE, |path| {
+            if path == bad {
+                return Err(io::Error::from_raw_os_error(libc::EIO));
+            }
+            Ok(())
+        });
+        assert_eq!(report.state, State::Ready, "{bad}");
+        assert_eq!(reason(&report, &bad), "change_failed: errno 5");
+        assert_eq!(report.left.len(), 1, "{report:?}");
+        for folder in unchanged {
+            assert!(!has(&order, &format!("{TOP}/{folder}")), "{bad}: {folder}");
+        }
+        // All else is done, and the top last.
+        assert_eq!(order.len(), 9 + 7 + 1 - 1 - unchanged.len(), "{order:?}");
+        assert_eq!(order.last().unwrap(), TOP);
+    }
+}
+
+#[test]
+fn a_folder_that_keeps_changing_or_moves_away_is_ready_only_outside_what_is_needed() {
+    for (folder, state) in [("cache", State::Ready), ("state", State::Incomplete)] {
+        let fixture = Fixture::new();
+        let busy = format!("{TOP}/{folder}");
+        fixture.put(&format!("{busy}/0"), "");
+        let mut made = 0;
+        let (report, order) = repair_with(&fixture, Tree::Player, LARGE, |path| {
+            if path.starts_with(&busy) {
+                made += 1;
+                fixture.put(&format!("{busy}/{made}"), "");
+            }
+            Ok(())
+        });
+        assert_eq!(reason(&report, &busy), "busy");
+        assert_eq!(report.state, state, "{folder}");
+        assert_eq!(has(&order, TOP), state == State::Ready);
+
+        // Deeper than the folders kept open, so that it is entered again from below.
+        let fixture = Fixture::new();
+        let deep = "d/".repeat(OPEN + 8);
+        fixture.put(&format!("{TOP}/{folder}/{deep}x"), "");
+        fixture.mkdir("/data/elsewhere");
+        let (report, order) = repair_with(&fixture, Tree::Player, LARGE, |path| {
+            if path.ends_with("/x") {
+                let above = format!("{TOP}/{folder}/d/d/d");
+                let away = fixture.path("/data/elsewhere/d");
+                fs::rename(fixture.path(&above), away).unwrap();
+            }
+            Ok(())
+        });
+        let moved = |left: &Left| left.reason.starts_with("moved: ");
+        assert!(report.left.iter().any(moved), "{report:?}");
+        assert_eq!(report.state, state, "{folder}");
+        assert_eq!(has(&order, TOP), state == State::Ready);
+        assert!(!has(&order, &format!("{TOP}/{folder}")));
+    }
+}
+
+#[test]
+fn an_error_is_named_before_what_was_left_on_purpose() {
+    let fixture = player();
+    for index in 0..REPORTED + 5 {
+        symlink("a", fixture.path(&format!("{TOP}/state/{index}"))).unwrap();
+    }
+    let bad = format!("{TOP}/cache/d");
+    let (report, _) = repair_with(&fixture, Tree::Player, LARGE, |path| {
+        if path == bad {
+            return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
+        Ok(())
+    });
+    assert_eq!(report.state, State::Ready);
+    assert_eq!(report.left.len(), REPORTED);
+    assert_eq!(report.left[0].path, bad);
+    assert_eq!(report.left[1].reason, "link");
 }
 
 #[test]
