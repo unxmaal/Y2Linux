@@ -306,6 +306,16 @@ class Inputs(unittest.TestCase):
             self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
                             name)
 
+    def test_packaging_gets_every_file_package_py_copies(self):
+        script = (IMAGE.parents[1] / 'tools/production/package.py').read_text()
+        named = set(re.findall(r"""'((?:docs|tools|tests|buildroot/inputs)[^'\s]*)'""", script))
+        self.assertIn('tools/build/inputs.lock.json', named)
+        taken = [part.rstrip('/') for word, rest in stages()['package'][1]
+                 if word == 'COPY' and '--from=proj' in rest for part in rest.split()]
+        for name in sorted(named):
+            self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
+                            name)
+
     def test_every_listed_project_input_is_taken(self):
         for path, stages in contexts.PROJECT:
             if stages == 'arguments':
