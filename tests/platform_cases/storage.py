@@ -206,6 +206,10 @@ MEDIA = [
     ('media-grow', ['media', 'grow'], {'commands': [
         EXT4, ok(['e2fsck', '-f', '-p', '/dev/mmcblk1p1']), ok(['resize2fs', '/dev/mmcblk1p1']),
         ok(['e2fsck', '-n', '/dev/mmcblk1p1'])]}),
+    ('media-own-vfat', ['media', 'own'], {'commands': [VFAT], 'files': MOUNTED}),
+    ('media-own-no-card', ['media', 'own'], {}),
+    ('media-own-check-fails', ['media', 'own'], {'commands': [EXT4]}),
+    ('media-own-not-mounted', ['media', 'own'], {'commands': [EXT4, ok(['e2fsck', '-n', '/dev/mmcblk1p1'])]}),
     ('media-repair-not-marked', ['media', 'repair'], {}),
     ('media-repair-on-battery', ['media', 'repair'], {'files': {
         '/run/y2/media.json': REFUSED, '/run/y2/power.json': POWER.replace('64', '12')}}),

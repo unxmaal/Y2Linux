@@ -1002,9 +1002,7 @@ fn giving_up_tells_only_what_was_not_told() {
 
 #[test]
 fn the_player_reads_the_state_and_cannot_replace_it() {
-    let status = fs::read_to_string("/proc/self/status").unwrap();
-    if !status.lines().any(|l| l.starts_with("Uid:\t0\t0\t")) {
-        eprintln!("not root: the_player_reads_the_state_and_cannot_replace_it did not run");
+    if !y2p_core::needs::root() {
         return;
     }
     let fixture = songs();
@@ -1047,4 +1045,135 @@ fn the_music_can_be_waited_for_and_given_up() {
     assert!(!runs(&["data-owner", "give-up", "player"]));
     assert!(!runs(&["data-owner", "give-up", "music", "--wait"]));
     assert!(!fixture.exists(STATE));
+}
+
+// ---- a card that an older image filled ---------------------------------------------------------
+
+const CARD: &str = "/run/y2/card";
+
+/// A card's walk where the test's own user stands for root; `change` stands for each change.
+fn card_with(
+    fixture: &Fixture,
+    from: (u32, u32),
+    mut change: impl FnMut(&str) -> io::Result<()>,
+) -> (Report, usize, Vec<String>) {
+    let mut order = Vec::new();
+    let mut record = |fd: BorrowedFd<'_>| {
+        let path = path_of(fixture, fd);
+        change(&path)?;
+        order.push(path);
+        Ok(())
+    };
+    let (uid, gid) = mine(fixture);
+    let mut repair = Repair::new(Tree::Card(CARD), LARGE, (uid + 1, gid + 1), &mut record);
+    repair.from = from;
+    let (report, others) = repair.run_counting(&fixture.root);
+    (report, others, order)
+}
+
+/// An old card: root's own songs and folders, some that everybody may read, and lost+found.
+fn old_card() -> Fixture {
+    let fixture = Fixture::new();
+    for (name, folder, file) in [
+        ("Album", 0o700, 0o600),
+        ("Open", 0o755, 0o644),
+        ("Group", 0o750, 0o640),
+        ("lost+found", 0o700, 0o600),
+        ("Album/lost+found", 0o700, 0o600),
+    ] {
+        fixture.put_mode(&format!("{CARD}/{name}/song"), "", file);
+        mode(&fixture, name, folder);
+    }
+    fixture.put_mode(&format!("{CARD}/Open/private"), "", 0o600);
+    fixture.put_mode(&format!("{CARD}/open"), "", 0o644);
+    mode(&fixture, "", 0o755);
+    fixture
+}
+
+fn mode(fixture: &Fixture, name: &str, mode: u32) {
+    let path = fixture.path(&format!("{CARD}/{name}"));
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn of_a_card_only_what_is_roots_alone_and_the_top_change() {
+    let fixture = old_card();
+    let (report, others, mut order) = card_with(&fixture, mine(&fixture), |_| Ok(()));
+    assert_eq!((report.state, others), (State::Ready, 0), "{report:?}");
+    assert_eq!(order.last().unwrap(), CARD);
+    order.sort();
+    let expected = [
+        "",
+        "/Album",
+        "/Album/lost+found",
+        "/Album/lost+found/song",
+        "/Album/song",
+        "/Open/private",
+    ];
+    assert_eq!(order, expected.map(|name| format!("{CARD}{name}")));
+    assert_eq!(report.changed, order.len());
+}
+
+#[test]
+fn of_a_card_nothing_of_another_user_changes() {
+    let fixture = old_card();
+    let (uid, gid) = mine(&fixture);
+    // The same user with another group is another one too.
+    for from in [(uid + 2, gid + 2), (uid, gid + 2), (uid + 2, gid)] {
+        let (report, others, order) = card_with(&fixture, from, |_| Ok(()));
+        assert_eq!((report.state, report.changed), (State::Ready, 0));
+        assert_eq!(order, Vec::<String>::new());
+        // Each once: four folders, six files and the top; lost+found is not looked at.
+        assert_eq!(others, 4 + 6 + 1, "{report:?}");
+    }
+}
+
+#[test]
+fn a_cut_walk_of_a_card_is_finished_by_the_next() {
+    let fixture = old_card();
+    let mut first = true;
+    let (report, _, order) = card_with(&fixture, mine(&fixture), |_| {
+        if std::mem::take(&mut first) {
+            return Ok(());
+        }
+        Err(io::Error::from_raw_os_error(libc::EIO))
+    });
+    assert_eq!((report.state, order.len()), (State::Incomplete, 1));
+    assert!(!has(&order, CARD) && !has(&order, &format!("{CARD}/Album")));
+    let (report, _, order) = card_with(&fixture, mine(&fixture), |_| Ok(()));
+    assert_eq!((report.state, order.len()), (State::Ready, 6));
+}
+
+#[test]
+fn a_song_with_a_name_outside_the_card_is_named_and_left() {
+    let fixture = old_card();
+    let song = fixture.path(&format!("{CARD}/Album/song"));
+    fs::hard_link(song, fixture.path("/data-link")).unwrap();
+    let (report, _, order) = card_with(&fixture, mine(&fixture), |_| Ok(()));
+    let song = format!("{CARD}/Album/song");
+    assert_eq!(reason(&report, &song), "other_names");
+    assert!(!has(&order, &song) && has(&order, CARD));
+}
+
+#[test]
+fn what_a_card_was_given_is_told_with_its_own_paths() {
+    let fixture = old_card();
+    symlink("elsewhere", fixture.path(&format!("{CARD}/link"))).unwrap();
+    let given = card(&fixture.root, CARD);
+    assert_eq!(given.state, State::Ready, "{given:?}");
+    let left: Vec<_> = given.left.iter().map(|l| (&*l.path, &*l.reason)).collect();
+    assert_eq!(left, [("/media/sd/link", "link")]);
+    let song = fs::metadata(fixture.path(&format!("{CARD}/Album/song"))).unwrap();
+    if mine(&fixture) == (0, 0) {
+        assert_eq!((given.given, given.others), (6, 0));
+        assert_eq!((song.uid(), song.gid()), (PLAYER, PLAYER));
+        assert_eq!(
+            (song.mode() & 0o7777, card(&fixture.root, CARD).given),
+            (0o600, 0)
+        );
+    } else {
+        eprintln!("not root: nothing on this card is root's");
+        assert_eq!((given.given, given.others), (0, 12));
+        assert_eq!(song.uid(), mine(&fixture).0);
+    }
 }

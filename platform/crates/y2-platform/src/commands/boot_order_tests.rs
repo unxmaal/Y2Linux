@@ -31,7 +31,7 @@ fn every_milestone_a_producer_reports_is_in_the_table() {
     use std::collections::BTreeSet;
     let layout = repository().join("../Y2Reborn/docs/ui/previews/v3/boot-layout.json");
     let Ok(layout) = std::fs::read_to_string(&layout) else {
-        eprintln!("skipped: Reborn boot layout not present");
+        y2p_core::needs::host(false, "Y2Reborn beside it");
         return;
     };
     let layout: serde_json::Value = serde_json::from_str(&layout).unwrap();

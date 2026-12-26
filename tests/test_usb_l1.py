@@ -77,7 +77,7 @@ int main(void) {
 enum { Y2_USB_STOPPED = 7 };
 struct y2_usb_live { int result; unsigned stage, irqs, events, configured; };
 struct musb { unsigned char *mregs; int lock; };
-static unsigned char mac[1024];
+static _Alignas(4) unsigned char mac[1024];
 static struct musb controller = {mac, 0}, *y2_musb = &controller;
 static struct y2_usb_live y2_live;
 static bool y2_usb_finished, y2_usb_detached, y2_usb_pm_held;

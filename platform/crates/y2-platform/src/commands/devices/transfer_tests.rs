@@ -226,7 +226,7 @@ fn verified_copy_does_not_change_with_old_upload_fd_and_never_overwrites() {
 fn uploads_publish_on_y2media_by_copy_across_filesystems_and_never_replace() {
     let fixture = fixture();
     let Some(elsewhere) = Elsewhere::new(&fixture) else {
-        eprintln!("skipped: no second filesystem on this host");
+        y2p_core::needs::host(false, "a second filesystem");
         return;
     };
     use_internal_media(&fixture, Some(&elsewhere.0));
@@ -423,7 +423,7 @@ fn an_upload_sent_again_after_a_damaged_one_can_be_committed() {
 fn a_song_whose_publish_lost_power_can_be_uploaded_again() {
     let fixture = fixture();
     let Some(elsewhere) = Elsewhere::new(&fixture) else {
-        eprintln!("skipped: no second filesystem on this host");
+        y2p_core::needs::host(false, "a second filesystem");
         return;
     };
     use_internal_media(&fixture, Some(&elsewhere.0));
@@ -518,7 +518,7 @@ fn a_linked_song_and_its_new_folders_are_the_players() {
 fn a_copied_song_is_the_players_and_folders_that_were_there_stay() {
     let fixture = fixture();
     let Some(elsewhere) = Elsewhere::new(&fixture) else {
-        eprintln!("skipped: no second filesystem on this host");
+        y2p_core::needs::host(false, "a second filesystem");
         return;
     };
     use_internal_media(&fixture, Some(&elsewhere.0));
@@ -550,7 +550,7 @@ fn a_song_or_folder_that_cannot_be_given_is_not_published() {
     }
     let fixture = fixture();
     let Some(elsewhere) = Elsewhere::new(&fixture) else {
-        eprintln!("skipped: no second filesystem on this host");
+        y2p_core::needs::host(false, "a second filesystem");
         return;
     };
     use_internal_media(&fixture, Some(&elsewhere.0));

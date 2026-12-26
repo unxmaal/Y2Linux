@@ -133,8 +133,10 @@ fn geometry(image: &Path) -> Geometry {
 
 #[test]
 fn fat32_unicode_long_names_hashes_and_read_only_dirty_check() {
-    if !tool("mkfs.fat") || !tool("fsck.fat") || !tool("mcopy") {
-        eprintln!("skipped: native FAT tools required");
+    if !crate::needs::host(
+        tool("mkfs.fat") && tool("fsck.fat") && tool("mcopy"),
+        "FAT tools",
+    ) {
         return;
     }
     let directory = Dir::new();
@@ -209,8 +211,7 @@ fn fat32_unicode_long_names_hashes_and_read_only_dirty_check() {
 fn fat_findings_windows_mounts_over_on_real_images() {
     // F12 (Reddit "needs repair", fine on the PC): what a card pulled while
     // mounted or relabelled on Windows looks like to the player's checker.
-    if !tool("mkfs.fat") || !tool("fsck.fat") {
-        eprintln!("skipped: native FAT tools required");
+    if !crate::needs::host(tool("mkfs.fat") && tool("fsck.fat"), "FAT tools") {
         return;
     }
     let directory = Dir::new();

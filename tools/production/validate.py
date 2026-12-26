@@ -268,6 +268,53 @@ def validate_boot_update(out, base=None):
     print('PASS production BOOTIMG-only manifest, stock geometry, unchanged root/data, module ABI contract, bounds and hashes')
     return m
 
+PLAYER_MARK = 'etc/y2linux/player-user'
+WITHOUT_ROOT = b'reborn-without-root 1'
+PIECE = 1 << 20
+
+def contains(file, text):
+    """Whether `text` is in the file, read in pieces: the player is tens of megabytes."""
+    end = b''
+    while piece := file.read(PIECE):
+        if text in end+piece:
+            return True
+        end = (end+piece)[-len(text)+1:]
+    return False
+
+def validate_player_user(tar, members, resolve):
+    """An image whose player has a user of its own (the mark) must be able to start it, and its apps."""
+    # Only the name counts, a dangling link too, as when the player starts.
+    if PLAYER_MARK not in members:
+        return
+    back = ', or remove buildroot/board/y2/production-overlay/'+PLAYER_MARK+' (the player is root again) and build again'
+    def entry(name):
+        try: return members[resolve(name)]
+        except ValueError: return None
+    def rows(name):
+        x = entry(name)
+        text = tar.extractfile(x).read().decode(errors='replace') if x and x.isfile() else ''
+        return [line.split(':') for line in text.splitlines()]
+    if 'usr/share/mogrix/app-key.pub' in members:
+        for name in ('usr/sbin/mogrix-appd', 'etc/init.d/S89mogrix-appd'):
+            x = entry(name)
+            require(x and x.isfile() and x.mode & 0o111,
+                    'no app would start: the image has /usr/share/mogrix/app-key.pub but no executable /'+name+
+                    '; add the launcher from mogrix'+back)
+    x = entry('usr/bin/reborn')
+    require(x and x.isfile() and contains(tar.extractfile(x), WITHOUT_ROOT),
+            'the player would show no picture: /usr/bin/reborn does not contain "'+WITHOUT_ROOT.decode()+
+            '"; build with a newer Y2Reborn'+back)
+    require(any(row[0] == 'reborn' and row[2:4] == ['991', '991'] for row in rows('etc/passwd')),
+            '/etc/passwd has no user reborn with user and group 991; add REBORN_USERS of reborn.mk'+back)
+    groups = {row[2] for row in rows('etc/group') if len(row) > 2}
+    missing = [n for n in ('991', '28', '29', '992', '993') if n not in groups]
+    require(not missing, '/etc/group has no group '+', '.join(missing)+'; add REBORN_USERS of reborn.mk'+back)
+    if 'data' in members:
+        x = entry('data')
+        # The image's files are root's (validate_rootfs), so what others may counts.
+        require(x and x.isdir() and x.mode & 0o001,
+                'user 991 cannot pass through /data; make it a folder with mode 755'+back)
+
 def validate_rootfs(out,build,m):
     with tarfile.open(build/'buildroot/images/rootfs.tar') as tar:
         members={x.name.removeprefix('./').rstrip('/'):x for x in tar.getmembers()}
@@ -303,6 +350,7 @@ def validate_rootfs(out,build,m):
             require((x.uid,x.gid)==expected,'rootfs ownership '+name)
         require(read('etc/y2linux/layout-version')==b'1\n','root layout marker')
         require(read('etc/y2linux/platform-contract')==b'y2-platform-v1\n','root platform contract')
+        validate_player_user(tar,members,resolve)
         connectivity=m.get('installation_profile')=='system-update'
         expected_id = ('Y2LINUX-M5-CONNECTIVITY-'+m['rootfs_version'].rsplit('.',1)[-1].zfill(2)+'\n').encode() if connectivity else b'Y2LINUX-STORAGE-04\n'
         if '-gpu.' in m['rootfs_version']:

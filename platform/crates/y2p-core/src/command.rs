@@ -12,7 +12,10 @@ use serde::Deserialize;
 use std::{
     env, fs,
     io::{Read, Write},
-    os::unix::process::CommandExt,
+    os::{
+        fd::{AsRawFd, BorrowedFd},
+        unix::process::CommandExt,
+    },
     process::{Command, Stdio},
     sync::mpsc,
     thread,
@@ -26,6 +29,25 @@ pub struct Outcome {
     /// `command_failed` (or a fixture's own reason).
     pub reason: Option<String>,
     pub output: Option<String>,
+}
+
+/// A killed command that may still be under way in the kernel.
+pub trait Living: Send {
+    fn gone(&mut self) -> bool;
+}
+
+impl Living for std::process::Child {
+    fn gone(&mut self) -> bool {
+        matches!(self.try_wait(), Ok(Some(_)))
+    }
+}
+
+/// How a command that writes to a card ended.
+pub struct Written {
+    pub outcome: Outcome,
+    pub exit: Option<i32>,
+    /// It was killed and has not ended yet.
+    pub living: Option<Box<dyn Living>>,
 }
 
 /// `common.command` defaults: 1 s, 64 KiB, no output on failure.
@@ -53,6 +75,30 @@ pub fn run_status(root: &Root, argv: &[&str], timeout: f64) -> (Outcome, Option<
     root.runner().run_status(argv, timeout)
 }
 
+/// `run_with` with the exit status.
+pub fn run_status_with(
+    root: &Root,
+    argv: &[&str],
+    timeout: f64,
+    limit: usize,
+    failure_output: bool,
+) -> (Outcome, Option<i32>) {
+    let runner = root.runner();
+    runner.run_status_with(argv, timeout, limit, failure_output)
+}
+
+/// `run_status_with` for a command that writes: it inherits the locked `hold`, so that the lock
+/// lasts until it is gone, whatever becomes of its caller.
+pub fn run_writer(
+    root: &Root,
+    argv: &[&str],
+    timeout: f64,
+    limit: usize,
+    hold: BorrowedFd<'_>,
+) -> Written {
+    root.runner().run_writer(argv, timeout, limit, hold)
+}
+
 /// Who answers a root's subprocess requests.
 pub trait Runner: Send + Sync {
     /// One request: `argv` with its deadline, output bounded by `limit`, the output kept on a
@@ -61,9 +107,36 @@ pub trait Runner: Send + Sync {
 
     /// `run` with the exit status of a command that ended by itself, where the runner knows it.
     fn run_status(&self, argv: &[&str], timeout: f64) -> (Outcome, Option<i32>) {
-        let outcome = self.run(argv, timeout, LIMIT, false);
+        self.run_status_with(argv, timeout, LIMIT, false)
+    }
+
+    /// `run_status` with the output of `run`.
+    fn run_status_with(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        failure_output: bool,
+    ) -> (Outcome, Option<i32>) {
+        let outcome = self.run(argv, timeout, limit, failure_output);
         let status = outcome.ok.then_some(0);
         (outcome, status)
+    }
+
+    /// See the function `run_writer`.
+    fn run_writer(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        _hold: BorrowedFd<'_>,
+    ) -> Written {
+        let (outcome, exit) = self.run_status_with(argv, timeout, limit, true);
+        Written {
+            outcome,
+            exit,
+            living: None,
+        }
     }
 
     /// The requests made so far (argv, timeout), for a runner that records them.
@@ -80,8 +153,24 @@ impl Runner for Processes {
         real(argv, timeout, limit, failure_output, None)
     }
 
-    fn run_status(&self, argv: &[&str], timeout: f64) -> (Outcome, Option<i32>) {
-        real_status(argv, timeout, LIMIT, false, None)
+    fn run_status_with(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        failure_output: bool,
+    ) -> (Outcome, Option<i32>) {
+        real_status(argv, timeout, limit, failure_output, None)
+    }
+
+    fn run_writer(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        hold: BorrowedFd<'_>,
+    ) -> Written {
+        real_child(argv, timeout, limit, true, Some(hold.as_raw_fd()))
     }
 }
 
@@ -245,14 +334,27 @@ fn real_status(
     failure_output: bool,
     keep_fd: Option<libc::c_int>,
 ) -> (Outcome, Option<i32>) {
-    let unavailable = (
-        Outcome {
+    let written = real_child(argv, timeout, limit, failure_output, keep_fd);
+    (written.outcome, written.exit)
+}
+
+/// `real_status`, and the child when it outlives its kill.
+fn real_child(
+    argv: &[&str],
+    timeout: f64,
+    limit: usize,
+    failure_output: bool,
+    keep_fd: Option<libc::c_int>,
+) -> Written {
+    let unavailable = Written {
+        outcome: Outcome {
             ok: false,
             reason: Some("command_unavailable".into()),
             output: None,
         },
-        None,
-    );
+        exit: None,
+        living: None,
+    };
     let Some((program, args)) = argv.split_first() else {
         return unavailable;
     };
@@ -342,10 +444,11 @@ fn real_status(
         kill_tree(pid);
         // As Python's 50 ms wait: a child stuck in D state is left behind.
         let until = Instant::now() + Duration::from_millis(50);
-        while Instant::now() < until && !matches!(child.try_wait(), Ok(Some(_))) {
+        while Instant::now() < until && !child.gone() {
             thread::sleep(Duration::from_millis(1));
         }
     }
+    let living = failure.is_some() && !child.gone();
     let ok = failure.is_none() && status.is_some_and(|s| s.success());
     let text = String::from_utf8_lossy(&output);
     let outcome = Outcome {
@@ -358,7 +461,11 @@ fn real_status(
         output: (ok || failure_output).then(|| crate::root::python_strip(&text).to_owned()),
     };
     let exit = status.filter(|_| failure.is_none()).and_then(|s| s.code());
-    (outcome, exit)
+    Written {
+        outcome,
+        exit,
+        living: living.then(|| Box::new(child) as Box<dyn Living>),
+    }
 }
 
 /// Every process below `pid`, also those that started their own session (`common.descendants`).
@@ -420,6 +527,10 @@ pub fn kill_tree(pid: libc::pid_t) {
 }
 
 #[cfg(test)]
+#[path = "command_writer_tests.rs"]
+mod command_writer_tests;
+
+#[cfg(test)]
 #[path = "command_timeout_tests.rs"]
 mod command_timeout_tests;
 
@@ -440,6 +551,9 @@ mod tests {
             let (outcome, exit) = run_status(&root, &["/bin/sh", "-c", script], timeout);
             assert_eq!((outcome.ok, exit), (status == Some(0), status), "{script}");
         }
+        let script = ["/bin/sh", "-c", "echo out; exit 4"];
+        let (outcome, exit) = run_status_with(&root, &script, 2.0, LIMIT, true);
+        assert_eq!((outcome.output.as_deref(), exit), (Some("out"), Some(4)));
     }
 
     #[test]
