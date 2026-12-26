@@ -157,7 +157,7 @@
      "thresholds_enabled": true,
      "voltage_uv": 3850000
     },
-    "mode": "0o600",
+    "mode": "0o640",
     "type": "file"
    },
    "/run/y2/power.lock": {

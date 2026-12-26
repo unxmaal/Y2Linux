@@ -11,7 +11,7 @@ radio steps, the kernel's own recovery). Why and how it was planned:
 |---|---|---|
 | Arbiter (main thread) | `platform/crates/y2-radiod/src/arbiter.rs` | Wi-Fi power (per-device rfkill, never the type, F37), the wake order (Wi-Fi waits up to 12 s for the headset connected before the sleep), the codec ceiling while Wi-Fi is on (`/run/y2/bt-codec-ceiling`), Wi-Fi power save following Bluetooth streaming, the published state |
 | Bluetooth controller (one thread) | `src/bt/` | BlueZ and BlueALSA over the system D-Bus; every long call asynchronous with its own deadline |
-| Socket server | `src/server.rs` | `/run/y2/radiod.sock`, root only, one JSON object per line (`y2p_contract::radiod`) |
+| Socket server | `src/server.rs` | `/run/y2/radiod.sock`, for root and the player's user (991), one JSON object per line (`y2p_contract::radiod`); sleep, wake and restart requests are root's |
 | `y2-radiod ctl` | `src/ctl.rs` | what `y2-radio` (boot, sleep, shutdown) asks; without the daemon it switches the radios directly |
 
 ## Contract

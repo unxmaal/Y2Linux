@@ -1,24 +1,134 @@
 #!/bin/sh
-# Reborn starts last. The platform, system bus and (when enabled) the radios are
-# up first, so its first frame is a complete system; the early splash shows each
-# of those steps as a boot milestone and hands off when Reborn is ready.
+# Reborn starts last, once the platform and the system bus are up; the radios may
+# still be starting. The early splash shows each step as a boot milestone and
+# hands off when Reborn is ready.
+#
+# Before each start the player's files are given back to it. With a user of its own the
+# player does not start when that failed; the supervisor then shows why.
+OWN=/run/y2/player
+MUSIC=/run/y2-live/music-owner.json
+note() { echo "Y2: reborn: $*" >>/dev/kmsg || :; } 2>/dev/null
+now() { read -r up _ </proc/uptime; up=${up%.*}; }
+# A stop takes the file away and a later start puts its own number in: then this one ends.
+wanted() {
+    [ -n "$starting" ] || return 0
+    owner=
+    { read -r owner <"$OWN/starting"; } 2>/dev/null
+    [ "$owner" = "$$" ]
+}
+# By the program itself: neither its supervisor nor a process that only names it.
+player_runs() {
+    ls -l /proc/[0-9]*/exe 2>/dev/null | grep -Eq ' -> /usr/bin/reborn( \(deleted\))?$'
+}
+wait_for_old_player() {
+    now; end=$((up + 10))
+    while player_runs; do
+        wanted || exit 0
+        now
+        [ "$up" -lt "$end" ] || { note 'the old player is still there'; return 1; }
+        sleep 0.1
+    done
+}
+# It ends itself after 20 s. One that does not is killed and never waited for.
+repair() {
+    /usr/sbin/y2-platform data-owner repair player >/dev/null 2>&1 &
+    job=$!
+    now; end=$((up + 25))
+    while kill -0 "$job" 2>/dev/null; do
+        wanted || { kill -KILL "$job" 2>/dev/null; exit 0; }
+        now
+        [ "$up" -lt "$end" ] || {
+            kill -KILL "$job" 2>/dev/null
+            note 'the repair of the files hangs'
+            return 1
+        }
+        sleep 0.05
+    done
+    wait "$job" || { note "the repair of the files failed ($?)"; return 1; }
+}
+# The music goes on beside the player, and a stop ends it. When it ends without a result the
+# state says so, or the player would wait for it.
+repair_music() {
+    rm -f "$MUSIC"
+    (
+        /usr/sbin/y2-platform data-owner repair music --wait &
+        job=$!
+        echo "$job" >"$OWN/music.$$"
+        # A stop from before that line did not find it.
+        wanted || kill "$job"
+        wait "$job" || /usr/sbin/y2-platform data-owner give-up music
+        rm -f "$OWN/music.$$"
+    ) </dev/null >/dev/null 2>&1 &
+}
+# The player scans early: before the repair has begun it would note the songs as unreadable.
+wait_for_music() {
+    tries=20
+    while [ ! -e "$MUSIC" ] && [ "$tries" -gt 0 ]; do
+        wanted || exit 0
+        sleep 0.1
+        tries=$((tries - 1))
+    done
+}
+# From inside: neither a link nor one the old player puts there meanwhile is followed.
+folder() (
+    mkdir -p "$1" && cd -P "$1" && [ "$(pwd -P)" = "$1" ] || exit 1
+    chmod 700 . || :
+)
 case "$1" in
  start)
     [ ! -e /data/system/platform/maintenance-pending ] || exit 1
     mountpoint -q /data || exit 1
     [ "$(cat /data/.y2data-schema 2>/dev/null)" = 1 ] || exit 1
     umask 077
-    [ ! -L /data/reborn ] || exit 1
-    for dir in /data/reborn /data/reborn/state /data/reborn/cache /data/reborn/logs /data/reborn/diagnostics /run/reborn; do
-        [ ! -L "$dir" ] || exit 1
-        mkdir -p "$dir" || exit 1
-        chmod 700 "$dir"
+    folder "$OWN" || exit 1
+    starting=
+    # In a subshell: a failed redirection must not end the script.
+    ( echo "$$" >"$OWN/starting" ) 2>/dev/null && starting=1
+    rm -f "$OWN/start-refused"
+    read -r began _ </proc/uptime
+    ready=1
+    wait_for_old_player || ready=
+    broken=none
+    for dir in /data/reborn /data/reborn/state /data/reborn/cache /data/reborn/logs \
+            /data/reborn/diagnostics /run/reborn; do
+        case "$dir" in "$broken"/*) continue;; esac
+        folder "$dir" && continue
+        # As root the player would still write there: no start at all.
+        [ -e /etc/y2linux/player-user ] || exit 1
+        [ "$broken" != none ] || note "$dir is no folder of the player"
+        broken=$dir
+        ready=
     done
+    # Reborn also starts without this one: the supervisor then keeps no log.
+    [ -L /data/logs ] || [ -L /data/logs/player ] || ! mkdir -p /data/logs/player ||
+        chmod 700 /data/logs/player
+    # The player makes its control socket here.
+    [ "$broken" = /run/reborn ] || chown 991:991 /run/reborn ||
+        note 'the run folder stays with root'
+    [ -z "$ready" ] || repair || ready=
+    read -r ended _ </proc/uptime
+    ( printf '{"script":"data-owner","start_s":%s,"end_s":%s}\n' "$began" "$ended" \
+        >>/run/y2/boot-trace.jsonl ) 2>/dev/null
+    # As root the player can read everything all the same.
+    if [ -z "$ready" ] && [ -e /etc/y2linux/player-user ]; then
+        ( : >"$OWN/start-refused" ) 2>/dev/null || note 'the refusal cannot be noted'
+    fi
+    [ ! -e /etc/y2linux/player-user ] || repair_music
     [ ! -x /usr/libexec/y2/boot-gate ] || /usr/libexec/y2/boot-gate || :
-    start-stop-daemon -S -b -m -p /run/reborn/supervisor.pid -x /usr/libexec/reborn-supervise
+    [ ! -e /etc/y2linux/player-user ] || wait_for_music
+    wanted || exit 0
+    start-stop-daemon -S -b -m -p "$OWN/supervisor.pid" -x /usr/libexec/reborn-supervise
+    status=$?
+    # Stopped just now: its pid file may be a moment behind.
+    wanted || { sleep 1; "$0" stop; }
+    exit "$status"
     ;;
  stop)
-    start-stop-daemon -K -p /run/reborn/supervisor.pid 2>/dev/null || :
+    rm -f "$OWN/starting"
+    for job in "$OWN/music."*; do
+        { read -r job <"$job" && kill "$job"; } 2>/dev/null || :
+    done
+    start-stop-daemon -K -p "$OWN/supervisor.pid" 2>/dev/null || :
     ;;
  restart) "$0" stop; sleep 2; "$0" start;;
  *) exit 2;;

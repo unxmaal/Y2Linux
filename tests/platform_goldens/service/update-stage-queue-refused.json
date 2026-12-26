@@ -121,7 +121,7 @@
      "seconds_left": null,
      "speed_bytes_per_s": null
     },
-    "mode": "0o644",
+    "mode": "0o640",
     "type": "file"
    }
   },

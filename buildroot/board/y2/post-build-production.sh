@@ -31,7 +31,7 @@ fi
 cp "$Y2_ARTIFACT_DIR/versions.json" "$target/etc/y2linux/versions.json"
 git -C "$project" show -s --format=%ct HEAD > "$target/etc/y2linux/build-epoch"
 rm -f "$target/etc/resolv.conf"
-ln -s /run/y2/resolv.conf "$target/etc/resolv.conf"
+ln -s /run/resolv/resolv.conf "$target/etc/resolv.conf"
 # Data is already identity-checked and mounted before switch_root. Generate
 # per-device seeds there; never ship a seed shared by multiple devices.
 mkdir -p "$target/etc/default"

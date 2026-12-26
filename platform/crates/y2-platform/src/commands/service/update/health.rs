@@ -197,6 +197,29 @@ impl ApplicationReady {
     }
 }
 
+/// How long after the start a radio may still be coming up.
+const RADIO_START_S: f64 = 45.0;
+
+/// Whether a radio the owner has on is still starting. Until then the boot is not confirmed: no
+/// `application_ready` (power features, sleep) and no update acknowledgement.
+pub(crate) fn radios_starting(root: &Root) -> bool {
+    let enabled = |radio: &str| root.integer(&format!("/data/{radio}/enabled")) == Some(1);
+    let there = |name: &str| root.path(name).exists();
+    let (wifi, bluetooth) = (enabled("network"), enabled("bluetooth"));
+    let service = root
+        .integer("/run/y2/connectivity.pid")
+        .is_some_and(y2p_core::sys::alive);
+    if !(wifi || bluetooth) || !service || root.clock().monotonic() >= RADIO_START_S {
+        return false;
+    }
+    let active = root
+        .read("/sys/devices/platform/18070000.connectivity/status")
+        .is_some_and(|status| status.starts_with("activated=1"));
+    let wifi_up = there("/run/wpa_supplicant/global") && there("/sys/class/net/wlan0");
+    let bluetooth_up = there("/sys/class/bluetooth/hci0") && there("/run/y2/bluealsa.pid");
+    !active || (wifi && !wifi_up) || (bluetooth && !bluetooth_up)
+}
+
 /// /run/y2/update-health.json: the boot the health check started in, and when it gives up.
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -246,6 +269,9 @@ pub(super) fn health_ack(root: &Root) -> Result<Value> {
     let ready = ApplicationReady::read(root);
     if !ready.drawn(root) {
         return Ok(json!({"state": "PendingHealth", "reason": "application_first_frame_missing"}));
+    }
+    if radios_starting(root) {
+        return Ok(json!({"state": "PendingHealth", "reason": "radios_starting"}));
     }
     let Some(pid) = ready.pid() else {
         return Ok(json!({"state": "PendingHealth", "reason": "application_pid_missing"}));

@@ -23,6 +23,7 @@
 #define RESERVE_BYTES (96ULL * 1024 * 1024)
 #define RESERVE_INODES 128
 #define MAX_ROOTS 4
+#define PLAYER 991 /* the player's user and group */
 static struct { char *path; int fd; } roots[MAX_ROOTS] = {{NULL, -1}, {NULL, -1}, {NULL, -1}, {NULL, -1}};
 #define EXPECT_PATH "/run/y2/mtp-expect.txt"
 #define ROOTS_PATH "/run/y2/mtp-roots.json"
@@ -235,12 +236,30 @@ int y2_remove(const char *path)
     if (!result) event(0, 0, 1);
     free(name); close(fd); return result;
 }
+/* What is new is the player's. FAT and exFAT store no owner (EPERM), a namespace may not know the
+ * player (EINVAL): the file is as good without. */
+static int own(int fd)
+{
+    return fchown(fd, PLAYER, PLAYER) && errno != EPERM && errno != EINVAL ? -1 : 0;
+}
+static int own_folder(int parent_fd, const char *name)
+{
+    int fd = beneath(parent_fd, name, O_RDONLY|O_DIRECTORY, 0);
+    if (fd < 0) return -1;
+    int result = own(fd), error = errno;
+    close(fd); errno = error; return result;
+}
 int y2_mkdir(const char *path, mode_t mode)
 {
     char *name;
     int fd = parent(path, &name);
     if (fd < 0) return -1;
     int result = mkdirat(fd, name, mode);
+    if (!result && own_folder(fd, name)) {
+        int error = errno;
+        unlinkat(fd, name, AT_REMOVEDIR);
+        errno = error; result = -1;
+    }
     if (!result) result = fsync(fd);
     if (!result) event(0, 0, 1);
     free(name); close(fd); return result;
@@ -282,7 +301,7 @@ struct y2_upload *y2_upload_begin(const char *path, uint64_t size)
     if (!fstatat64(u->parent, u->name, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) { errno = EEXIST; goto fail; }
     snprintf(u->temporary, sizeof u->temporary, ".y2-mtp-%ld-%llu.part", (long)getpid(), (unsigned long long)++serial);
     u->fd = openat(u->parent, u->temporary, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600);
-    if (u->fd < 0) goto fail;
+    if (u->fd < 0 || own(u->fd)) goto fail;
     event(1, 0, 0);
     return u;
 fail:

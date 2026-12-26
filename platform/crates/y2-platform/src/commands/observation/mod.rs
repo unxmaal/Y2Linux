@@ -166,8 +166,8 @@ struct StatusOptions {
     interval: f64,
 }
 
-/// The pid in /run/reborn/<name>.pid while its executable is still `expected` (not a reused pid),
-/// with its start time.
+/// The pid in /run/y2/player/<name>.pid while its executable is still `expected` (not a reused
+/// pid), with its start time.
 pub fn process_identity(root: &Root, name: &str, expected: &str) -> Option<(i64, i64)> {
     y2p_core::power_identity::process_identity(root, name, expected).map(|p| (p.pid, p.start_ticks))
 }

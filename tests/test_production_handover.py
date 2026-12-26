@@ -33,6 +33,7 @@ class Handover(unittest.TestCase):
             (p/'boot-modules/fixture/kernel').mkdir(parents=True)
             (p/'boot-modules/fixture/kernel/g_ncm.ko').write_bytes(b'NCM fixture')
             (p/'boot-modules/fixture/modules.dep').write_text('kernel/g_ncm.ko: kernel/usb_f_ncm.ko\n')
+            if failure=='modules': (p/'run/y2').mkdir();(p/'run/y2/modules').write_text('')
             (p/'newdata/updates').mkdir()
             if failure.startswith('update-') or cmdline.endswith('y2.recovery=1'):
                 (p/'newdata/updates/state.json').write_text('{"schema":2,"state":"PendingHealth"}')
@@ -100,7 +101,7 @@ exit 0
                        str(ROOT/'.cache/environment/bin/busybox'),'sh']
             result=subprocess.run(shell+['-c',script],env=os.environ|{'LEDGER':str(ledger),'FAILURE':failure},
                                   text=True,capture_output=True,timeout=60)
-            self.assertEqual((p/'run/y2/modules/fixture/kernel/g_ncm.ko').read_bytes(), b'NCM fixture')
+            if failure!='modules': self.assertEqual((p/'run/y2/modules/fixture/kernel/g_ncm.ko').read_bytes(), b'NCM fixture')
             events=ledger.read_text().replace(str(p),'')
             log=(p/'dev/kmsg').read_text() if (p/'dev/kmsg').exists() else ''
             self.panic=(p/'proc/sys/kernel/panic').read_text()
@@ -133,6 +134,13 @@ exit 0
                 self.assertNotIn('switch_root ',events)
                 self.assertNotIn('mount -t ext4 -o rw ',events)
                 if failure == 'boot-metadata': self.assertNotIn('mount -t ext4',events)
+
+    def test_modules_that_cannot_be_copied_end_in_rescue(self):
+        result,events,_=self.exercise('modules')
+        self.assertEqual(result.returncode,99,result.stderr)
+        self.assertIn('RESCUE kernel modules not copied',events)
+        self.assertIn('y2-offline-charge',events)
+        self.assertNotIn('mount -t ext4',events)
 
     def test_unfinished_update_is_decided_before_the_root_is_trusted(self):
         # OTA-35: the rescue never installs; it lets a new system start, routes

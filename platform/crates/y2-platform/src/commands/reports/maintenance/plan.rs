@@ -3,16 +3,24 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
     atomic_json, data_volume, inspect, open_data, os, private_directory, sha256_hex, uuid4, volume,
-    Failure, Plan, PlanTarget, Requirements, Root, LASTFM, SCOPES, SETTINGS,
+    Failure, Plan, PlanTarget, Requirements, Root, COPIES, LASTFM, SCOPES, SESSION_COPY, SETTINGS,
 };
 use crate::commands::service::update::JournalState;
 use serde::Serialize;
 use std::io::Read;
 
-fn services(scope: &str) -> Vec<String> {
+/// The app launcher is on images with apps only; a full reset deletes what it installs.
+fn has_launcher(root: &Root, scope: &str) -> bool {
+    scope == "full-user" && root.path("/etc/init.d/S89mogrix-appd").exists()
+}
+
+fn services(root: &Root, scope: &str) -> Vec<String> {
     let mut value = vec!["S90reborn", "S42y2-readiness"];
     if matches!(scope, "network" | "bluetooth-bonds" | "full-user") {
         value.extend(["S41y2-connectivity", "S40bluetoothd"]);
+    }
+    if has_launcher(root, scope) {
+        value.push("S89mogrix-appd");
     }
     value.into_iter().map(str::to_owned).collect()
 }
@@ -43,6 +51,9 @@ pub(super) fn busy(root: &Root, scope: &str) -> Result<Vec<u64>, Failure> {
             "bluetoothd",
             "y2-radiod",
         ]);
+    }
+    if has_launcher(root, scope) {
+        needles.push("mogrix-appd");
     }
     let proc = root.path("/proc");
     // pathlib's glob('[0-9]*/cmdline') in scandir order.
@@ -120,7 +131,12 @@ fn child_paths(root: &Root, relative: &str) -> Result<Vec<String>, Failure> {
 fn paths(root: &Root, scope: &str) -> Result<Vec<String>, Failure> {
     let own = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     Ok(match scope {
-        "settings" => own(&[SETTINGS, LASTFM[0], LASTFM[1]]),
+        "settings" => {
+            let mut v = own(&[SETTINGS, LASTFM[0], LASTFM[1]]);
+            let copies = child_paths(root, COPIES)?;
+            v.extend(copies.into_iter().filter(|p| p.starts_with(SESSION_COPY)));
+            v
+        }
         "network" => own(&["network"]),
         "bluetooth-bonds" => {
             let mut v = own(&["bluetooth/preferred-audio"]);
@@ -197,7 +213,7 @@ pub(super) fn plan(root: &Root, scope: Option<&str>) -> Result<Planned, Failure>
     }
     let live = busy(root, scope)?;
     let requirements = Requirements {
-        stop_services: services(scope),
+        stop_services: services(root, scope),
         restart: "owner reboot after completion".into(),
         preserved: [
             "SSH identity",

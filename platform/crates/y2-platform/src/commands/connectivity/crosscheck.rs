@@ -120,10 +120,14 @@ fn make_tree(scratch: &Path, side: &str, files: &[(&str, String)]) -> PathBuf {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, text).unwrap();
     }
-    for private in ["run/y2", "data/system", "data/system/platform"] {
-        let path = root.join(private);
+    for (folder, mode) in [
+        ("run/y2", 0o710),
+        ("data/system", 0o700),
+        ("data/system/platform", 0o700),
+    ] {
+        let path = root.join(folder);
         fs::create_dir_all(&path).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
     }
     root
 }

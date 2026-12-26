@@ -1,0 +1,136 @@
+"""platform-supervise: the services it runs, on a copy of the script with stand-in programs."""
+# SPDX-License-Identifier: GPL-2.0-only
+import json
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+SCRIPT = (Path(__file__).resolve().parent.parent
+          / "buildroot/board/y2/production-overlay/usr/libexec/y2/platform-supervise")
+
+
+class Supervise(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        for name in ("sbin", "run", "bin"):
+            (self.root / name).mkdir()
+        text = SCRIPT.read_text()
+        for old, new in (("/usr/sbin/", f"{self.root}/sbin/"), ("/run/y2/", f"{self.root}/run/"),
+                         ("sleep $((", f"{self.root}/bin/sleep $((")):
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        self.script = self.root / "platform-supervise"
+        self.script.write_text(text)
+        # The back-off only records its length.
+        self.program("bin/sleep", f'echo "$1" >>{self.root}/sleeps')
+
+    def program(self, name, body):
+        path = self.root / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    def service(self, name, end="exec sleep 30"):
+        """A stand-in that records its arguments, NUL after each, one line for each start."""
+        self.program(f"sbin/{name}", f"{{ for a; do printf '%s\\0' \"$a\"; done; echo; }}"
+                     f" >>{self.root}/{name}.calls\necho out; echo err >&2\n{end}")
+
+    def calls(self, name):
+        path = self.root / f"{name}.calls"
+        return path.read_bytes() if path.exists() else b""
+
+    def start(self, *pair):
+        process = subprocess.Popen(["/bin/sh", str(self.script), *pair], start_new_session=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.end_group, process)
+        return process
+
+    @staticmethod
+    def end_group(process):
+        # The supervisor leads its own group, so its children go with it.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=10)
+
+    def wait_for(self, done, process):
+        deadline = time.monotonic() + 10
+        while not done():
+            if process.poll() is not None:
+                self.fail(f"the supervisor ended with exit code {process.returncode}")
+            self.assertLess(time.monotonic(), deadline, "timed out")
+            time.sleep(0.01)
+
+    def running(self, name, process):
+        """The pid in the service's pid file, once the stand-in has written its output."""
+        pid, log = self.root / f"run/{name}.pid", self.root / f"run/{name}-last.log"
+        self.wait_for(lambda: pid.exists() and pid.read_text().endswith("\n")
+                      and log.exists() and log.read_text() == "out\nerr\n", process)
+        return int(pid.read_text())
+
+    @staticmethod
+    def alive(pid):
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        except FileNotFoundError:
+            return False
+
+    def test_apps_starts_the_launcher_without_arguments(self):
+        self.service("mogrix-appd")
+        self.service("y2-platform")
+        process = self.start("apps", "mogrix-appd")
+        self.running("apps", process)
+        self.assertEqual(self.calls("mogrix-appd"), b"\n")
+        self.assertEqual(self.calls("y2-platform"), b"")
+
+    def test_it_is_started_again_after_a_crash(self):
+        self.service("mogrix-appd", "exit 7")
+        process = self.start("apps", "mogrix-appd")
+        self.assertEqual(process.wait(timeout=10), 1, "exit code")
+        self.assertEqual(self.calls("mogrix-appd"), b"\n" * 5)
+        self.assertEqual((self.root / "sleeps").read_text().split(), ["2", "4", "6", "8", "10"])
+        self.assertEqual(json.loads((self.root / "run/apps-supervisor.json").read_text()),
+                         {"state": "Failed", "reason": "restart_budget_exhausted", "exits": 5})
+
+    def test_stop_ends_it(self):
+        self.service("mogrix-appd")
+        process = self.start("apps", "mogrix-appd")
+        child = self.running("apps", process)
+        self.assertTrue(self.alive(child))
+        process.terminate()
+        self.assertEqual(process.wait(timeout=10), 0)
+        deadline = time.monotonic() + 10
+        while self.alive(child):
+            self.assertLess(time.monotonic(), deadline, "the launcher is still running")
+            time.sleep(0.01)
+        self.assertEqual(self.calls("mogrix-appd"), b"\n")
+
+    def test_an_unknown_pair_is_refused(self):
+        self.service("mogrix-appd")
+        self.service("y2-platform")
+        for pair in (("apps", "service-daemon"), ("power", "mogrix-appd"), ("other", "other")):
+            process = self.start(*pair)
+            self.assertEqual(process.wait(timeout=10), 2, pair)
+        self.assertEqual(self.calls("mogrix-appd") + self.calls("y2-platform"), b"")
+
+    def test_the_three_services_start_as_before(self):
+        for name, command in (("power", "power-daemon"), ("readiness", "service-daemon"),
+                              ("ssh", "ssh-daemon")):
+            with self.subTest(name):
+                self.service("y2-platform")
+                (self.root / "y2-platform.calls").unlink(missing_ok=True)
+                process = self.start(name, command)
+                self.running(name, process)
+                self.assertEqual(self.calls("y2-platform"), command.encode() + b"\0\n")
+                process.terminate()
+                self.assertEqual(process.wait(timeout=10), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

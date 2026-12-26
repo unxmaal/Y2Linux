@@ -10,6 +10,7 @@ pub mod digest;
 pub mod hci;
 pub mod json;
 pub mod lenient;
+pub mod live;
 pub mod lock;
 pub mod mounts;
 pub mod observation_support;

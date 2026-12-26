@@ -408,3 +408,29 @@ fn application_ready_is_recorded_once_reborn_drew_and_the_journal_waits() {
     assert!(application_drawn(&fixture.root));
     assert_eq!(stage_calls(&fixture), 1);
 }
+
+#[test]
+fn application_ready_waits_for_the_enabled_radios() {
+    let clock = std::sync::Arc::new(y2p_core::clock::Manual::at(12_000_000_000, 0));
+    let fixture = fixture().with_answers(Vec::new()).with_clock(clock.clone());
+    fixture
+        .put_json(
+            "/run/y2/application-ready.json",
+            &json!({"boot_id": "boot-a", "first_frame": true}),
+        )
+        .put_json(
+            "/data/system/platform/boot.json",
+            &json!({"boot_id": "boot-a", "last_stage": "services_started"}),
+        )
+        .put("/data/bluetooth/enabled", "1\n")
+        .put(
+            "/run/y2/connectivity.pid",
+            &format!("{}\n", std::process::id()),
+        );
+    // The stage arms the power features and lets a sleep enter: not while the chip calibrates.
+    assert!(!application_drawn(&fixture.root));
+    assert!(fixture.calls().is_empty(), "{:?}", fixture.calls());
+    clock.advance(33_000_000_000);
+    assert!(!application_drawn(&fixture.root));
+    assert_eq!(fixture.calls().len(), 1, "a radio that never comes up");
+}

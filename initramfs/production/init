@@ -55,12 +55,12 @@ y2_stage initramfs
 mount -t debugfs debugfs /sys/kernel/debug
 [ -e /dev/y2diag ] || mknod -m 600 /dev/y2diag c 120 0
 # BOOTIMG owns every loadable module. Carry them into the real system in RAM.
-release=$(uname -r)
+release=$(uname -r) modules_missing=
 mkdir -p "/run/y2/modules/$release/kernel"
 cp /display.ko "/run/y2/modules/$release/kernel/mediatek-drm.ko"
 printf '%s\n' 'kernel/mediatek-drm.ko:' > "/run/y2/modules/$release/modules.dep"
 if [ -d /boot-modules ]; then
-    cp -a /boot-modules/. /run/y2/modules/ || exit 1
+    cp -a /boot-modules/. /run/y2/modules/ || modules_missing=1
 fi
 # Suppress only panel text before fbcon attaches. This does not lower printk
 # verbosity and never starts a splash owner during the charging-only path.
@@ -149,6 +149,7 @@ esac
 # This process stays in the RAM rescue environment for a charger-triggered
 # boot. It cannot reach root/data discovery until intentional normal power-on.
 /sbin/y2-offline-charge || rescue 'offline charging decision failed'
+[ -z "$modules_missing" ] || rescue 'kernel modules not copied'
 if [ -x /sbin/reborn-splash ]; then /sbin/reborn-splash --start || :; fi
 echo 1 > /sys/firmware/y2_boot/normal_boot || rescue 'normal peripheral handover failed'
 # Rescue charging uses the lowest OPP; the normal platform adapts to load.

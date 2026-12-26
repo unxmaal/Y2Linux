@@ -3,10 +3,12 @@
 # Startup stderr is bounded by replacement; JSONL and panic evidence live on Y2DATA.
 #
 # An exhausted budget used to leave whatever the DRM last close restored (the
-# stale fbdev buffer) lit until the battery ran out (#49). Now the splash shows
-# "Couldn't Start", and Reborn gets a new budget when the SD card is inserted
+# stale fbdev buffer) lit until the battery ran out (#49). Now a screen says
+# "Couldn't Start" and why, and Reborn gets a new budget when the SD card is inserted
 # or removed: a file on it can be what Reborn fails on. After ten minutes the
 # light goes out; on battery the player powers off instead of draining.
+#
+# When S90reborn refused the start, the same screen says so, and a card change repairs first.
 #
 # The screen also saves an error report (once a boot) onto Internal Storage, or
 # the SD card: it carries startup-last.jsonl, the only record of why Reborn
@@ -15,14 +17,45 @@ set -u
 umask 077
 child=
 screen=
+text_screen=
+saver=
 napper=
-LOG=/data/reborn/logs/supervisor-last.json
+result=0
+attempt=0
+# Root's own folders: never the player's, where a link would let it have any file emptied.
+RUN=/run/y2/player
+LOGS=/data/logs/player
+LOG=$LOGS/supervisor-last.json
+startup=/dev/null
+# A copy for the player that is still being written.
+new=
 LIGHT=/sys/class/backlight/y2-backlight/bl_power
+# Make folder $1; a link or file of that name is left alone.
+own() { [ ! -L "${1%/*}" ] && [ ! -L "$1" ] && mkdir -p "$1" && chmod 700 "$1"; } 2>/dev/null
+# Make file $1 new, with printf's words. In a subshell: a failed `>` can end the script.
+record() {
+    into=$1
+    shift
+    own "${into%/*}" && rm -f "$into" && (set -C; printf "$@" >"$into")
+} 2>/dev/null
+# Copy file $1, which the player cannot open, to /run/y2/$2 for its group (991). Without $1, or
+# when a step fails, no copy stays: neither an old one nor a part of one. Nothing is printed.
+lend() {
+    new=/run/y2/.$2.tmp
+    rm -f "$new" "/run/y2/$2" && [ -f "$1" ] && [ ! -L "$1" ] &&
+        (umask 077; set -C; cat "$1" >"$new") &&
+        chgrp 991 "$new" && chmod 640 "$new" && mv "$new" "/run/y2/$2" || rm -f "$new"
+    new=
+} 2>/dev/null
 stop_screen() {
     if [ -n "$screen" ]; then
         kill -TERM "$screen" 2>/dev/null || :
         wait "$screen" 2>/dev/null || :
         screen=
+        # y2-recovery-ui leaves the light on.
+        [ -z "$text_screen" ] || echo 4 >"$LIGHT" 2>/dev/null || :
+        text_screen=
+        rm -f /run/y2/recovery-screen
     fi
 }
 cleanup() {
@@ -32,23 +65,53 @@ cleanup() {
         kill -KILL "$child" 2>/dev/null || :
         # Do not wait forever on uninterruptible kernel I/O.
     fi
+    [ -z "$new" ] || rm -f "$new"
     [ -z "$napper" ] || kill "$napper" 2>/dev/null || :
     stop_screen
-    rm -f /run/reborn/supervisor.pid /run/reborn/process.pid
+    # Also when the stop came before the screen had started.
+    rm -f /run/y2/recovery-screen
+    [ -L "$RUN" ] || rm -f "$RUN/supervisor.pid" "$RUN/process.pid"
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM
 card() { if [ -e /sys/block/mmcblk1 ]; then echo 1; else echo 0; fi; }
 # A background sleep, so a stop (S90reborn) is handled at once, not after it.
 nap() { sleep "$1" & napper=$!; wait "$napper"; napper=; }
+# S90reborn's repair, once more: 0 when the files are the player's and no old player is left.
+# It ends itself after 20 s; one that does not is killed and never waited for.
+repair() {
+    ! ls -l /proc/[0-9]*/exe 2>/dev/null |
+        grep -Eq ' -> /usr/bin/reborn( \(deleted\))?$' || return 1
+    read started rest </proc/uptime; started=${started%%.*}
+    /usr/sbin/y2-platform data-owner repair player >/dev/null 2>&1 &
+    child=$!
+    while kill -0 "$child" 2>/dev/null; do
+        nap 0.2
+        read ended rest </proc/uptime; ended=${ended%%.*}
+        [ $((ended - started)) -lt 25 ] || { kill -KILL "$child" 2>/dev/null; child=; return 1; }
+    done
+    wait "$child"; repaired=$?
+    child=
+    return "$repaired"
+}
 # Start Reborn up to $1 times; 0 when it ended cleanly or the player shuts down.
 run() {
     attempt=0
     while [ "$attempt" -lt "$1" ]; do
+        lend /usr/share/reborn/lastfm-api.json lastfm-api.json
+        lend /data/bluetooth/enabled bluetooth-enabled
         read started rest </proc/uptime; started=${started%%.*}
-        /usr/bin/reborn 2>/data/reborn/logs/startup-last.jsonl &
+        # Y2DATA can be full or read-only: the log is in memory then, for the last start only.
+        [ -L "$RUN" ] || rm -f "$RUN/startup-last.jsonl" 2>/dev/null
+        startup=$LOGS/startup-last.jsonl
+        record "$startup" '' || {
+            startup=$RUN/startup-last.jsonl
+            record "$startup" '' || startup=/dev/null
+        }
+        # It turns into the player, so its pid and exit status are the player's.
+        /usr/sbin/y2-platform player-start 2>"$startup" &
         child=$!
-        printf '%s\n' "$child" >/run/reborn/process.pid
+        record "$RUN/process.pid" '%s\n' "$child"
         wait "$child"; result=$?
         child=
         [ ! -s /run/y2/shutdown.json ] || return 0
@@ -59,34 +122,111 @@ run() {
         read ended rest </proc/uptime; ended=${ended%%.*}
         if [ $((ended - started)) -ge 60 ]; then attempt=0; fi
         attempt=$((attempt + 1))
-        printf '{"event":"process_exit","status":%s,"attempt":%s}\n' "$result" "$attempt" >"$LOG"
-        [ "$attempt" -lt "$1" ] || break
+        record "$LOG" '{"event":"process_exit","status":%s,"attempt":%s}\n' "$result" "$attempt"
+        # 125: it could not be made the player's user, and never will be by trying again.
+        [ "$attempt" -lt "$1" ] && [ "$result" -ne 125 ] || break
         sleep $((attempt * 2))
     done
+    # Here, so that a change while the screen starts is not missed.
+    seen=$(card)
     return 1
 }
 # `report save` answers saved:false (exit 0) when that storage is not mounted.
 save_report() {
-    [ ! -e /run/reborn/report-saved ] || return 0
-    : >/run/reborn/report-saved
+    [ ! -e "$RUN/report-saved" ] || return 0
+    record "$RUN/report-saved" ''
     for to in internal sd; do
-        /usr/sbin/y2-platform report save --to "$to" --topic crash 2>/dev/null |
-            grep -Eq '"saved": ?true' && return 0
+        if /usr/sbin/y2-platform report save --to "$to" --topic crash 2>/dev/null |
+                grep -Eq '"saved": ?true'; then
+            record "$RUN/report-saved" '%s\n' "$to"
+            return 0
+        fi
     done
 }
-run 5 && exit 0
-while :; do
-    printf '{"event":"restart_budget_exhausted","attempts":5}\n' >"$LOG"
+# Why the last start failed: the player's fatal record, else how it ended.
+explain() {
+    if [ -n "$refused" ]; then
+        reason='Settings not ready.'
+        error='Nothing was deleted.'
+        return
+    fi
+    reason='The app stopped 5 times.'
+    [ "$result" -ne 125 ] || reason='The app could not start.'
+    if [ "$result" -gt 128 ]; then error="signal $((result - 128))"; else error="exit $result"; fi
+    last=$(tail -n 1 "$startup" 2>/dev/null)
+    case "$last" in *'"event":"fatal"'*)
+        case "$last" in *'"reason":"screen"'*) reason='No picture after 5 tries.' ;; esac
+        error=$(printf '%s\n' "$last" |
+            sed -nE 's/.*"message":"(([^"\\]|\\.)*)".*/\1/p' |
+            sed 's/\\\(["\\]\)/\1/g') ;;
+    esac
+    # Two lines of 28 columns, folded as init's rescue screen does.
+    folded=$(printf '(%s)\n' "$error" | fold -s -w 28 | sed 's/ *$//')
+    error=$(printf '%s\n' "$folded" | head -n 2)
+    [ "$error" = "$folded" ] ||
+        error="$(printf '%s\n' "$error" | sed '2s/^\(.\{27\}\).*/\1/'))"
+}
+report_line() {
+    if [ -n "$saver" ] && kill -0 "$saver" 2>/dev/null; then
+        echo 'Saving a report...'
+        return
+    fi
+    case "$(cat "$RUN/report-saved" 2>/dev/null)" in
+        internal) echo 'Report: Internal Storage' ;;
+        sd) echo 'Report: SD card' ;;
+        *) echo 'No report could be saved.' ;;
+    esac
+}
+write_screen() {
+    printf '%s\n' "Couldn't Start" "$reason" "$error" "$report" 'Connect to a computer.' \
+        >/run/y2/recovery-screen.tmp &&
+        mv -f /run/y2/recovery-screen.tmp /run/y2/recovery-screen
+}
+old_screen() {
+    text_screen=
     /usr/libexec/reborn-splash --failed &
     screen=$!
+}
+seen=$(card)
+# S90reborn's mark: the player's files are not its own, so it would not keep its settings.
+refused=
+[ ! -e "$RUN/start-refused" ] || refused=1
+if [ -z "$refused" ]; then run 5 && exit 0; fi
+# The boot screen still holds the display if Reborn never showed a picture.
+killall reborn-splash 2>/dev/null
+while :; do
+    event='"event":"restart_budget_exhausted","attempts":'$attempt
+    [ -z "$refused" ] || event='"event":"start_refused"'
+    record "$LOG" '{%s}\n' "$event"
+    explain
+    report='Saving a report...'
+    [ ! -e "$RUN/report-saved" ] || report=$(report_line)
+    # A progress file would draw a bar.
+    rm -f /run/y2/recovery-progress
+    write_screen
+    if [ -x /usr/libexec/y2-recovery-ui ]; then
+        /usr/libexec/y2-recovery-ui &
+        screen=$!
+        text_screen=1
+    else
+        old_screen
+    fi
     # In the background: the screen shows at once and a stop is not held up.
-    save_report >/dev/null 2>&1 &
-    seen=$(card)
+    if [ ! -e "$RUN/report-saved" ]; then
+        save_report >/dev/null 2>&1 &
+        saver=$!
+    fi
     waited=0
     while [ "$(card)" = "$seen" ]; do
         nap 5
         waited=$((waited + 5))
         [ ! -s /run/y2/shutdown.json ] || exit 0
+        # It gives up after 30 s without the display.
+        if [ -n "$text_screen" ] && ! kill -0 "$screen" 2>/dev/null; then old_screen; fi
+        if [ -n "$screen" ] && [ "$(report_line)" != "$report" ]; then
+            report=$(report_line)
+            write_screen
+        fi
         [ "$waited" -eq 600 ] || continue
         stop_screen
         echo 4 >"$LIGHT" 2>/dev/null || :
@@ -94,11 +234,18 @@ while :; do
         # never power off under it.
         if [ "$(cat /sys/class/power_supply/BAT0/status 2>/dev/null)" = Discharging ] &&
                 ! grep -q '"PendingHealth"' /data/updates/state.json 2>/dev/null; then
-            printf '{"event":"restart_budget_exhausted","attempts":5,"action":"poweroff"}\n' >"$LOG"
+            record "$LOG" '{%s,"action":"poweroff"}\n' "$event"
             /usr/sbin/y2-platform shutdown poweroff --reason service >/dev/null 2>&1 || :
         fi
     done
     stop_screen
-    printf '{"event":"card_changed","card":%s}\n' "$(card)" >"$LOG"
+    record "$LOG" '{"event":"card_changed","card":%s}\n' "$(card)"
+    if [ -n "$refused" ]; then
+        # Before the repair, so that a change during it is not missed.
+        seen=$(card)
+        repair || continue
+        refused=
+        rm -f "$RUN/start-refused"
+    fi
     run 5 && exit 0
 done

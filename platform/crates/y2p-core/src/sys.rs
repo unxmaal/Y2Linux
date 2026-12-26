@@ -410,6 +410,87 @@ pub fn dir_names(directory: BorrowedFd<'_>, limit: usize) -> io::Result<Vec<CStr
     }
 }
 
+/// The owner of exactly what `fd` is open on, also an `O_PATH` descriptor (which `fchown` refuses):
+/// its `/proc/self/fd` link leads to the open file, not to a name. A symlink's descriptor changes
+/// the link itself.
+pub fn chown_open(fd: BorrowedFd<'_>, uid: u32, gid: u32) -> io::Result<()> {
+    let open = format!("/proc/self/fd/{}", fd.as_raw_fd());
+    std::os::unix::fs::chown(open, Some(uid), Some(gid))
+}
+
+/// The calling thread's work after everyone else's: nice 19 and the idle I/O class.
+pub fn give_way() -> io::Result<()> {
+    const WHO_PROCESS: libc::c_long = 1;
+    const CLASS_IDLE: libc::c_long = 3 << 13;
+    // SAFETY: two plain calls on the calling thread (id 0); no memory is passed.
+    let (nice, idle) = unsafe {
+        (
+            libc::setpriority(libc::PRIO_PROCESS, 0, 19),
+            libc::syscall(libc::SYS_ioprio_set, WHO_PROCESS, 0, CLASS_IDLE),
+        )
+    };
+    if nice == 0 && idle == 0 {
+        return Ok(());
+    }
+    Err(io::Error::last_os_error())
+}
+
+/// One change of what this process is or may do ([`change_process`]).
+#[derive(Clone, Copy, Debug)]
+pub enum ProcessChange<'a> {
+    /// Every descriptor from this number on closes at exec.
+    CloseOnExec(u32),
+    /// `RLIMIT_RTPRIO`, soft and hard.
+    RealtimeLimit(u8),
+    /// A capability out of the bounding set; `EINVAL` for a number the kernel does not know.
+    DropCapability(u32),
+    /// The supplementary groups: these and no other.
+    Groups(&'a [u32]),
+    /// The real, effective and saved group.
+    Group(u32),
+    /// The real, effective and saved user.
+    User(u32),
+    /// No program started from here on gets more rights than it is started with.
+    NoNewPrivileges,
+    /// `setuid(0)`, for a process that must not be able to.
+    BackToRoot,
+}
+
+/// One system call that changes this process; what failed is the caller's to judge.
+pub fn change_process(change: ProcessChange<'_>) -> io::Result<()> {
+    const NONE: libc::c_ulong = 0;
+    // SAFETY: plain values; the limit and the list of groups are only read, for their own length.
+    check(unsafe {
+        match change {
+            ProcessChange::CloseOnExec(from) => libc::syscall(
+                libc::SYS_close_range,
+                from,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            ) as libc::c_int,
+            ProcessChange::RealtimeLimit(most) => {
+                let limit = libc::rlimit {
+                    rlim_cur: most.into(),
+                    rlim_max: most.into(),
+                };
+                libc::setrlimit(libc::RLIMIT_RTPRIO, &limit)
+            }
+            ProcessChange::DropCapability(number) => {
+                let number = number as libc::c_ulong;
+                libc::prctl(libc::PR_CAPBSET_DROP, number, NONE, NONE, NONE)
+            }
+            ProcessChange::Groups(groups) => libc::setgroups(groups.len(), groups.as_ptr()),
+            ProcessChange::Group(group) => libc::setresgid(group, group, group),
+            ProcessChange::User(user) => libc::setresuid(user, user, user),
+            ProcessChange::NoNewPrivileges => {
+                let yes: libc::c_ulong = 1;
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, yes, NONE, NONE, NONE)
+            }
+            ProcessChange::BackToRoot => libc::setuid(0),
+        }
+    })
+}
+
 /// `kill(pid, signal)`.
 pub fn kill(pid: libc::pid_t, signal: libc::c_int) -> io::Result<()> {
     // SAFETY: a plain signal; a pid that is gone answers ESRCH.

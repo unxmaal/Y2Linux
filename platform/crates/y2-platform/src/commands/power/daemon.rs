@@ -147,7 +147,9 @@ impl Daemon<'_> {
                 .and_then(|p| p.qualification_reference.clone()),
             shutdown: self.coordinator.intent.clone(),
         };
-        let written = atomic_json(&root.path("/run/y2/power.json"), &record, false);
+        let written =
+            y2p_core::record::shared_json(&root.path("/run/y2/power.json"), &record, false)
+                .at(root.path("/run/y2/power.json"));
         self.published = written.is_ok().then_some((content, now));
         self.notes.check("/run/y2/power.json", written);
     }

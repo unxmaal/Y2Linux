@@ -1,0 +1,40 @@
+{
+ "argv": [
+  "data-owner",
+  "repair",
+  "music"
+ ],
+ "calls": [],
+ "exit": 0,
+ "stdout": {
+  "changed": 0,
+  "left": [],
+  "schema": "org.y2linux.data-owner/v1",
+  "seen": 0,
+  "state": "Ready"
+ },
+ "tree": {
+  "added": {
+   "/run/y2-live": {
+    "mode": "0o2750",
+    "type": "dir"
+   },
+   "/run/y2-live/music-owner.json": {
+    "content": {
+     "boottime_s": "<volatile>",
+     "changed": 0,
+     "state": "Ready"
+    },
+    "mode": "0o640",
+    "type": "file"
+   },
+   "/run/y2/music-owner.lock": {
+    "content": [],
+    "mode": "0o600",
+    "type": "file"
+   }
+  },
+  "changed": {},
+  "removed": []
+ }
+}

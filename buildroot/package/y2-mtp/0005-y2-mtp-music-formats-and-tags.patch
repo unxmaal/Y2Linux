@@ -448,7 +448,7 @@ new file mode 100644
 index 0000000..b4594a5
 --- /dev/null
 +++ b/src/y2_tags.c
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,348 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later */
 +
 +/**
@@ -610,6 +610,28 @@ index 0000000..b4594a5
 +	database = NULL;
 +}
 +
++// Root reads a folder of the player's own user: the library and the files SQLite
++// opens beside it must be regular files with one name, never a link or a pipe.
++static int own_files(struct stat * st)
++{
++	static const char * const beside[] = { "-wal", "-shm", "-journal" };
++	char path[sizeof(database_path) + 16];
++	struct stat other;
++	unsigned int i;
++
++	if( lstat(database_path, st) || !S_ISREG(st->st_mode) || st->st_nlink != 1 )
++		return 0;
++
++	for( i = 0; i < sizeof(beside) / sizeof(beside[0]); i++ )
++	{
++		snprintf(path, sizeof(path), "%s%s", database_path, beside[i]);
++		if( !lstat(path, &other) && ( !S_ISREG(other.st_mode) || other.st_nlink != 1 ) )
++			return 0;
++	}
++
++	return 1;
++}
++
 +static int open_database(void)
 +{
 +	struct stat st;
@@ -617,7 +639,7 @@ index 0000000..b4594a5
 +	const char * c;
 +	int ofs;
 +
-+	if( stat(database_path, &st) )
++	if( !own_files(&st) )
 +	{
 +		close_database();
 +		return -1;
@@ -640,7 +662,7 @@ index 0000000..b4594a5
 +	}
 +	snprintf(uri + ofs, sizeof(uri) - ofs, "?mode=ro");
 +
-+	if( sqlite3_open_v2(uri, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK )
++	if( sqlite3_open_v2(uri, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW, NULL) != SQLITE_OK )
 +	{
 +		PRINT_DEBUG("y2_tags : can't open %s : %s", database_path, database ? sqlite3_errmsg(database) : "no memory");
 +		close_database();

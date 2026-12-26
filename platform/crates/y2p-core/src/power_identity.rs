@@ -1,17 +1,18 @@
-//! `power.process_identity`: Reborn's (or its supervisor's) pid from `/run/reborn/<name>.pid`, accepted
-//! only while `/proc/<pid>/exe` resolves to the expected executable, with its start time in clock ticks
-//! (stat field 22) so a reused pid is told apart. The shutdown coordinator records it with an intent
-//! and accepts an acknowledgement only from the same process; `status --reborn` reads it too.
+//! `power.process_identity`: Reborn's (or its supervisor's) pid from `/run/y2/player/<name>.pid`
+//! (root's folder), accepted only while `/proc/<pid>/exe` resolves to the expected executable, with
+//! its start time in clock ticks (stat field 22) so a reused pid is told apart. The shutdown
+//! coordinator records it with an intent and accepts an acknowledgement only from the same process;
+//! `status --reborn` reads it too.
 // SPDX-License-Identifier: GPL-2.0-only
 pub use crate::paths::realpath;
 use crate::{power_text::python_split, root::parse_int, Root};
 
 pub use y2p_contract::power::ProcessIdentity;
 
-/// The identity of the live process running `expected` whose pid `/run/reborn/<name>.pid` names, or
-/// `None`.
+/// The identity of the live process running `expected` whose pid `/run/y2/player/<name>.pid` names,
+/// or `None`.
 pub fn process_identity(root: &Root, name: &str, expected: &str) -> Option<ProcessIdentity> {
-    let pid = root.integer(&format!("/run/reborn/{name}.pid"))?;
+    let pid = root.integer(&format!("/run/y2/player/{name}.pid"))?;
     if pid <= 1 {
         return None;
     }
@@ -26,6 +27,10 @@ pub fn process_identity(root: &Root, name: &str, expected: &str) -> Option<Proce
         start_ticks: ticks,
     })
 }
+
+#[cfg(test)]
+#[path = "power_identity_tests.rs"]
+mod power_identity_tests;
 
 #[cfg(test)]
 mod tests {
@@ -51,8 +56,8 @@ mod tests {
         assert_eq!(realpath(&base.join("loop")), base.join("loop"));
         assert_eq!(realpath(Path::new("/")), PathBuf::from("/"));
         let root = Root::new(&base);
-        fs::create_dir_all(base.join("run/reborn")).unwrap();
-        fs::write(base.join("run/reborn/process.pid"), "77\n").unwrap();
+        fs::create_dir_all(base.join("run/y2/player")).unwrap();
+        fs::write(base.join("run/y2/player/process.pid"), "77\n").unwrap();
         let stat = "77 (reborn) S 1 77 77 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 3 0 4242 1000 50";
         fs::write(base.join("proc/77/stat"), stat).unwrap();
         assert_eq!(
