@@ -4,7 +4,6 @@ use super::super::away::AWAY;
 use super::super::own::{own_with, PLACE};
 use super::*;
 use crate::commands::storage::owner::{Given, State};
-use y2p_core::clock::Clock;
 
 /// How the command waits: `during` runs once in the middle of it.
 pub(super) struct Waiting {
