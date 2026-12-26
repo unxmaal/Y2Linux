@@ -8,6 +8,8 @@ from tests.test_image_dockerfile import IMAGE, stages, text_of
 STAMPS = {
     'env-check': ('/env-checked', 'environment'),
     'observer-test': ('/observer-selftest', 'observer-selftest'),
+    'kernel-check': ('/kernel-check', 'kernel-config'),
+    'quality-test': ('/quality-test', 'quality'),
 }
 
 
@@ -36,6 +38,20 @@ class Stamps(unittest.TestCase):
         for stage in STAMPS:
             with self.subTest(stage):
                 self.assertTrue(declares_test_run_before_its_run(stage))
+
+
+class KernelAndQuality(unittest.TestCase):
+    def test_the_kernel_configuration_is_checked_as_the_build_left_it(self):
+        text = text_of('kernel-check')
+        self.assertIn('--from=kernel-out /.config', text)
+        self.assertIn('check_config.py /in/.config', text)
+
+    def test_the_quality_limits_see_both_trees(self):
+        text = text_of('quality-test')
+        for part in ('platform/crates', '--from=reborn app $REBORN/app/',
+                     '--from=reborn crates $REBORN/crates/', 'code-quality-baseline.json',
+                     'python3 $PROJECT/tools/development/code-quality.py'):
+            self.assertIn(part, text)
 
 
 if __name__ == '__main__':
