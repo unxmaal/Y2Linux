@@ -31,13 +31,13 @@ use y2p_core::{
 
 pub(super) const REPAIR_LAST: &str = "/data/system/platform/sd-repair-last.json";
 const REPAIR_BACKUP: &str = "/data/system/platform/sd-repair";
-const REPAIR_BACKUP_MAX: u64 = 256 << 20; // the tables of a 512 GB FAT32 card at 32 KiB clusters ≈ 128 MiB
+pub(super) const REPAIR_BACKUP_MAX: u64 = 256 << 20; // the tables of a 512 GB FAT32 card at 32 KiB clusters ≈ 128 MiB
 const REPAIR_DATA_RESERVE: u64 = 64 << 20; // Y2DATA keeps this much free after the copy
 const REPAIR_MINIMUM_PERCENT: i64 = 30;
 const REPAIR_SECONDS: f64 = 1800.0; // never kill a repair half way unless it hangs
 
 /// How long a killed repairer may take to end: it can wait in the kernel for the card.
-const ENDS_SECONDS: u32 = 30;
+pub(super) const ENDS_SECONDS: u32 = 30;
 /// The reason while it has not. It holds the media lock, so nobody mounts the card.
 const STILL_WORKS: &str = "repairer_still_in_progress";
 

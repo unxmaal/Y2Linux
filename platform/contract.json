@@ -11938,7 +11938,7 @@
     },
     {
      "what": "Reborn caller timeout",
-     "seconds": 1900
+     "seconds": 2400
     },
     {
      "what": "away from the unmount on, when the repairer started and did not end with 0 and the card had been mounted",

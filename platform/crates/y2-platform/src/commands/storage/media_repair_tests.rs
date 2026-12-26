@@ -5,14 +5,14 @@ use super::super::repair::repair_with;
 use super::own_tests::{place, wanted, Waiting};
 use super::*;
 
-struct Run {
-    result: thread::Result<Value>,
-    waited: Duration,
+pub(super) struct Run {
+    pub(super) result: thread::Result<Value>,
+    pub(super) waited: Duration,
     told: Vec<String>,
 }
 
 /// `repair`; its wait runs `during`.
-fn repair_during(card: &Card, during: impl FnOnce() + Send + 'static) -> Run {
+pub(super) fn repair_during(card: &Card, during: impl FnOnce() + Send + 'static) -> Run {
     let clock = Waiting::of(card, during);
     let root = card.root().clone().with_clock(clock.clone());
     let mut told = Vec::new();
@@ -276,7 +276,7 @@ fn a_repair_that_never_started_brings_the_card_back_at_once() {
 }
 
 /// `cut_short` at the limit, where the killed repairer lives on for `lives` seconds.
-fn stuck(lives: u64) -> Card {
+pub(super) fn stuck(lives: u64) -> Card {
     let card = cut_short("command_timeout", 1800);
     card.fake().lives = Some(Duration::from_secs(lives));
     card
