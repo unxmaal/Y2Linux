@@ -11,8 +11,8 @@ pub fn host(there: bool, what: &str) -> bool {
 /// Whether the tests run as root. `Y2_ROOT_TESTS=1` (CI's run as root) makes it a failure if not.
 #[track_caller]
 pub fn root() -> bool {
-    let uid = std::fs::metadata("/proc/self").unwrap().uid();
-    needed(uid == 0, "root", "Y2_ROOT_TESTS")
+    let is_root = std::fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0);
+    needed(is_root, "root", "Y2_ROOT_TESTS")
 }
 
 /// A right that only the host's root has, not a container's.
