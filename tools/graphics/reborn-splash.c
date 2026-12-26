@@ -77,6 +77,19 @@ static void state(const char *name) {
     }
 }
 static void signal_stop(int sig) { (void)sig; stopped = 1; }
+static sigset_t waiting; /* the signals held back while waiting: none of the stops */
+/* A stop only arrives inside await(), so none is lost between looking for one and waiting. */
+static void catch_stops(void) {
+    sigset_t stops; sigemptyset(&stops); sigaddset(&stops,SIGTERM); sigaddset(&stops,SIGINT);
+    signal(SIGTERM,signal_stop); signal(SIGINT,signal_stop);
+    sigprocmask(SIG_BLOCK,&stops,&waiting);
+    sigdelset(&waiting,SIGTERM); sigdelset(&waiting,SIGINT);
+}
+/* poll for this many ms, below 0 for as long as it takes. */
+static int await(struct pollfd *p, nfds_t n, int64_t ms) {
+    struct timespec t={.tv_sec=ms/1000,.tv_nsec=ms%1000*1000000};
+    return ppoll(p,n,ms<0?NULL:&t,&waiting);
+}
 typedef struct {
     int fd;
     uint32_t connector, crtc, fb, handle, pitch;
@@ -439,7 +452,7 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
 #undef SOONER
         struct pollfd p[3]={{.fd=listener,.events=POLLIN},{.fd=client,.events=POLLIN},{.fd=notify,.events=POLLIN}};
         before_wait();
-        int result=poll(p,3,wait>INT32_MAX?INT32_MAX:(int)wait);
+        int result=await(p,3,wait>INT32_MAX?INT32_MAX:wait);
         if (result<0 && errno!=EINTR) break;
         if (p[2].revents&POLLIN) { drain_notifications(notify); check_phase=true; }
         if (p[0].revents&POLLIN) {
@@ -521,12 +534,12 @@ static int failed_screen(void) {
     Progress progress={0};
     logfd=open("/dev/kmsg",O_WRONLY|O_CLOEXEC);
     devfd=open("/dev",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-    signal(SIGTERM,signal_stop); signal(SIGINT,signal_stop);
+    catch_stops();
     if (devfd<0 || display_open(&d)) { light("4\n"); event("failed_screen_unavailable",errno); return 1; }
     draw(&d,&progress,true);
     if (show(&d)) { display_close(&d); light("4\n"); event("failed_screen_unavailable",errno); return 1; }
     event("failed_screen",0);
-    while (!stopped) poll(NULL,0,1000);
+    while (!stopped) await(NULL,0,-1);
     light("4\n");
     display_close(&d);
     return 0;
@@ -607,7 +620,7 @@ int main(int argc, char **argv) {
         int null=open("/dev/null",O_RDWR|O_CLOEXEC);
         if (null>=0) { for (int i=0;i<3;i++) dup2(null,i); if (null>2) close(null); }
     }
-    signal(SIGTERM,signal_stop); signal(SIGINT,signal_stop);
+    catch_stops();
     /* Producers write the phase file; watching the directory costs nothing
      * while startup is quiet. Without inotify the loop falls back to a poll. */
     int notify=inotify_init1(IN_NONBLOCK|IN_CLOEXEC);
