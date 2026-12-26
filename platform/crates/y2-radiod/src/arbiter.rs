@@ -3,7 +3,7 @@
 //! before Wi-Fi starts, so they do not fight over the one antenna), the codec ceiling while Wi-Fi
 //! is on, and the published state (subscribers and `/run/y2/radiod-state.json`).
 // SPDX-License-Identifier: GPL-2.0-only
-use crate::{bt, desired::Desired, journal::Journal, rate, server::Client, wifi};
+use crate::{bt, desired::Desired, journal::Journal, rate, server, server::Client, wifi};
 use std::{
     sync::mpsc::{channel, Receiver, RecvTimeoutError},
     time::{Duration, Instant},
@@ -15,7 +15,8 @@ use y2p_core::{record, Root};
 
 pub enum Event {
     Request(Request, Client),
-    Gone(u64),
+    /// A connection ended, and the place it had among the player's.
+    Gone(u64, Option<server::Place>),
     Bluetooth(Box<Bluetooth>),
 }
 
@@ -112,12 +113,13 @@ impl Arbiter {
     fn event(&mut self, event: Event) {
         match event {
             Event::Request(request, client) => self.request(request, client),
-            Event::Gone(id) => {
+            Event::Gone(id, place) => {
                 let before = self.subscribers.len();
                 self.subscribers.retain(|c| c.id != id);
                 if self.subscribers.len() < before {
                     self.bt.gone(id, self.subscribers.is_empty());
                 }
+                drop(place);
             }
             Event::Bluetooth(state) => {
                 self.bluetooth = *state;
@@ -127,11 +129,26 @@ impl Arbiter {
         }
     }
 
-    fn request(&mut self, request: Request, client: Client) {
+    fn request(&mut self, request: Request, mut client: Client) {
+        // The sleep helper's and `y2-radio`'s.
+        let kept = matches!(
+            request,
+            Request::Quiesce { .. }
+                | Request::Restore { .. }
+                | Request::RestartBluetooth
+                | Request::ReloadCodecs
+        );
+        if kept && client.uid == server::PLAYER {
+            client.reply(Reply::refused("not_allowed"));
+            return;
+        }
         match request {
             Request::Subscribe => {
                 client.send(&Message::State(Box::new(self.state())));
-                self.subscribers.push(client);
+                client.taken();
+                if !self.subscribers.iter().any(|c| c.id == client.id) {
+                    self.subscribers.push(client);
+                }
             }
             Request::State => {
                 client.send(&Message::State(Box::new(self.state())));
