@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -113,6 +114,107 @@ class Pins(unittest.TestCase):
         self.assertEqual(where.get('BUILD_ID'), {'rootfs'})
         self.assertEqual(where.get('REBORN_COMMIT'), {'reborn-build', 'rootfs'})
         self.assertEqual(where.get('PLATFORM_TREE'), {'platform', 'rootfs'})
+
+
+def stages():
+    """name -> (its FROM's base, [(word, rest)])."""
+    out = {}
+    for word, rest in instructions():
+        if word == 'FROM':
+            parts = rest.split()
+            name = parts[-1]
+            out[name] = (parts[0], [])
+        elif out:
+            out[name][1].append((word, rest))
+    return out
+
+
+def text_of(stage):
+    return '\n'.join(f'{word} {rest}' for word, rest in stages()[stage][1])
+
+
+class Remaining(unittest.TestCase):
+    """The stages above the root: codecs, keys, image files, packaging."""
+
+    def test_the_kernel_gives_its_files_by_their_paths(self):
+        kernel = text_of('kernel')
+        for name in ('arch/arm/boot/compressed/vmlinux', 'modules.order',
+                     'include/config/kernel.release'):
+            self.assertIn(name, kernel)
+        self.assertNotIn("-exec cp {} /out/", kernel)
+
+    def test_secrets_are_mounted_in_the_key_stage_alone(self):
+        holders = [name for name in stages() if 'type=secret' in text_of(name)]
+        self.assertEqual(holders, ['keys'])
+        for secret in ('id=lastfm', 'id=report'):
+            self.assertIn(secret, text_of('keys'))
+        self.assertEqual(stages()['keys'][0], 'rootfs')
+
+    def test_a_hand_chosen_label_marks_a_new_key(self):
+        declared = [name for name in stages()
+                    if any(word == 'ARG' and 'KEYS_LABEL' in rest
+                           for word, rest in stages()[name][1])]
+        self.assertEqual(declared, ['keys'])
+        arguments = [rest for word, rest in instructions() if word == 'ARG']
+        self.assertFalse([a for a in arguments if 'api_key' in a or 'HASH' in a])
+
+    def test_what_holds_the_keys_gives_only_the_final_image(self):
+        self.assertIn('rm -f $OUT/lastfm-api.json $OUT/report-upload.json', text_of('keys'))
+        for name in stages():
+            for word, rest in stages()[name][1]:
+                if word == 'COPY' and '--from=keys' in rest:
+                    self.assertEqual(name, 'output')
+                    self.assertIn('buildroot/images/', rest)
+                    self.assertNotIn('logs', rest)
+
+    def test_images_and_package_come_from_the_root_with_the_keys(self):
+        self.assertIn('from=keys', text_of('images'))
+        self.assertNotIn('from=rootfs', text_of('images'))
+        self.assertEqual(stages()['package'][0], 'keys')
+        output = text_of('output')
+        self.assertIn('--from=images', output)
+        self.assertIn('--from=keys', output)
+        self.assertNotIn('rootfs.ext2', '\n'.join(
+            line for line in output.splitlines() if '--from=rootfs' in line))
+
+    def test_the_stock_firmware_is_never_given_to_buildkit(self):
+        text = (IMAGE / 'Dockerfile').read_text()
+        self.assertNotIn('from=stock', text)
+
+    def test_the_variant_leaves_the_third_party_stage_alone(self):
+        for name in ('third-party', 'br-source', 'apt', 'base'):
+            self.assertNotIn('VARIANT', text_of(name))
+        self.assertEqual(stages()['codecs'][0], 'third-party')
+        for name in ('programs', 'branch', 'rootfs'):
+            self.assertEqual(stages()[name][0], 'codecs')
+
+
+class Variant(unittest.TestCase):
+    """The public codec set: the defconfigs cfg.py writes."""
+
+    OFF = '# BR2_PACKAGE_Y2_CODEC_APTX is not set'
+
+    def configs(self, mode, variant):
+        with tempfile.TemporaryDirectory() as folder:
+            src, dst = Path(folder) / 'in', Path(folder) / 'out'
+            src.mkdir()
+            (src / 'Config.in').write_text('')
+            (src / 'y2_production_defconfig').write_text(
+                'BR2_arm=y\nBR2_JLEVEL=0\nBR2_PACKAGE_Y2_CODEC_EXPERIMENTS=y\n')
+            subprocess.run([sys.executable, str(IMAGE / 'helpers/cfg.py'), mode, str(src),
+                            str(dst), variant], check=True)
+            return (dst / 'y2_production_defconfig').read_text().splitlines()
+
+    def test_public_turns_aptx_off_above_the_third_party_stage(self):
+        for mode in ('codecs', 'full', 'small', 'platform', 'reborn'):
+            with self.subTest(mode):
+                self.assertIn(self.OFF, self.configs(mode, 'public'))
+                self.assertNotIn(self.OFF, self.configs(mode, 'private'))
+        self.assertNotIn(self.OFF, self.configs('third', 'public'))
+
+    def test_the_root_keeps_the_commits_job_level_in_its_configuration(self):
+        self.assertIn('BR2_JLEVEL=0', self.configs('full', 'private'))
+        self.assertIn('BR2_JLEVEL=3', self.configs('third', 'private'))
 
 
 class Inputs(unittest.TestCase):
