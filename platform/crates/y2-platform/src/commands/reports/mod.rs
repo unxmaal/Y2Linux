@@ -199,6 +199,8 @@ pub fn os_name(error: std::io::Error, name: &str) -> Failure {
 
 #[cfg(test)]
 mod cli_tests;
+#[cfg(test)]
+mod player_files_tests;
 
 #[cfg(test)]
 mod tests {

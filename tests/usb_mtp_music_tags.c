@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Music formats and Reborn library tags as umtprd reports them (patch 0005).
  * argv: media root, library.db (WAL, writer connection held open by the test),
- * a second library whose writer holds an exclusive lock. */
+ * a second library whose writer holds an exclusive lock. With a fourth one only the
+ * title of song.mp3 from library.db is printed. */
 #include "buildconf.h"
 #include <assert.h>
 #include <inttypes.h>
@@ -151,7 +152,7 @@ static void rename_to(fs_entry *e, const char *name)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 4);
+    assert(argc == 4 || argc == 5);
     const char *media = argv[1];
     char path[4096], text[1024];
     uint32_t number;
@@ -169,6 +170,13 @@ int main(int argc, char **argv)
     fs_entry *music = child(0, "Music"); assert(music);
     snprintf(path, sizeof path, "%s/Music", media);
     assert(!scan_and_add_folder(ctx.fs_db, path, music->handle, store));
+
+    if (argc == 5) {
+        y2_tags_set_database(argv[2]);
+        prop_value(child(music->handle, "song.mp3"), MTP_PROPERTY_NAME, text, NULL);
+        puts(text);
+        return 0;
+    }
 
     /* Formats by extension, case-insensitive; folders stay associations. */
     static const struct { const char *name; uint16_t format; } formats[] = {

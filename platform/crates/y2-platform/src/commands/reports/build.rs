@@ -54,7 +54,7 @@ mod sources;
 pub use facts::large_json;
 use facts::{hardware, library_statistics, session_projection};
 pub use progress::{Bytes, Progress};
-use sources::{archived, never, COMMANDS, FILES};
+use sources::{archived, never, Listing, COMMANDS, FILES};
 
 /// The newest `limit` bytes, from the first line start within 4 KiB; and whether it was cut.
 pub fn tail(data: &[u8], limit: usize) -> (Vec<u8>, bool) {
@@ -69,8 +69,7 @@ pub fn tail(data: &[u8], limit: usize) -> (Vec<u8>, bool) {
 }
 
 /// A file's newest SECTION_MAX bytes (and whether it was cut); `None` when it cannot be read.
-fn read_bytes(root: &Root, name: &str) -> Option<(Vec<u8>, bool)> {
-    let mut file = File::open(root.path(name)).ok()?;
+fn read_bytes(mut file: File) -> Option<(Vec<u8>, bool)> {
     match file.seek(SeekFrom::End(0)) {
         Err(_) => {
             // seq_file (all of /proc but /proc/sys, debugfs) refuses SEEK_END: until 8.12 every such
@@ -462,20 +461,18 @@ pub fn build(
             false,
             Bytes::NONE,
         );
-        let paths = if pattern.contains('*') {
-            root.glob(pattern)
-        } else {
-            vec![root.path(pattern)]
-        };
-        for path in paths {
-            let relative = rel(root, &path);
-            let name = archived(&relative);
-            if seen.contains(name) || never(&relative) || !path.is_file() {
+        let listing = Listing::of(root, pattern);
+        for relative in &listing.paths {
+            let name = archived(relative);
+            if seen.contains(name) || never(relative) {
                 continue;
             }
+            let Some(file) = listing.open(root, relative) else {
+                continue;
+            };
             seen.insert(name.to_owned());
-            if let Some((data, cut)) = read_bytes(root, &relative) {
-                files.push((relative, data, cut));
+            if let Some((data, cut)) = read_bytes(file) {
+                files.push((relative.clone(), data, cut));
             }
         }
     }

@@ -1,6 +1,7 @@
 //! What a report reads: the live commands and the files, and what it never reads.
 // SPDX-License-Identifier: GPL-2.0-only
-use super::pyre;
+use super::{pyre, rel, Root};
+use std::fs::File;
 
 /// Live state from tools (name, argv, timeout, output limit); each bounded.
 pub(super) const COMMANDS: [(&str, &[&str], f64, usize); 13] = [
@@ -160,6 +161,29 @@ pub(super) const FILES: [&str; 73] = [
     "",
 ];
 
+/// What a pattern names.
+pub(super) struct Listing {
+    pub paths: Vec<String>,
+}
+
+impl Listing {
+    pub fn of(root: &Root, pattern: &str) -> Listing {
+        let paths = if pattern.contains('*') {
+            root.glob(pattern)
+        } else {
+            vec![root.path(pattern)]
+        };
+        Listing {
+            paths: paths.iter().map(|p| rel(root, p)).collect(),
+        }
+    }
+
+    pub fn open(&self, root: &Root, path: &str) -> Option<File> {
+        let path = root.path(path);
+        path.is_file().then(|| File::open(path).ok())?
+    }
+}
+
 /// Never read into a report, even if a glob above ever matched them.
 pub(super) fn never(path: &str) -> bool {
     static CELL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
@@ -169,3 +193,7 @@ pub(super) fn never(path: &str) -> bool {
     )
     .is_match(path)
 }
+
+#[cfg(test)]
+#[path = "sources_tests.rs"]
+mod sources_tests;

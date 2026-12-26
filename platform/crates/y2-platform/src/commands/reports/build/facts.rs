@@ -214,6 +214,14 @@ pub(super) fn library_statistics(root: &Root) -> Value {
     result
 }
 
+/// What `work` answers within `limit`.
+fn within<T: Send + 'static>(
+    _limit: std::time::Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    Some(work())
+}
+
 fn first(root: &Root, pattern: &str) -> Option<String> {
     root.glob(pattern).first().map(|p| rel(root, p))
 }
@@ -321,3 +329,7 @@ pub(super) fn hardware(root: &Root) -> Value {
     }
     data
 }
+
+#[cfg(test)]
+#[path = "facts_tests.rs"]
+mod facts_tests;

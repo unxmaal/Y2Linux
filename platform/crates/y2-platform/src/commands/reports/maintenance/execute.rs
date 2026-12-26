@@ -145,6 +145,11 @@ struct SettingsResult {
     sha256: String,
 }
 
+#[cfg(test)]
+fn write_into(_folder: &OwnedFd, _name: &str, _text: &str) -> std::io::Result<()> {
+    todo!()
+}
+
 /// The settings scope's session file: a copy kept in quarantine, then its settings replaced by
 /// Reborn's defaults (the rest of the session kept as read); a resume whose result is already in
 /// place is done before.
@@ -372,3 +377,7 @@ pub(super) fn execute(
     fsync_path(&platform)?;
     Ok(record)
 }
+
+#[cfg(test)]
+#[path = "execute_tests.rs"]
+mod execute_tests;

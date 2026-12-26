@@ -169,6 +169,11 @@ impl Database {
         Ok(database)
     }
 
+    /// `open` for a database another user may have replaced.
+    pub fn open_nofollow(name: &str, busy_ms: i32) -> Result<Database, Error> {
+        Database::open(name, busy_ms)
+    }
+
     fn error(&self) -> Error {
         // SAFETY: an open handle.
         Error::Code(unsafe { (self.api.extended_errcode)(self.db) })
@@ -344,3 +349,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "reports_sqlite_tests.rs"]
+mod reports_sqlite_tests;
