@@ -347,7 +347,8 @@ COPY helpers/package.sh /usr/local/lib/
 COPY --chown=1000:1000 --parents --from=proj tools/production/package.py \
     tools/production/validate.py tools/production/layout.py tools/production/owner_data.py \
     tools/production/privacy.py tools/production/system_update.py tools/production/composition.py \
-    tools/production/boot_update.py tools/validation tools/connectivity \
+    tools/production/boot_update.py tools/production/application.py tools/validation \
+    tools/connectivity \
     tools/build/bootimage.py tools/build/check_config.py tools/build/dev_initramfs.py \
     tools/build/regulatory.py docs/INSTALL.md docs/RECOVERY-AND-UPDATES.md docs/architecture \
     docs/knowledge/storage04-production-platform.md \

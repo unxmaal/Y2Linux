@@ -50,7 +50,7 @@ PROJECT = (
     ('tools/production/usb-status.c', 'programs'),
     ('tools/production/platform-start.c', 'programs'),
     ('tools/production/offline-charge.c', 'programs'),
-    ('tools/production/application.py', 'reborn-build rootfs'),
+    ('tools/production/application.py', 'reborn-build rootfs keys package'),
     ('tools/production/codec_manifest.py', 'rootfs'),
     ('tools/production/codec-sources.json', 'rootfs'),
     ('tools/production/service_guards.py', 'rootfs'),
