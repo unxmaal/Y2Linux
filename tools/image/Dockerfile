@@ -8,6 +8,7 @@
 #   base -> rust (mounted into platform and reborn-build)
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> images -> output
+#   tests: kernel-check, quality-test -> output, package
 #   rootfs -> package (run afterwards by tools/image/package.py, with the stock firmware and the
 #   owner's keys: no stage is given a key)
 # WORK holds the two source trees inside the build and NAME the output folder below Y2Linux/out.
@@ -359,6 +360,30 @@ RUN --network=none \
     --mount=type=bind,from=dl,source=wireless-regdb,target=/project/.cache/buildroot-dl/wireless-regdb \
     sh /usr/local/lib/images.sh $VARIANT
 
+# The kernel's configuration as the build left it, against the reviewed fragment.
+FROM base AS kernel-check
+COPY --parents --from=proj tools/build/check_config.py kernel/config/production.config /project/
+COPY --from=kernel-out /.config /in/
+ARG TEST_RUN=
+RUN --network=none <<SH
+set -eu
+python3 /project/tools/build/check_config.py /in/.config /project/kernel/config/production.config
+echo passed > /kernel-check
+SH
+
+# The code-quality limits of the platform's and Reborn's Rust code.
+FROM base AS quality-test
+COPY --parents --from=proj platform/crates tools/development/code-quality.py \
+    tools/development/code-quality-baseline.json $PROJECT/
+COPY --from=reborn app $REBORN/app/
+COPY --from=reborn crates $REBORN/crates/
+ARG TEST_RUN=
+RUN --network=none <<SH
+set -eu
+python3 $PROJECT/tools/development/code-quality.py
+echo passed > /quality-test
+SH
+
 # What packaging reads, and no more: package.py loads this into docker's image store. From the
 # Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
 # firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
@@ -366,6 +391,8 @@ FROM base AS package
 # The same stamps as output's, outside everything package.sh takes into the package.
 COPY --link --from=env-check /env-checked /checks/environment
 COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
+COPY --link --from=kernel-check /kernel-check /checks/kernel-config
+COPY --link --from=quality-test /quality-test /checks/quality
 COPY --from=rootfs $OUT/buildroot/.config $OUT/buildroot/
 COPY --from=rootfs $OUT/buildroot/images $OUT/buildroot/images
 COPY --from=rootfs $OUT/buildroot/target $OUT/buildroot/target
@@ -403,6 +430,8 @@ ARG WORK NAME
 # The checks' stamps: without a copy BuildKit would skip their stages.
 COPY --link --from=env-check /env-checked /checks/environment
 COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
+COPY --link --from=kernel-check /kernel-check /checks/kernel-config
+COPY --link --from=quality-test /quality-test /checks/quality
 COPY --link --from=images /out/ /
 COPY --link --from=kernel /out/ /kernel/
 COPY --link --from=programs /tmp/prog/ /

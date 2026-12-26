@@ -34,7 +34,7 @@ PROJECT = (
     ('kernel/usb', 'kernel programs observer'),
     ('kernel/diagnostic', 'kernel programs observer'),
     ('kernel/config/production.config', 'kernel rootfs'),
-    ('tools/build/check_config.py', 'kernel'),
+    ('tools/build/check_config.py', 'kernel kernel-check'),
     ('tools/build/inputs.lock.json', 'env-unpack, arguments, package'),
     ('tools/build/connectivity-host.lock.json', 'env-unpack, arguments'),
     ('tools/build/prepare.py', 'env-unpack'),
@@ -80,6 +80,8 @@ PROJECT = (
     ('docs/knowledge/storage04-production-platform.md', 'package'),
     ('docs/knowledge/evidence/m5-firmware-inventory.json', 'package'),
     ('tests/fixtures/production', 'package'),
+    ('tools/development/code-quality.py', 'quality-test'),
+    ('tools/development/code-quality-baseline.json', 'quality-test'),
 )
 
 # Owner keys and the MediaTek radio firmware never enter a build, whatever folder they are in.
