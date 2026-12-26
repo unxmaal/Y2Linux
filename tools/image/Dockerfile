@@ -4,6 +4,7 @@
 # every argument; nothing here asks git, and only the apt step has a network.
 #   locked-env -> linux-source -> kernel-source -> kernel
 #   env-unpack -> env-base -> env-check (compares the env folder) -> output
+#   locked-env -> observer -> observer-test -> output
 #   base -> rust (mounted into platform and reborn-build)
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> keys -> images -> output
@@ -209,7 +210,7 @@ done
 python3 tools/development/audio-fixtures.py /tmp/prog/audio
 SH
 
-# y2-observer. Its self-test is left out: no built player program is started on the build machine.
+# y2-observer.
 FROM locked-env AS observer
 COPY --parents --from=proj initramfs/start.S initramfs/init.c initramfs/*.h kernel/usb \
     kernel/diagnostic /project/
@@ -218,6 +219,16 @@ RUN --network=none clang --target=arm-linux-gnueabi -mcpu=cortex-a7 -marm -mfloa
     -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pie -nostdlib -static \
     -fuse-ld=lld -Wl,--build-id=none,-e,_start,--gc-sections,-z,max-page-size=4096 \
     -Wall -Wextra -Werror /project/initramfs/start.S /project/initramfs/init.c -o /y2-observer
+
+# Its self-test, as tools/build runs it: qemu-arm, one line, gone before it opens any device. It is
+# the one built program the build starts.
+FROM observer AS observer-test
+RUN --network=none <<SH
+set -eu
+said=$(timeout 60 qemu-arm -cpu cortex-a7 /y2-observer --selftest)
+[ "$said" = 'Y2DIAG SELFTEST ARM EABI OK' ] || { echo "y2-observer --selftest said: $said"; exit 1; }
+echo "$said" > /observer-selftest
+SH
 
 # The Rust toolchain of the official archives, in the layout of a rustup folder.
 FROM base AS rust
@@ -399,6 +410,7 @@ FROM scratch AS output
 ARG WORK NAME
 # The checks' stamps: without a copy BuildKit would skip their stages.
 COPY --link --from=env-check /env-checked /checks/environment
+COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
 COPY --link --from=images /out/ /
 COPY --link --from=kernel /out/ /kernel/
 COPY --link --from=programs /tmp/prog/ /
