@@ -114,9 +114,9 @@ The result is `out/y2-build/BOOTIMG.img` (kernel and rescue initramfs) and
 
 ### Last.fm app key (optional)
 
-Last.fm needs an API account (last.fm/api/account/create). Put its key and shared secret, never in the source, into
-`~/.local/share/y2linux/lastfm-api.json` as `{"api_key": "…", "shared_secret": "…"}` with `chmod 600`. The build copies it
-into the image as `/usr/share/reborn/lastfm-api.json` (mode 0600); without it Settings → Last.fm says the build has no key
+Last.fm needs an API account (last.fm/api/account/create). Give its key and shared secret, never in the source, to the
+build in the variables `Y2_LASTFM_API_KEY` and `Y2_LASTFM_SHARED_SECRET` (both or neither). The build writes them into the
+image as `/usr/share/reborn/lastfm-api.json` (mode 0600); without them Settings → Last.fm says the build has no key
 and only the `.scrobbler.log` file works.
 
 ## 5. Test (optional, recommended)

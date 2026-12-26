@@ -261,6 +261,12 @@ class Container(unittest.TestCase):
         for option in ('--env', '-e', '--env-file', '--label'):
             self.assertNotIn(option, line)
 
+    def test_a_stop_reaches_the_program_in_the_container(self):
+        # Docker passes the signal to process 1, and a shell as process 1 ignores it.
+        with tempfile.TemporaryDirectory() as folder:
+            line = package.command('img', folder, Path(folder) / 'e', None, True)
+        self.assertIn('--init', line[:line.index('img')])
+
     def test_packaging_reads_stdin_once_before_it_reads_the_root(self):
         script = (HELPERS / 'package.sh').read_text()
         remade = script.index('keyroot.py')
