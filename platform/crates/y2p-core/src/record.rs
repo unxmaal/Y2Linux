@@ -65,6 +65,11 @@ pub fn atomic_json<T: Serialize + ?Sized>(
     result
 }
 
+/// `atomic_json` for a record the player reads: group 991 and 0640.
+pub fn shared_json<T: Serialize + ?Sized>(path: &Path, value: &T, durable: bool) -> io::Result<()> {
+    todo!()
+}
+
 /// `boot.private_directory`: create each missing component 0700 (never through a symlink or a
 /// non-directory) and set the directory itself to 0700, also when it already existed. `run/y2` alone
 /// gets group 991 and 0710: the player opens the locks in it by name, and cannot list it.

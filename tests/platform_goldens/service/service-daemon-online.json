@@ -182,7 +182,7 @@
      "source": null,
      "tls_ready": false
     },
-    "mode": "0o600",
+    "mode": "0o640",
     "type": "file"
    },
    "/run/y2/time.lock": {
@@ -213,7 +213,7 @@
      "state": "Unavailable",
      "views": []
     },
-    "mode": "0o600",
+    "mode": "0o640",
     "type": "file"
    }
   },
@@ -265,7 +265,7 @@
      },
      "traffic_counters": {}
     },
-    "mode": "0o600",
+    "mode": "0o640",
     "type": "file"
    }
   },

@@ -206,6 +206,7 @@ class UpdateTests(unittest.TestCase):
         # percentage to Reborn (the core's part of the platform's download test).
         self.run_core('queue')
         self.assertEqual((self.root/'run/y2/update-check-progress').read_text(), '100 check\n')
+        self.assertEqual((self.root/'run/y2/update-check-progress').stat().st_mode & 0o7777, 0o640)
 
     def test_full_install_writes_both_images_reads_back_and_clears_request(self):
         self.run_core('queue')
