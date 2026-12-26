@@ -5,7 +5,7 @@ use crate::{record, root::tests::tempdir::Dir};
 use serde_json::json;
 use std::{
     fs::{self, File, Permissions},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{chown, MetadataExt, PermissionsExt},
 };
 
 fn entries(folder: &Path) -> Vec<String> {
@@ -43,14 +43,23 @@ fn a_missing_folder_is_made() {
 
 #[test]
 fn modes_do_not_depend_on_what_was_there() {
-    let dir = Dir::new();
-    let folder = dir.path().join("live");
-    fs::create_dir(&folder).unwrap();
-    fs::set_permissions(&folder, Permissions::from_mode(0o700)).unwrap();
-    assert!(publish(&folder, "usb", &json!(1)).unwrap());
-    assert_eq!(fs::metadata(&folder).unwrap().mode() & 0o7777, 0o750);
-    let file = folder.join("usb.json");
-    assert_eq!(fs::metadata(file).unwrap().mode() & 0o7777, 0o640);
+    for before in [0o750, 0o700] {
+        let dir = Dir::new();
+        let folder = dir.path().join("live");
+        fs::create_dir(&folder).unwrap();
+        if fs::metadata("/proc/self").unwrap().uid() == 0 {
+            chown(&folder, None, Some(991)).unwrap();
+        } else {
+            eprintln!("not root: the folder keeps its group, which proves nothing about setgid");
+        }
+        fs::set_permissions(&folder, Permissions::from_mode(before)).unwrap();
+        assert!(publish(&folder, "usb", &json!(1)).unwrap());
+        let made = fs::metadata(&folder).unwrap();
+        assert_eq!(made.mode() & 0o7777, 0o2750, "before {before:o}");
+        let file = fs::metadata(folder.join("usb.json")).unwrap();
+        assert_eq!(file.mode() & 0o7777, 0o640);
+        assert_eq!(file.gid(), made.gid());
+    }
 }
 
 #[test]
