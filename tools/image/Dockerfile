@@ -369,7 +369,7 @@ set -eu
 apt-get update
 apt-get install -y --no-install-recommends libdbus-1-dev dbus libsqlite3-dev libasound2-dev \
     libdrm-dev libgbm-dev libegl-dev libgles-dev libblkid-dev libmount-dev uuid-dev zlib1g-dev \
-    python3-pil dosfstools nodejs
+    python3-pil dosfstools nodejs busybox openssl
 rm -rf /var/lib/apt/lists/*
 install -d -o builder -g builder /stamp
 SH
@@ -464,20 +464,16 @@ set -eu
 umask 022
 export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=6
 export PKG_CONFIG_PATH=/ffmpeg/lib/pkgconfig LD_LIBRARY_PATH=/ffmpeg/lib
-export CARGO_INCREMENTAL=0
+# On the layer's disk, as on a host: one test reads a folder in the order ext4 gives.
+export CARGO_INCREMENTAL=0 TMPDIR=/var/tmp/reborn
+mkdir $TMPDIR
 cd $REBORN
 cargo fmt --all --check
 cargo clippy --offline --locked --workspace --all-targets -j6 -- -D warnings
-# mogrix's six as_root() tests need newuidmap and a subuid range, which no step has: there
-# "unshare --map-auto" never returns. They run on a host, until they skip by themselves.
-cargo test --offline --locked --workspace --no-fail-fast -j6 -- \
-    --skip app_runs_as_user_990_and_nothing_more \
-    --skip limits_apply_as_user_990 \
-    --skip app_as_user_990_dies_with_the_thread_that_started_it \
-    --skip a_full_disk_does_not_stop_the_app \
-    --skip install_as_root_gives_state_to_user_990 \
-    --skip state_folder_belongs_to_user_990_when_root
+# mogrix's tests that need newuidmap and a range of users, which no step has, say SKIPPED.
+cargo test --offline --locked --workspace --no-fail-fast -j6
 node --test crates/reborn-platform/src/share/tests/page.test.mjs
+rm -rf /var/tmp/reborn
 echo passed > /stamp/reborn-test
 SH
 
