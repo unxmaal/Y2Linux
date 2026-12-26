@@ -1740,3 +1740,6 @@ mod own_tests;
 
 #[path = "media_repair_tests.rs"]
 mod repair_tests;
+
+#[path = "media_repair_limit_tests.rs"]
+mod repair_limit_tests;
