@@ -400,6 +400,22 @@ int main(void){
   reset();charger(&c);bat.raw=raws[i];y2_charger_run(&c);
   assert(c.active && c.source==Y2_SOURCE_DCP && c.charge_ua==levels[i]);
  }
+ /* Eric's Y2, 2026-12-25: a replug at rest near full, the cell rising 86 mV at 650 mA.
+  * Below the near-full start the full current stays. */
+ int rest_uv[]={4070000,4080000,4100000,4122509,4140000};
+ for(unsigned i=0;i<5;i++) {
+  reset();charger(&c);
+  bat.raw=rest_uv[i]/219.727+1;y2_charger_run(&c);
+  assert(c.active && c.charge_ua==(i?200000:650000));
+  bat.raw=(rest_uv[i]+c.charge_ua*0.133)/219.727;
+  clock_ms+=1000;y2_charger_run(&c);assert(c.active && !c.fault);
+  regs[0]&=~0x20;bat.raw=rest_uv[i]/219.727+1;clock_ms+=1000;y2_charger_run(&c);assert(!c.active && !c.cycle.finish);
+  regs[0]|=0x20;clock_ms+=1000;y2_charger_run(&c);
+  bat.raw=(rest_uv[i]+c.charge_ua*0.133)/219.727;
+  clock_ms+=1000;y2_charger_run(&c);assert(c.active && !c.fault);
+ }
+ /* The guard itself is as before. */
+ bat.raw=19115;clock_ms+=1000;y2_charger_run(&c);assert(!c.active && (c.fault&Y2_FAULT_VOLTAGE));
  bat.raw=17000;source_kind=0;supply.budget=500000;
  /* A busy PHY defers classification and leaves engines off; never guesses DCP. */
  reset();charger(&c);phy_error=-EAGAIN;y2_charger_run(&c);
