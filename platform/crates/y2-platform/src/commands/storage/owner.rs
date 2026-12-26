@@ -3,7 +3,8 @@
 //!
 //! A folder is given last, when nothing in it failed and a look through it finds nothing new: the
 //! player loses settings when a folder is its own and a file in it is not. So it does not matter
-//! where a run is interrupted, and the next one goes into folders that are the player's too.
+//! where a run is interrupted, and the next one goes into folders that are the player's too. The
+//! top alone is also given after an error in what the player can do without.
 //! Everything goes by open descriptor; what is looked at is what is changed.
 // SPDX-License-Identifier: GPL-2.0-only
 use crate::commands::power::unix::PLAYER;
@@ -29,7 +30,8 @@ const SHOWN: usize = 512;
 const OPEN: usize = 64;
 /// How often a folder is looked through again while new files keep coming.
 const ROUNDS: u32 = 8;
-/// What the player cannot do without. Done first; a limit counts only here.
+/// What the player cannot do without. Done first; an error or a limit counts only here and in the
+/// top itself.
 const NEEDED: [&CStr; 5] = [
     c"state",
     c"library.db",
@@ -340,6 +342,8 @@ pub struct Repair<'a> {
     seen: usize,
     changed: usize,
     failures: Vec<Left>,
+    /// What failed in what the player can do without.
+    spared: Vec<Left>,
     left: Vec<Left>,
 }
 
@@ -374,6 +378,7 @@ impl<'a> Repair<'a> {
             seen: 0,
             changed: 0,
             failures: Vec::new(),
+            spared: Vec::new(),
             left: Vec::new(),
         }
     }
@@ -399,6 +404,7 @@ impl<'a> Repair<'a> {
             State::Incomplete
         };
         let mut left = self.failures;
+        left.append(&mut self.spared);
         left.append(&mut self.left);
         left.truncate(REPORTED);
         Report {
@@ -648,11 +654,20 @@ impl<'a> Repair<'a> {
         note(&mut self.left, path, reason.to_owned());
     }
 
-    /// Neither the current folder nor one above it is given any more.
+    /// Neither the current folder nor one above it is given any more; the top still is if the player
+    /// can do without what failed.
     fn fail(&mut self, name: Option<&CStr>, reason: String) {
         let path = self.path(name);
-        note(&mut self.failures, path, reason);
-        for folder in &mut self.branch.0 {
+        // Neither a name nor a folder below the top: the top itself.
+        let top = name.is_none() && self.branch.0.len() < 2;
+        let counts = top || self.is_needed(name.unwrap_or_default());
+        let notes = if counts {
+            &mut self.failures
+        } else {
+            &mut self.spared
+        };
+        note(notes, path, reason);
+        for folder in self.branch.0.iter_mut().skip(usize::from(!counts)) {
             folder.failed = true;
         }
     }
