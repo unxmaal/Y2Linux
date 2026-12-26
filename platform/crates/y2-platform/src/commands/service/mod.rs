@@ -1,10 +1,9 @@
-//! Group `service`: `update`, `firmware` and `service-daemon`.
+//! Group `service`: `update`, `firmware`, `service-daemon` and `player-start`.
 // SPDX-License-Identifier: GPL-2.0-only
 pub(crate) mod daemon;
 mod download;
 mod image;
-#[allow(dead_code)]
-pub mod player;
+mod player;
 mod process;
 pub mod radiofw;
 mod requests;
@@ -64,6 +63,7 @@ fn update_route(args: &[&str]) -> Option<Command> {
 pub fn route(args: &[&str]) -> Option<Command> {
     match args {
         ["service-daemon"] => Some(Box::new(daemon::serve)),
+        ["player-start"] => Some(Box::new(player::run)),
         ["update", rest @ ..] => update_route(rest),
         ["firmware", action, path @ ..]
             if ["status", "scan", "install"].contains(action) && path.len() <= 1 =>

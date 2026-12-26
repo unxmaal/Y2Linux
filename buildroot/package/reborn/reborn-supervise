@@ -21,6 +21,7 @@ text_screen=
 saver=
 napper=
 result=0
+attempt=0
 # Root's own folders: never the player's, where a link would let it have any file emptied.
 RUN=/run/y2/player
 LOGS=/data/logs/player
@@ -93,7 +94,8 @@ run() {
             startup=$RUN/startup-last.jsonl
             record "$startup" '' || startup=/dev/null
         }
-        /usr/bin/reborn 2>"$startup" &
+        # It turns into the player, so its pid and exit status are the player's.
+        /usr/sbin/y2-platform player-start 2>"$startup" &
         child=$!
         record "$RUN/process.pid" '%s\n' "$child"
         wait "$child"; result=$?
@@ -107,7 +109,8 @@ run() {
         if [ $((ended - started)) -ge 60 ]; then attempt=0; fi
         attempt=$((attempt + 1))
         record "$LOG" '{"event":"process_exit","status":%s,"attempt":%s}\n' "$result" "$attempt"
-        [ "$attempt" -lt "$1" ] || break
+        # 125: it could not be made the player's user, and never will be by trying again.
+        [ "$attempt" -lt "$1" ] && [ "$result" -ne 125 ] || break
         sleep $((attempt * 2))
     done
     # Here, so that a change while the screen starts is not missed.
@@ -134,6 +137,7 @@ explain() {
         return
     fi
     reason='The app stopped 5 times.'
+    [ "$result" -ne 125 ] || reason='The app could not start.'
     if [ "$result" -gt 128 ]; then error="signal $((result - 128))"; else error="exit $result"; fi
     last=$(tail -n 1 "$startup" 2>/dev/null)
     case "$last" in *'"event":"fatal"'*)
@@ -177,7 +181,7 @@ if [ -z "$refused" ]; then run 5 && exit 0; fi
 # The boot screen still holds the display if Reborn never showed a picture.
 killall reborn-splash 2>/dev/null
 while :; do
-    event='"event":"restart_budget_exhausted","attempts":5'
+    event='"event":"restart_budget_exhausted","attempts":'$attempt
     [ -z "$refused" ] || event='"event":"start_refused"'
     record "$LOG" '{%s}\n' "$event"
     explain
