@@ -105,6 +105,9 @@ class Allowance(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn('code-quality-extra.json', said)
                 self.assertNotIn('Traceback', said)
+        self.extra.write_text('{')
+        code, said = self.check()
+        self.assertEqual((code, 'Traceback' in said), (1, False))
 
     def test_update_takes_nothing_from_a_tree_with_an_allowance(self):
         self.code('app/player', 5)

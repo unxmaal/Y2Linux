@@ -18,6 +18,11 @@ A regression is printed as `metric: where: baseline -> now` and the exit status 
 reviewed exception, explained in the commit), `--update` writes the current figures as the new baseline; the
 baseline's diff is part of the commit and its review.
 
+A Reborn tree with somebody's additions (mogrix's rules make one) may bring tools/code-quality-extra.json, of
+the baseline's shape: an allowance on top of the baseline, figure by figure. Each one used is named, one larger
+than needed is a warning (the baseline has slack where an improvement was not recorded), and `--update` refuses
+such a tree. The file is never committed here or in Y2Reborn.
+
 usage: code-quality.py [--reborn DIR] [--update]
 """
 import json
@@ -38,6 +43,8 @@ PER_CRATE = ('unsafe', 'unwrap', 'panic', 'allow')
 PER_FILE = ('json_lookups', 'long_lines')
 # Lengths only warn (owner, 2026-11-19: a one-line fix must never fail the gate on length).
 WARN_ONLY = ('long_functions', 'long_files')
+# In the Reborn tree.
+EXTRA = 'tools/code-quality-extra.json'
 
 
 def blank(source):
@@ -180,15 +187,46 @@ def measure(roots, base):
     return figures
 
 
-def regressions(baseline, now):
+def allowance(path):
+    """The figures of the file at `path`, {} without one."""
+    if not path.is_file():
+        return {}
+    try:
+        extra = json.loads(path.read_text())
+    except ValueError:
+        extra = None
+    if not isinstance(extra, dict) or not all(
+            metric in PER_CRATE + PER_FILE and isinstance(values, dict)
+            and all(type(value) is int and value > 0 for value in values.values())
+            for metric, values in extra.items()):
+        sys.exit(f'{path}: wants {{metric: {{crate or file: a number above 0}}}}, metrics: '
+                 + ', '.join(PER_CRATE + PER_FILE))
+    return extra
+
+
+def regressions(baseline, now, extra):
     found = []
     for metric, values in now.items():
-        before = baseline.get(metric, {})
+        before, more = baseline.get(metric, {}), extra.get(metric, {})
         for where, value in values.items():
-            old = before.get(where, 0)
-            if metric == 'markers' or value > old:
-                found.append(f'{metric}: {where}: {old} -> {value}')
+            old, allowed = before.get(where, 0), more.get(where, 0)
+            if metric == 'markers' or value > old + allowed:
+                found.append(f'{metric}: {where}: {old}' + (f' + {allowed}' if allowed else '') + f' -> {value}')
     return found
+
+
+def allowances(baseline, now, extra):
+    """A line for each allowance used, and one for each that is larger than needed."""
+    used, large = [], []
+    for metric, values in sorted(extra.items()):
+        for where, allowed in sorted(values.items()):
+            old = baseline.get(metric, {}).get(where, 0)
+            needed = max(0, now[metric].get(where, 0) - old)
+            if needed:
+                used.append(f'allowance used: {metric}: {where}: {old} + {min(needed, allowed)}')
+            if needed < allowed:
+                large.append(f'warning (allowance): {metric}: {where}: {allowed} allowed, {needed} needed')
+    return used + large
 
 
 def main():
@@ -206,12 +244,17 @@ def main():
     for metric in now:
         now[metric] = {k: v for k, v in now[metric].items() if 'Y2Reborn/crates/y2p-contract' not in k
                        and k != 'reborn/y2p-contract'}
+    extra = allowance(reborn / EXTRA)
     if '--update' in args:
+        if (reborn / EXTRA).exists():
+            sys.exit(f'--update: {reborn} has {EXTRA}: record the baseline from a tree without additions')
         BASELINE.write_text(json.dumps(now, indent=1, sort_keys=True) + '\n')
         print(f'baseline written: {sum(len(v) for v in now.values())} entries')
         return 0
     baseline = json.loads(BASELINE.read_text())
-    found = regressions(baseline, now)
+    for line in allowances(baseline, now, extra):
+        print(line)
+    found = regressions(baseline, now, extra)
     for line in found:
         print(('warning (length): ' if line.split(':')[0] in WARN_ONLY else '') + line)
     found = [line for line in found if line.split(':')[0] not in WARN_ONLY]
