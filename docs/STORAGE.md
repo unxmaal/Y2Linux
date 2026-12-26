@@ -94,6 +94,10 @@ automatically.
   it too (Windows: Properties → Tools → Check; macOS: Disk Utility → First Aid), but First Aid
   does not always fix what the player finds; reformatting (back up first) always does.
 - An ext4 card with damage is not mounted (*Needs repair*); Repair SD Card works for it too.
+- **An ext4 card used with an earlier image** can hold songs that only root may read: the player does
+  not see them. `y2-media own` (over USB SSH, with nothing playing from the card) gives them to the
+  player; files of other users stay as they are. The card is away for a moment: leave it in until
+  the command ends. Cut off, run it again. FAT32 and exFAT cards need nothing.
 - Copying to the card from a computer: use the USB cable (the card is a drive next to Internal
   Storage) rather than a card reader; with a reader, switch the player off before taking the card
   out and eject it on the computer before unplugging.
@@ -176,6 +180,7 @@ y2-media status                          # the SD card (writable, read_only_reas
 y2-media write --holder reborn --seconds 60   # a write window on the protected card (--release ends it)
 y2-media verify                          # the background check of a card mounted while its check ran (read_only: checking)
 cat /data/system/platform/sd-admissions.json  # the last 10 checks: time, verdict, elapsed_ms, background
+y2-media own                             # an ext4 card of an earlier image: root's private files to the player
 y2-media repair                          # what Settings > Storage > Repair SD Card runs
 cat /data/system/platform/sd-repair-last.json # the last repair, no names
 ```

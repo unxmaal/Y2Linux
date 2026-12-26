@@ -56,7 +56,7 @@ impl Parsed<'_> {
     }
 }
 
-const MEDIA_ACTIONS: [&str; 10] = [
+const MEDIA_ACTIONS: [&str; 11] = [
     "mount",
     "unmount",
     "check",
@@ -66,6 +66,7 @@ const MEDIA_ACTIONS: [&str; 10] = [
     "format",
     "grow",
     "repair",
+    "own",
     "write",
 ];
 const INTERNAL_ACTIONS: [&str; 5] = ["status", "mount", "unmount", "provision", "setup"];
@@ -206,7 +207,8 @@ fn media_exit(action: &str, state: Option<&str>) -> u8 {
         None => true,
         Some(state) => {
             matches!(state, "Failed" | "Degraded")
-                || (["mount", "format", "grow", "repair"].contains(&action) && state != "Ready")
+                || (["mount", "format", "grow", "repair", "own"].contains(&action)
+                    && state != "Ready")
         }
     };
     u8::from(failed)
@@ -228,6 +230,12 @@ fn media_command(root: &y2p_core::Root, request: &MediaRequest) -> Outcome {
                 );
             }
             return Reply::sorted(&answer, u8::from(answer.failure.is_some()));
+        }
+        "own" => {
+            let owned = media::own(root)?;
+            let cut = matches!(&owned.owner, Some(given) if given.state != owner::State::Ready);
+            let exit = media_exit(action, owned.record.state.as_deref());
+            return Reply::sorted(&owned, exit.max(u8::from(cut)));
         }
         "format" | "grow" => media::change_card(root, action, request.confirm_cid.as_deref())?,
         "repair" => media::repair(root)?,
@@ -264,6 +272,7 @@ mod tests {
         assert_eq!(media_exit("reconcile", Some("Degraded")), 1);
         assert_eq!(media_exit("reconcile", Some("Unavailable")), 0);
         assert_eq!(media_exit("mount", Some("Unavailable")), 1);
+        assert_eq!(media_exit("own", Some("Unavailable")), 1);
         assert_eq!(media_exit("verify", None), 1);
     }
 }

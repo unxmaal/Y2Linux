@@ -1,5 +1,6 @@
 """Every test module is run by tools/production/tests.sh, or is named here with the reason it is not."""
 from pathlib import Path
+import importlib.util
 import re
 import unittest
 
@@ -34,6 +35,13 @@ class RunnerInventory(unittest.TestCase):
         self.assertEqual(sorted(present - run - set(listed)), [], 'run by nothing')
         self.assertEqual(sorted((run | set(listed)) - present), [], 'named but missing')
         self.assertEqual(sorted(run & set(listed)), [], 'both run and listed as not')
+
+    def test_the_quick_runner_leaves_out_only_named_modules(self):
+        spec = importlib.util.spec_from_file_location('script_tests', ROOT/'tools/development/script-tests.py')
+        quick = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(quick)
+        self.assertEqual(set(quick.modules()), named((ROOT/'tools/production/tests.sh').read_text()))
+        self.assertEqual({'test_' + name for name in quick.NEED_A_BUILD} - set(quick.modules()), set())
 
     def test_a_comment_runs_nothing(self):
         self.assertEqual(named('python3 -m unittest tests.test_a -v\n  # tests.test_b is off for now\n'), {'test_a'})

@@ -47,10 +47,9 @@ fn modes_do_not_depend_on_what_was_there() {
         let dir = Dir::new();
         let folder = dir.path().join("live");
         fs::create_dir(&folder).unwrap();
-        if fs::metadata("/proc/self").unwrap().uid() == 0 {
+        // Without it the folder keeps its group, which proves nothing about setgid.
+        if crate::needs::root() {
             chown(&folder, None, Some(991)).unwrap();
-        } else {
-            eprintln!("not root: the folder keeps its group, which proves nothing about setgid");
         }
         fs::set_permissions(&folder, Permissions::from_mode(before)).unwrap();
         assert!(publish(&folder, "usb", &json!(1)).unwrap());

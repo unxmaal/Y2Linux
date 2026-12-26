@@ -282,6 +282,7 @@ pub const COMMANDS: &[Command] = &[
     command("media", &[
         positional("action").choices(&[
             "mount", "unmount", "check", "status", "reconcile", "verify", "format", "grow", "repair", "write",
+            "own",
         ]),
         option("--holder").choices(&["reborn", "report", "radiofw", "usb"]).default(Default::Str("reborn"))
             .help("write only: who holds the window"),

@@ -13,7 +13,7 @@ use y2p_core::{command, mounts::mounts_at, Root};
 pub const SETTING: &str = "/data/system/platform/usb-sd-disk.json";
 /// The lend record: written before the card leaves the player, removed once it is back.
 const LENT: &str = "/run/y2/sd-lent.json";
-const LIFECYCLE: &str = "/run/y2/media-lifecycle.json";
+pub(super) const LIFECYCLE: &str = "/run/y2/media-lifecycle.json";
 /// The refusal of every media operation while the computer has the card.
 pub const ON_COMPUTER: &str = "sd_on_computer";
 
@@ -112,10 +112,15 @@ pub fn detach(root: &Root, lend: &Lend) -> Result<bool, Failure> {
 pub fn end(root: &Root, admit: bool) -> Result<(), Failure> {
     unlink_missing_ok(&root.path(LENT))?;
     if admit {
-        let mut record = lifecycle(root);
-        record.retry = Some(true);
-        record.attempts = Some(0);
-        atomic_json(&root.path(LIFECYCLE), &record, false)?;
+        ask_for_admission(root)?;
     }
     Ok(())
+}
+
+/// Have the service admit the card at its next look.
+pub(super) fn ask_for_admission(root: &Root) -> Result<(), Failure> {
+    let mut record = lifecycle(root);
+    record.retry = Some(true);
+    record.attempts = Some(0);
+    atomic_json(&root.path(LIFECYCLE), &record, false)
 }
