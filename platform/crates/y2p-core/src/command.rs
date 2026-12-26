@@ -10,13 +10,18 @@
 use crate::Root;
 use serde::Deserialize;
 use std::{
-    env, fs,
+    env,
+    fs::{self, File},
     io::{Read, Write},
     os::{
-        fd::{AsRawFd, BorrowedFd},
-        unix::process::CommandExt,
+        fd::{AsRawFd, BorrowedFd, OwnedFd},
+        unix::{
+            fs::{FileExt, OpenOptionsExt},
+            process::CommandExt,
+        },
     },
-    process::{Command, Stdio},
+    path::Path,
+    process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -87,8 +92,8 @@ pub fn run_status_with(
     runner.run_status_with(argv, timeout, limit, failure_output)
 }
 
-/// `run_status_with` for a command that writes: it inherits the locked `hold`, so that the lock
-/// lasts until it is gone, whatever becomes of its caller.
+/// `run_status_with` for a command that writes: whatever becomes of its caller, it works on to its
+/// end. It inherits the locked `hold`, so that the lock lasts until then, and prints into a file.
 pub fn run_writer(
     root: &Root,
     argv: &[&str],
@@ -170,7 +175,7 @@ impl Runner for Processes {
         limit: usize,
         hold: BorrowedFd<'_>,
     ) -> Written {
-        real_child(argv, timeout, limit, true, Some(hold.as_raw_fd()))
+        writer_child(argv, timeout, limit, hold)
     }
 }
 
@@ -338,6 +343,60 @@ fn real_status(
     (written.outcome, written.exit)
 }
 
+/// `argv` as every child runs: see `real`. Only stdout is left to the caller. A `bound` is for a child
+/// that prints into a file: nothing in the file system may grow beyond it, a device is not a file.
+fn prepared(argv: &[&str], keep_fd: Option<libc::c_int>, bound: Option<usize>) -> Option<Command> {
+    let (program, args) = argv.split_first()?;
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    new_session(&mut command);
+    if let Some(fd) = keep_fd {
+        // SAFETY: fcntl(), signal() and setrlimit() only make system calls in the forked child
+        // before exec.
+        unsafe {
+            command.pre_exec(move || {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let Some(bound) = bound else {
+                    return Ok(());
+                };
+                let most = libc::rlimit {
+                    rlim_cur: bound as libc::rlim_t,
+                    rlim_max: bound as libc::rlim_t,
+                };
+                // Ignored, the signal of a full file does not end the child: its write fails.
+                if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR
+                    || libc::setrlimit(libc::RLIMIT_FSIZE, &most) < 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    Some(command)
+}
+
+fn unavailable() -> Written {
+    Written {
+        outcome: Outcome {
+            ok: false,
+            reason: Some("command_unavailable".into()),
+            output: None,
+        },
+        exit: None,
+        living: None,
+    }
+}
+
 /// `real_status`, and the child when it outlives its kill.
 fn real_child(
     argv: &[&str],
@@ -346,45 +405,11 @@ fn real_child(
     failure_output: bool,
     keep_fd: Option<libc::c_int>,
 ) -> Written {
-    let unavailable = Written {
-        outcome: Outcome {
-            ok: false,
-            reason: Some("command_unavailable".into()),
-            output: None,
-        },
-        exit: None,
-        living: None,
+    let started = prepared(argv, keep_fd, None)
+        .and_then(|mut command| command.stdout(Stdio::piped()).spawn().ok());
+    let Some(mut child) = started else {
+        return unavailable();
     };
-    let Some((program, args)) = argv.split_first() else {
-        return unavailable;
-    };
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .env_clear()
-        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    new_session(&mut command);
-    if let Some(fd) = keep_fd {
-        // SAFETY: fcntl() is async-signal-safe; it runs in the forked child before exec.
-        unsafe {
-            command.pre_exec(move || {
-                let flags = libc::fcntl(fd, libc::F_GETFD);
-                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-    }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(_) => return unavailable,
-    };
-    let pid = child.id() as libc::pid_t;
     let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
     let mut stdout = child.stdout.take().expect("piped stdout");
     let (sender, receiver) = mpsc::channel();
@@ -441,16 +466,31 @@ fn real_child(
         }
     }
     if failure.is_some() {
-        kill_tree(pid);
-        // As Python's 50 ms wait: a child stuck in D state is left behind.
-        let until = Instant::now() + Duration::from_millis(50);
-        while Instant::now() < until && !child.gone() {
-            thread::sleep(Duration::from_millis(1));
-        }
+        kill_and_wait(&mut child);
     }
+    ended(child, status, failure, &output, failure_output)
+}
+
+/// SIGKILL for the whole tree, and Python's 50 ms wait: a child stuck in D state is left behind.
+fn kill_and_wait(child: &mut Child) {
+    kill_tree(child.id() as libc::pid_t);
+    let until = Instant::now() + Duration::from_millis(50);
+    while Instant::now() < until && !child.gone() {
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// What is told of a child that ended with `status` or was killed for `failure`.
+fn ended(
+    mut child: Child,
+    status: Option<ExitStatus>,
+    failure: Option<&str>,
+    output: &[u8],
+    failure_output: bool,
+) -> Written {
     let living = failure.is_some() && !child.gone();
     let ok = failure.is_none() && status.is_some_and(|s| s.success());
-    let text = String::from_utf8_lossy(&output);
+    let text = String::from_utf8_lossy(output);
     let outcome = Outcome {
         ok,
         reason: failure.map(str::to_owned).or(if ok {
@@ -466,6 +506,78 @@ fn real_child(
         exit,
         living: living.then(|| Box::new(child) as Box<dyn Living>),
     }
+}
+
+/// Where a writer prints: on the player both are in memory.
+const RUNTIME: &str = "/run/y2";
+/// How far a writer's file may grow beyond its limit: as much as one read of a pipe.
+const BEYOND: usize = 4096;
+/// Between two looks at the size of a writer's file.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// A file without a name: it is gone with the last process that has it.
+fn nameless() -> std::io::Result<File> {
+    let open = |folder: &Path| {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_TMPFILE)
+            .open(folder)
+    };
+    open(Path::new(RUNTIME)).or_else(|_| open(&env::temp_dir()))
+}
+
+/// `real_child` that prints into a file: without its caller a pipe would end it at its next line.
+fn writer_child(argv: &[&str], timeout: f64, limit: usize, hold: BorrowedFd<'_>) -> Written {
+    let bound = limit.saturating_add(BEYOND);
+    let started = nameless().ok().and_then(|file| {
+        let mut command = prepared(argv, Some(hold.as_raw_fd()), Some(bound))?;
+        let child = command.stdout(file.try_clone().ok()?).spawn().ok()?;
+        Some((child, file))
+    });
+    let Some((mut child, file)) = started else {
+        return unavailable();
+    };
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
+    let too_long = || file.metadata().is_ok_and(|file| file.len() > limit as u64);
+    let pidfd = crate::sys::pidfd_open(child.id() as libc::pid_t).ok();
+    let (mut status, mut failure) = (None, None);
+    while status.is_none() && failure.is_none() {
+        status = child.try_wait().ok().flatten();
+        let left = deadline.saturating_duration_since(Instant::now());
+        if too_long() {
+            failure = Some("command_output_limit");
+        } else if status.is_none() && left.is_zero() {
+            failure = Some("command_timeout");
+        } else if status.is_none() {
+            wait_for_end(pidfd.as_ref(), left.min(LOOK));
+        }
+    }
+    if status.is_none() {
+        kill_and_wait(&mut child);
+    }
+    let mut output = vec![0; bound];
+    let mut length = 0;
+    // At its own place: the child writes at the file's.
+    while let Ok(n @ 1..) = file.read_at(&mut output[length..], length as u64) {
+        length += n;
+    }
+    ended(child, status, failure, &output[..length], true)
+}
+
+/// Until the process of `pidfd` has ended, `left` at most.
+fn wait_for_end(pidfd: Option<&OwnedFd>, left: Duration) {
+    let Some(pidfd) = pidfd else {
+        return thread::sleep(left.min(Duration::from_millis(10)));
+    };
+    let mut entry = [libc::pollfd {
+        fd: pidfd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    }];
+    // Interrupted: the caller looks again.
+    let _ = crate::sys::poll(&mut entry, left, crate::sys::Rounding::Up);
 }
 
 /// Every process below `pid`, also those that started their own session (`common.descendants`).
