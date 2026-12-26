@@ -1056,8 +1056,7 @@ fn tool(name: &str) -> bool {
 fn y2media_layout_is_pinned_to_the_first_players() {
     // STORAGE-SETUP: every player's Y2Media equals the owner's (made 2026-10-10), whatever
     // e2fsprogs defaults are: features, inodes, blocks, reserve, label and UUID.
-    if !tool("mkfs.ext4") || !tool("dumpe2fs") {
-        eprintln!("skipped: native ext4 tools required");
+    if !y2p_core::needs::host(tool("mkfs.ext4") && tool("dumpe2fs"), "ext4 tools") {
         return;
     }
     let directory = Fixture::new();

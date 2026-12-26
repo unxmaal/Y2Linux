@@ -417,8 +417,7 @@ fn whoever_may_not_become_the_player_starts_nothing() {
 
 #[test]
 fn the_started_program_is_991_without_capabilities() {
-    if !is_root() {
-        eprintln!("not root: the_started_program_is_991_without_capabilities did not run");
+    if !y2p_core::needs::root() {
         return;
     }
     let fixture = marked();
@@ -469,15 +468,14 @@ fn the_started_program_is_991_without_capabilities() {
     let realtime = &told["Max realtime priority"];
     match realtime.as_str() {
         "1 1" => {}
-        "0 0" => eprintln!("a container's root: the limit for real-time priority was not set"),
+        "0 0" => drop(y2p_core::needs::full_root(false, "real-time priority")),
         other => panic!("{other}"),
     }
 }
 
 #[test]
 fn root_without_a_right_it_needs_starts_nothing() {
-    if !is_root() {
-        eprintln!("not root: root_without_a_right_it_needs_starts_nothing did not run");
+    if !y2p_core::needs::root() {
         return;
     }
     for (right, step) in [

@@ -42,48 +42,49 @@ for debug in "$project/platform/target/debug" "$project/../Y2Reborn/target/debug
         rm -rf "$debug"
     fi
 done
-cd platform || exit 1
-cargo fmt
-out=$(cargo clippy --offline --locked --all-targets -q 2>&1 | grep -E '^(warning|error)' -A6)
-[ -z "$out" ] || { echo "$out" | head -30; echo "GATE FAIL clippy"; exit 1; }
-# A type check links nothing: libdbus-sys (y2-radiod) only needs pkg-config to answer for the target.
-out=$(PKG_CONFIG_ALLOW_CROSS=1 cargo check --offline --locked -q --target armv7-unknown-linux-gnueabihf 2>&1 |
-    grep -E '^(warning|error)' -A6)
-[ -z "$out" ] || { echo "$out" | head -20; echo "GATE FAIL armv7"; exit 1; }
-if ! out=$(python3 "$project/tools/development/code-quality.py" 2>&1); then
-    echo "$out" | head -30
-    echo "GATE FAIL code quality (docs/CODING-STANDARD.md; an improvement is recorded with --update)"
-    exit 1
-fi
-log=$(cargo test --offline --locked -q 2>&1)
-if echo "$log" | grep -qE 'FAILED|^error'; then
-    echo "$log" | grep -E 'FAILED|panicked|^error' -A6 | head -30
-    echo "GATE FAIL tests"
-    exit 1
-fi
-cargo build --offline --locked -q || exit 1
-if [ -z "$baseline" ]; then
-    cd "$project" || exit 1
-    log=$(Y2_PLATFORM_RUST="$project/platform/target/debug/y2-platform" PYTHONPATH=.:tests python3 -m unittest \
+# Judged by exit status; the text is only looked at for warnings, so it must have no colour (CI asks for it).
+export CARGO_TERM_COLOR=never
+fail() { printf '%s\n' "$log" | tail -40; echo "GATE FAIL $1"; exit 1; }
+stage() {
+    name=$1; shift
+    log=$("$@" 2>&1) || fail "$name (exit $?)"
+}
+no_warning() { ! printf '%s\n' "$log" | grep -qE '^(warning|error)' || fail "$1"; }
+armv7() { PKG_CONFIG_ALLOW_CROSS=1 cargo check --offline --locked -q --target armv7-unknown-linux-gnueabihf; }
+goldens() {
+    Y2_PLATFORM_RUST="$project/platform/target/debug/y2-platform" PYTHONPATH=.:tests python3 -m unittest -v \
         tests.test_platform_differential tests.test_platform_argparse tests.test_platform_devices \
         tests.test_platform_reports tests.test_platform_observation tests.test_platform_suspend tests.test_platform_power_rpc \
-        tests.test_runner_inventory 2>&1)
-    if ! echo "$log" | tail -1 | grep -q '^OK'; then
-        echo "$log" | grep -E '^(FAIL|ERROR)' | head -20
-        echo "GATE FAIL goldens"
-        exit 1
+        tests.test_runner_inventory tests.test_platform_gate
+}
+contract() { (cd "$reborn" && cargo test --offline -q -p reborn-platform reborn_reads_the_platform); }
+cd platform || exit 1
+stage fmt cargo fmt
+stage clippy cargo clippy --offline --locked --all-targets -q
+no_warning clippy
+# A type check links nothing: libdbus-sys (y2-radiod) only needs pkg-config to answer for the target.
+stage armv7 armv7
+no_warning armv7
+stage 'code quality: docs/CODING-STANDARD.md, an improvement is recorded with --update' \
+    python3 "$project/tools/development/code-quality.py"
+stage tests cargo test --offline --locked -q
+stage build cargo build --offline --locked -q
+if [ -z "$baseline" ]; then
+    cd "$project" || exit 1
+    stage goldens goldens
+    printf '%s\n' "$log" | tail -1 | grep -q '^OK' || fail goldens
+    # Y2_ALL_TESTS=1 (CI): a test that did not run is a failure.
+    if printf '%s\n' "$log" | tail -1 | grep -q skipped; then
+        printf '%s\n' "$log" | grep '\.\.\. skipped'
+        [ "${Y2_ALL_TESTS:-}" != 1 ] || fail 'goldens: skipped'
     fi
-    python3 tools/development/record-compat.py || { echo "GATE FAIL /data records"; exit 1; }
+    stage '/data records' python3 tools/development/record-compat.py
     reborn="$project/../Y2Reborn"
-    if [ -d "$reborn" ]; then
-        python3 tools/development/reborn-contract.py "$reborn" >/dev/null || exit 1
-        out=$(cd "$reborn" && cargo test --offline -q -p reborn-platform reborn_reads_the_platform 2>&1)
-        if ! echo "$out" | grep -q 'test result: ok. 1 passed'; then
-            echo "$out" | grep -A40 'differences:' | head -60
-            echo "GATE FAIL Reborn contract"
-            exit 1
-        fi
-    fi
+    log="no Y2Reborn at $reborn"
+    [ -d "$reborn" ] || fail 'Reborn contract'
+    stage 'Reborn contract' python3 tools/development/reborn-contract.py "$reborn"
+    stage 'Reborn contract' contract
+    printf '%s\n' "$log" | grep -q 'test result: ok. 1 passed' || fail 'Reborn contract: did not run'
     echo "GATE OK"
     exit 0
 fi
@@ -94,7 +95,8 @@ python3 "$project/tools/development/platform-raw-goldens.py" target/debug/y2-pla
     exit 1
 }
 differences=$(diff -rq "$baseline" "$now")
-if [ -n "$differences" ]; then
+same=$?
+if [ "$same" -ne 0 ]; then
     echo "$differences" | head -20
     echo "GATE FAIL raw ($(echo "$differences" | wc -l) cases differ from the baseline)"
     exit 1
