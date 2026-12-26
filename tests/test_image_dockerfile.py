@@ -261,6 +261,25 @@ class KeyImports(unittest.TestCase):
                 self.assertEqual(done.returncode != 0, bool(code), done.stderr)
 
 
+class PublicCodecs(unittest.TestCase):
+    def test_the_check_names_the_library_and_not_kconfigs_record_of_the_option(self):
+        script = (IMAGE / 'helpers/codecs.sh').read_text()
+        block = re.search(r'^if find .*\n(?:    .*\n)+fi$', script, re.M).group()
+        record = 'build/buildroot-config/br2/package/libfreeaptx.h'
+        library = 'per-package/bluez-alsa/target/usr/lib/libfreeaptx.so.0.2.2'
+        source = 'build/libfreeaptx-0.2.2/Makefile'
+        for names, fails in (((record,), False), ((record, library), True), ((source,), True)):
+            with tempfile.TemporaryDirectory() as folder, self.subTest(names):
+                (Path(folder) / 'per-package').mkdir()
+                for name in names:
+                    path = Path(folder) / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text('')
+                done = subprocess.run(['sh', '-c', f'set -eu\nB={folder}\n{block}\n'],
+                                      capture_output=True, text=True)
+                self.assertEqual(done.returncode != 0, fails, done.stdout)
+
+
 class Variant(unittest.TestCase):
     """The public codec set: the defconfigs cfg.py writes."""
 
