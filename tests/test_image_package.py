@@ -4,8 +4,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from tools.image import package
+from tools.production import source_notice
 
 HELPERS = Path(__file__).resolve().parents[1] / 'tools/image/helpers'
 
@@ -39,6 +41,12 @@ class Command(unittest.TestCase):
                           f'{self.key}:/owner.pub:ro'])
         self.assertEqual(line[-2:], ['--stock', str(self.stock)])
 
+    def test_the_container_is_told_where_the_sources_are(self):
+        line = self.command(pages={'Y2Linux': 'https://github.com/someone/Y2Linux', 'Y2Reborn': None})
+        given = [line[i + 1] for i, part in enumerate(line) if part == '--env']
+        self.assertEqual(given, ['Y2_LINUX_PAGE=https://github.com/someone/Y2Linux'])
+        self.assertLess(line.index('--env'), line.index('img'))
+
     def test_the_public_package_is_given_no_key(self):
         line = self.command(public=True, public_key=None)
         self.assertNotIn('/owner.pub', ' '.join(line))
@@ -68,6 +76,25 @@ class StandIns(unittest.TestCase):
         self.assertEqual(self.git('rev-parse', 'HEAD').stdout, 'c' * 40 + '\n')
         status = self.git('status', '--porcelain')
         self.assertEqual((status.returncode, status.stdout), (0, ''))
+
+    def test_the_source_notice_gets_both_addresses(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folders = [Path(temp) / name for name in ('Y2Linux', 'Y2Reborn')]
+            tools = Path(temp) / 'bin'
+            tools.mkdir()
+            shutil.copy(HELPERS / 'package-git', tools / 'git')
+            (tools / 'git').chmod(0o755)
+            for folder in folders:
+                folder.mkdir()
+            pages = {f'Y2_{name}_PAGE': f'https://github.com/someone/Y2{name.title()}'
+                     for name in ('LINUX', 'REBORN')}
+            path = f'{tools}:/usr/bin:/bin'
+            with mock.patch.dict('os.environ', {'PATH': path, **pages}):
+                said = source_notice.notice(source_notice.PUBLIC, *folders, True)
+            for page in pages.values():
+                self.assertIn(page, said)
+            with mock.patch.dict('os.environ', {'PATH': path}):
+                self.assertIsNone(source_notice.address(folders[0]))
 
     def test_git_fails_on_anything_else_and_without_a_commit(self):
         self.assertNotEqual(self.git('log').returncode, 0)

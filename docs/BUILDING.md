@@ -103,7 +103,7 @@ On the first run this:
 
 A first build takes about 8–10 minutes on a 16-thread machine (kernel ≈2 min, Buildroot ≈6 min
 with the Bootlin cross toolchain). Buildroot builds packages in parallel (per-package
-directories) and keeps compiler output in `.cache/ccache`, so a later clean build is faster.
+directories).
 Resume a stage of an existing build with `--resume kernel|buildroot|artifacts`: about 1 minute,
 because only packages whose inputs changed are rebuilt (Reborn, fdk-aac and bluez-alsa are
 tracked by their inputs; this project's small helpers always rebuild). Logs for each stage are in

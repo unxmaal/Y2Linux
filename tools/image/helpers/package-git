@@ -1,8 +1,11 @@
 #!/bin/sh
 # Stand-in for git while packaging: the sources are exported from one commit, so it is the head
-# and nothing is changed. Anything else fails.
+# and nothing is changed. The pages come from build.py. Anything else fails.
 case "$*" in
     'rev-parse HEAD') [ -n "${Y2_GIT_COMMIT:-}" ] || exit 128; echo "$Y2_GIT_COMMIT" ;;
     'status --porcelain') ;;
+    'remote get-url origin')
+        case "$(pwd)" in */Y2Reborn) page=${Y2_REBORN_PAGE:-} ;; *) page=${Y2_LINUX_PAGE:-} ;; esac
+        [ -n "$page" ] || exit 2; echo "$page" ;;
     *) echo "package git stand-in: UNKNOWN QUERY: git $*" >&2; exit 99 ;;
 esac

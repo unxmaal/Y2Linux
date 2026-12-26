@@ -321,6 +321,7 @@ class Main(Folder):
             'tools/production/release.json': json.dumps({'rootfs_version': 'x.7'}),
             'tools/image/Dockerfile': 'x\n', 'platform/a': 'a\n'})
         git(self.repo, 'tag', '-a', 'v1', '-m', 'v1')
+        git(self.repo, 'remote', 'add', 'origin', 'https://github.com/someone/Y2')
         self.stock = self.folder / 'stock'
         self.stock.mkdir()
         self.export = self.folder / 'package'
@@ -382,7 +383,9 @@ class Main(Folder):
             self.assertFalse(set(VALUES) & set(environ), line)
             no_values(self, ' '.join(environ.values()))
             self.assertNotIn('--secret', line)
-            self.assertNotIn('--env', line)
+            given = [line[k + 1] for k, part in enumerate(line) if part == '--env']
+            self.assertEqual(given, [f'Y2_{name}_PAGE=https://github.com/someone/Y2'
+                                     for name in ('LINUX', 'REBORN')] if i == at else [])
             if i == at:
                 self.assertEqual(json.loads(data), VALUES)
             else:

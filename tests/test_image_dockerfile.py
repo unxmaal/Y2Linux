@@ -308,6 +308,10 @@ class Inputs(unittest.TestCase):
             self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
                             name)
 
+    def test_packaging_has_a_reborn_folder_for_the_source_notice(self):
+        self.assertTrue(any(word == 'RUN' and 'install -d $REBORN' in rest
+                            for word, rest in stages()['package'][1]))
+
     def test_packaging_gets_every_file_package_py_copies(self):
         script = (IMAGE.parents[1] / 'tools/production/package.py').read_text()
         named = set(re.findall(r"""'((?:docs|tools|tests|buildroot/inputs)[^'\s]*)'""", script))

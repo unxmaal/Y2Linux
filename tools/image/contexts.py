@@ -74,6 +74,7 @@ PROJECT = (
     ('tools/production/system_update.py', 'package'),
     ('tools/production/composition.py', 'package'),
     ('tools/production/boot_update.py', 'package'),
+    ('tools/production/source_notice.py', 'package'),
     ('docs/INSTALL.md', 'package'),
     ('docs/RECOVERY-AND-UPDATES.md', 'package'),
     ('docs/architecture', 'package'),
