@@ -164,6 +164,17 @@ struct BootRecord {
     identity: Value,
 }
 
+/// What the history keeps of an earlier boot, as that boot wrote it.
+#[derive(Serialize)]
+struct Row {
+    boot_id: Value,
+    last_stage: Value,
+    orderly_shutdown: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    failed_scripts: Value,
+    identity: Value,
+}
+
 /// The previous boot.json as the next boot reads it: the counters and flags it decides on, and the
 /// fields it takes over as they were written (missing ones as `null`).
 #[derive(Deserialize, Default)]
@@ -230,16 +241,13 @@ fn transition(
             0
         });
         if known {
-            let mut row = json!({
-                "boot_id": previous.boot_id,
-                "last_stage": previous.last_stage,
-                "orderly_shutdown": previous.orderly_shutdown,
-                "identity": previous.identity,
-            });
-            if !previous.failed_scripts.is_null() {
-                row["failed_scripts"] = previous.failed_scripts;
-            }
-            history.push(row);
+            history.push(json!(Row {
+                boot_id: previous.boot_id.clone(),
+                last_stage: previous.last_stage,
+                orderly_shutdown: previous.orderly_shutdown,
+                failed_scripts: previous.failed_scripts,
+                identity: previous.identity,
+            }));
             history = history.split_off(history.len().saturating_sub(HISTORY));
         }
     }
