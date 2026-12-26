@@ -164,8 +164,10 @@ explain() {
     [ "$error" = "$folded" ] ||
         error="$(printf '%s\n' "$error" | sed '2s/^\(.\{27\}\).*/\1/'))"
 }
+# BusyBox takes no number for its own group, which is always there.
+saving() { [ -n "$saver" ] && kill -0 "$saver" 2>/dev/null; }
 report_line() {
-    if [ -n "$saver" ] && kill -0 "$saver" 2>/dev/null; then
+    if saving; then
         echo 'Saving a report...'
         return
     fi
@@ -211,7 +213,7 @@ while :; do
     fi
     # In the background: the screen shows at once and a stop is not held up. Again after a change
     # of the card while no storage has taken the report.
-    if [ ! -s "$RUN/report-saved" ] && ! kill -0 "$saver" 2>/dev/null; then
+    if [ ! -s "$RUN/report-saved" ] && ! saving; then
         save_report >/dev/null 2>&1 &
         saver=$!
     fi
