@@ -120,7 +120,7 @@ def parser():
     p.add_argument('--reuse-contexts', action='store_true', help='build the folder as it is')
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--cache', type=Path, help="Y2Linux's .cache (default: in --linux)")
-    p.add_argument('--rustup', type=Path, default=Path.home() / '.rustup/toolchains')
+    p.add_argument('--rustup', type=Path, help='default: ~/.rustup/toolchains')
     p.add_argument('--work', help='folder inside the build that holds both source trees')
     p.add_argument('--name', help='output folder name inside the build (Y2Linux/out/NAME)')
     p.add_argument('--target', help='build this one stage only')
@@ -144,7 +144,8 @@ def main(argv=None):
                      if value})
         named = {'proj': a.contexts / 'proj', 'reborn': a.contexts / 'reborn'}
         named.update(host_folders(a.linux, a.linux_commit, a.reborn, a.reborn_commit,
-                                  (a.cache or a.linux / '.cache').resolve(), a.rustup))
+                                  (a.cache or a.linux / '.cache').resolve(),
+                                  a.rustup or Path.home() / '.rustup/toolchains'))
         for name in ('downloads', 'dl', 'env'):
             contexts.check_folder(named[name])
     except contexts.Refused as error:
