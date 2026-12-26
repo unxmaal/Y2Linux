@@ -22,12 +22,20 @@
 use super::battery::{interpolate, load_profile, BatteryStatus, Table};
 use crate::reply::{atomic_json, Failure};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fs::{self, Permissions},
+    io,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+};
 use y2p_contract::sleep::Awake;
 use y2p_core::Root;
 
 pub const RECORD: &str = "/data/system/platform/energy.json";
 pub const PREVIOUS: &str = "/data/system/platform/energy.previous.json";
+/// Copies of both and of boot.json for the player, which cannot enter `/data/system`.
+pub const HISTORY: &str = "/run/y2/history";
 /// Reborn's reason for staying awake (`y2p_contract::sleep::Awake`).
 pub const AWAKE_RECORD: &str = "/run/y2/awake.json";
 /// Currents per state measured with a meter (absent until someone does).
@@ -502,6 +510,16 @@ impl Energy {
             let _ = std::fs::rename(root.path(RECORD), root.path(PREVIOUS));
         }
     }
+}
+
+/// Copy a record into `HISTORY`.
+pub fn copy_for_player<T: Serialize>(_root: &Root, _name: &str, _record: Option<&T>) {}
+
+fn history_folder(
+    _path: &Path,
+    _set_group: impl FnOnce(&Path, u32) -> io::Result<()>,
+) -> Result<(), Failure> {
+    todo!()
 }
 
 fn add(map: &mut BTreeMap<String, f64>, key: &str, value: f64) {
