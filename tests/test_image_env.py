@@ -110,7 +110,8 @@ class Unpack(unittest.TestCase):
     def test_the_base_is_unpacked_and_the_packages_are_set_apart(self):
         self.unpack()
         self.assertEqual(os.readlink(self.root / 'rootfs/bin/sh'), 'busybox')
-        for name in ('project', 'src', 'build'):
+        # packages: prepare.py's mount of the archives leaves the folder behind.
+        for name in ('project', 'src', 'build', 'packages'):
             self.assertTrue((self.root / 'rootfs' / name).is_dir(), name)
         self.assertEqual(os.listdir(self.root / 'packages/base'), ['a.apk'])
         self.assertEqual(os.listdir(self.root / 'packages/extra'), ['b.apk'])
