@@ -4,6 +4,7 @@
 //! directory descriptors opened without following symlinks (`fd`).
 // SPDX-License-Identifier: GPL-2.0-only
 use super::storage::{self, data_volume, Volume, INTERNAL};
+use crate::commands::reports::media::{give_player, player_folder};
 use crate::reply::At;
 use crate::reply::{atomic_json, private_directory, Failure, Outcome, Reply};
 use fd::{
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     os::{
-        fd::{AsFd, AsRawFd, BorrowedFd},
+        fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
         unix::fs::DirBuilderExt,
     },
     path::{Path, PathBuf},
@@ -259,8 +260,8 @@ fn commit(root: &Root, token: &str) -> Result<Manifest, Failure> {
     stage_path(root, token)?; // validate before any path access
     let volume = data_volume(root)?;
     let data = open_absolute_directory(&root.path("/data"))?;
-    let stage_root = open_directory(data.as_fd(), "transfer-staging", false)?;
-    let stage = open_directory(stage_root.as_fd(), token, false)?;
+    let stage_root = open_directory(data.as_fd(), "transfer-staging")?;
+    let stage = open_directory(stage_root.as_fd(), token)?;
     let lock = openat(
         stage.as_fd(),
         "lock",
@@ -370,8 +371,22 @@ fn seal(stage: BorrowedFd<'_>, size: i64, expected: &str) -> Result<(), Failure>
     }
     // SAFETY: plain syscall on an open descriptor.
     check(unsafe { libc::fchmod(sealed.as_raw_fd(), 0o644) })?;
+    // The link into the music folder is this same file.
+    give_player(sealed.as_fd())?;
     fsync(sealed.as_fd())?;
     Ok(())
+}
+
+/// The music folder `name` below `parent`, made for the player when it is missing.
+fn music_directory(parent: BorrowedFd<'_>, name: &str) -> Result<OwnedFd, Failure> {
+    let (folder, made) = player_folder(parent, name).at(Path::new(name))?;
+    if made {
+        fsync(parent)?;
+    }
+    if fstat(folder.as_fd())?.dev != fstat(parent)?.dev {
+        return Err(Failure::value("transfer_submount_refused"));
+    }
+    Ok(folder)
 }
 
 /// Publish the sealed upload as `music/<parts>` on its music volume without replacing anything.
@@ -392,12 +407,12 @@ fn publish(
         media = Some(open_absolute_directory(&root.path(INTERNAL))?);
     }
     let base = media.as_ref().map_or(data, AsFd::as_fd);
-    let mut target = open_directory(base, "music", true)?;
+    let mut target = music_directory(base, "music")?;
     let (leaf, directories) = parts
         .split_last()
         .ok_or_else(|| Failure::value("invalid_media_name"))?;
     for part in directories {
-        target = open_directory(target.as_fd(), part, true)?;
+        target = music_directory(target.as_fd(), part)?;
     }
     if let Some(destination) = destination {
         if media_volume(root)?.generation != destination.generation {
@@ -448,6 +463,7 @@ fn publish_copy(
     let result = (|| {
         let mut digest = Sha256::new();
         let mut remaining = size as usize;
+        give_player(out.as_fd())?;
         if (available(out.as_fd())? as i128) - (size as i128) < RESERVE as i128 {
             return Err(Failure::value("transfer_storage_reserve"));
         }
@@ -503,7 +519,7 @@ fn discard(root: &Root, token: &str) -> Result<Discarded, Failure> {
     data_volume(root)?;
     stage_path(root, token)?;
     let staging = open_absolute_directory(&root.path("/data/transfer-staging"))?;
-    let fd = open_directory(staging.as_fd(), token, false)?;
+    let fd = open_directory(staging.as_fd(), token)?;
     let lock = openat(
         fd.as_fd(),
         "lock",

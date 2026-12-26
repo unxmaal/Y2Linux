@@ -4,6 +4,7 @@
 //! owner's stock package present, the real system.img is read as well.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
+use crate::commands::reports::media::owners::Owners;
 use crate::testing::{ok, repository, Fixture};
 use serde_json::{json, Value};
 use std::{process::Command, time::Duration};
@@ -543,4 +544,90 @@ fn one_reviewed_list_everywhere() {
     kept.sort();
     all.sort();
     assert_eq!(kept, all);
+}
+
+/// Internal Storage as the recorded, live Y2Media mount, with its music folder.
+fn with_internal() -> Fixture {
+    let fixture = Fixture::new();
+    let mount = "40 30 179:8 / /media/internal rw - ext4 /dev/mmcblk0p8 rw\n";
+    fixture
+        .put("/proc/sys/kernel/random/boot_id", "boot-a\n")
+        .put("/proc/self/mountinfo", mount)
+        .put_json(
+            "/run/y2/internal-media.json",
+            &json!({"state": "Ready", "boot_id": "boot-a", "mount_id": 40, "device_id": "179:8"}),
+        )
+        .mkdir("/media/internal/music");
+    assert!(internal(&fixture.root));
+    fixture
+}
+
+fn listed(folder: &Path) -> Vec<String> {
+    let entries = fs::read_dir(folder).unwrap().flatten();
+    entries
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn the_firmware_folder_and_its_note_are_the_players() {
+    let fixture = with_internal();
+    let owners = Owners::watch();
+    let folder = inbox(&fixture.root).unwrap();
+    owners.has(&fixture, INTERNAL_INBOX);
+    owners.has(&fixture, &format!("{INTERNAL_INBOX}/README.txt"));
+    assert_eq!(listed(&folder), ["README.txt"]);
+    assert_eq!(fixture.mode(INTERNAL_INBOX), 0o755);
+    // Every later pass leaves both alone.
+    fixture.put(&format!("{INTERNAL_INBOX}/README.txt"), "mine");
+    inbox(&fixture.root).unwrap();
+    assert_eq!(
+        fixture.read(&format!("{INTERNAL_INBOX}/README.txt")),
+        "mine"
+    );
+    assert_eq!(owners.count(), 2);
+}
+
+#[test]
+fn the_firmware_drive_stays_with_root() {
+    let fixture = Fixture::new();
+    let owners = Owners::watch();
+    let folder = inbox(&fixture.root).unwrap();
+    assert_eq!(listed(&folder), ["README.txt"]);
+    assert_eq!(fixture.mode(INBOX), 0o700);
+    assert_eq!(owners.count(), 0);
+}
+
+#[test]
+fn a_note_or_folder_that_is_a_link_is_not_followed() {
+    use std::os::unix::fs::symlink;
+    let fixture = with_internal();
+    fixture.mkdir("/outside").mkdir(INTERNAL_INBOX);
+    let note = fixture.path(&format!("{INTERNAL_INBOX}/README.txt"));
+    symlink(fixture.path("/outside/new"), &note).unwrap();
+    let _ = inbox(&fixture.root);
+    assert!(
+        listed(&fixture.path("/outside")).is_empty(),
+        "written through"
+    );
+    fs::remove_file(&note).unwrap();
+    fs::remove_dir(fixture.path(INTERNAL_INBOX)).unwrap();
+    symlink(fixture.path("/outside"), fixture.path(INTERNAL_INBOX)).unwrap();
+    assert!(inbox(&fixture.root).is_err());
+    assert!(
+        listed(&fixture.path("/outside")).is_empty(),
+        "written through"
+    );
+}
+
+#[test]
+fn a_note_or_folder_that_cannot_be_given_is_not_left() {
+    let fixture = with_internal();
+    let owners = Owners::answering(|_| Some(libc::EIO));
+    assert!(inbox(&fixture.root).is_err(), "no owner is set");
+    assert!(!fixture.exists(INTERNAL_INBOX));
+    drop(owners);
+    let _owners = Owners::answering(|name| (name != "Firmware").then_some(libc::EIO));
+    assert!(inbox(&fixture.root).is_err());
+    assert!(listed(&fixture.path(INTERNAL_INBOX)).is_empty());
 }

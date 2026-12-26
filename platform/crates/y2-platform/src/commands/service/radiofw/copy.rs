@@ -6,9 +6,15 @@ use super::{
     PathBuf, Result, Reviewed, Root, SystemTime, ENOSPC, FOLDER, INBOX, INTERNAL_INBOX, README,
     SD_INBOX, SOURCE, STATE, UNIX_EPOCH,
 };
+use crate::commands::reports::media::{give_player, open_at, player_folder, stat_at};
 use serde::{Deserialize, Serialize};
+use std::io::{self, Write};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::MetadataExt;
+
+const DIRECTORY: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+const NOTE: &str = "README.txt";
 
 /// The MTP roots the responder exports (its record), as device paths below the root.
 pub(super) fn roots(root: &Root) -> Vec<PathBuf> {
@@ -82,25 +88,54 @@ fn mkdir_exist_ok(path: &Path, mode: u32) -> Result<()> {
 }
 
 /// Where the copy goes, created with its note when needed: the Firmware folder on
-/// Internal Storage, else the Firmware drive's folder on Y2DATA.
+/// Internal Storage (the player's), else the Firmware drive's folder on Y2DATA (root's).
 pub(crate) fn inbox(root: &Root) -> Result<PathBuf> {
-    let folder = if internal(root) {
-        let folder = root.path(INTERNAL_INBOX);
-        mkdir_exist_ok(&folder, 0o755)?;
-        folder
+    let player = internal(root);
+    let folder = root.path(if player { INTERNAL_INBOX } else { INBOX });
+    let parent = folder.parent().unwrap_or(Path::new("/"));
+    let opened = if player {
+        open_at(None, &parent.to_string_lossy(), DIRECTORY, 0)
+            .and_then(|music| player_folder(music.as_fd(), FOLDER))
+            .map(|(folder, _)| folder)
     } else {
-        let folder = root.path(INBOX);
-        if let Some(parent) = folder.parent() {
-            crate::reply::mkdir_parents(parent, 0o700)?;
-        }
+        crate::reply::mkdir_parents(parent, 0o700)?;
         mkdir_exist_ok(&folder, 0o700)?;
-        folder
+        open_at(None, &folder.to_string_lossy(), DIRECTORY, 0)
     };
-    let note = folder.join("README.txt");
-    if !note.exists() {
-        fs::write(&note, README).map_err(|e| os_path(e, &note))?;
-    }
+    opened.map_err(|e| os_path(e, &folder)).and_then(|opened| {
+        leave_note(&opened, player).map_err(|e| os_path(e, &folder.join(NOTE)))
+    })?;
     Ok(folder)
+}
+
+/// The note in the opened folder, unless something has its name already. It gets that name last, so
+/// a link there is not followed and a note is never half written.
+fn leave_note(folder: &OwnedFd, player: bool) -> io::Result<()> {
+    const NEW: &str = ".README.txt.part";
+    if stat_at(folder, NOTE).is_ok() {
+        return Ok(());
+    }
+    let unlink = || y2p_core::sys::unlinkat(folder.as_fd(), c".README.txt.part", 0);
+    let _ = unlink();
+    let new = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let mut file = fs::File::from(open_at(Some(folder), NEW, new, 0o666)?);
+    let written = (|| {
+        if player {
+            give_player(file.as_fd())?;
+        }
+        file.write_all(README.as_bytes())?;
+        y2p_core::sys::linkat(
+            folder.as_fd(),
+            c".README.txt.part",
+            folder.as_fd(),
+            c"README.txt",
+        )
+    })();
+    let _ = unlink();
+    match written {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        result => result,
+    }
 }
 
 /// Where an owner's copy may be: the Firmware drive, or a Firmware folder on
@@ -149,7 +184,7 @@ fn remove(root: &Root, source: &Path) {
 /// note; anything the owner put there stays).
 fn tidy(root: &Root) {
     let folder = root.path(INTERNAL_INBOX);
-    if fs::remove_file(folder.join("README.txt")).is_ok() {
+    if fs::remove_file(folder.join(NOTE)).is_ok() {
         let _ = fs::remove_dir(&folder);
     }
 }
