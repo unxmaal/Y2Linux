@@ -323,9 +323,23 @@ RUN --network=none \
     --mount=type=bind,from=dl,source=wireless-regdb,target=/project/.cache/buildroot-dl/wireless-regdb \
     sh /usr/local/lib/images.sh $VARIANT
 
-# What packaging needs, around the Buildroot tree (it takes fakeroot and mkfs.ext4 from it). The
-# stock firmware is not given to BuildKit: package.py binds it into a container of this image.
-FROM keys AS package
+# What packaging reads, and no more: package.py loads this into docker's image store. From the
+# Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
+# firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
+FROM base AS package
+COPY --from=keys $OUT/buildroot/.config $OUT/buildroot/
+COPY --from=keys $OUT/buildroot/images $OUT/buildroot/images
+COPY --from=keys $OUT/buildroot/target $OUT/buildroot/target
+COPY --from=keys $OUT/buildroot/host/bin $OUT/buildroot/host/bin
+COPY --from=keys $OUT/buildroot/host/sbin $OUT/buildroot/host/sbin
+COPY --from=keys $OUT/buildroot/host/etc $OUT/buildroot/host/etc
+COPY --from=keys $OUT/buildroot/host/lib/libfakeroot* $OUT/buildroot/host/lib/libext2fs.so* \
+    $OUT/buildroot/host/lib/libcom_err.so* $OUT/buildroot/host/lib/libe2p.so* \
+    $OUT/buildroot/host/lib/libblkid.so* $OUT/buildroot/host/lib/libuuid.so* \
+    $OUT/buildroot/host/lib/
+COPY --from=keys $OUT/versions.json $OUT/kernel-source-commit $OUT/
+COPY --from=br-source $BRSRC/COPYING $BRSRC/
+COPY --from=dl wireless-regdb $PROJECT/.cache/buildroot-dl/wireless-regdb/
 COPY helpers/package-git /usr/local/bin/git
 COPY helpers/package-ssh-keygen /usr/local/bin/ssh-keygen
 COPY helpers/package.sh /usr/local/lib/
