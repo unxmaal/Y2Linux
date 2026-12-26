@@ -9,6 +9,7 @@ from tools.production.ffmpeg9 import apply as apply_ffmpeg9
 from tools.production.application import (source_version as reborn_source_version,
                                          source_version_at_commit)
 from tools.production.modernize_buildroot import apply as apply_buildroot_modernization
+from tools.image.helpers import key_files
 PROJECT=Path(__file__).resolve().parents[2]
 REBORN=PROJECT.parent/'Y2Reborn'
 JOBS=str(os.cpu_count() or 4)
@@ -41,58 +42,33 @@ def kernel_release_base(project):
     return '{VERSION}.{PATCHLEVEL}.{SUBLEVEL}'.format(**fields)
 
 
-# The app's Last.fm key (owner's API account; never in the source). Copied
-# 0600 into the build folder for post-build, which installs it as
-# /usr/share/reborn/lastfm-api.json; without it the image has no Last.fm.
-LASTFM_KEY = Path.home() / '.local/share/y2linux/lastfm-api.json'
-
-
-def lastfm_key(out, source=None):
-    source = LASTFM_KEY if source is None else source
-    target = out / 'lastfm-api.json'
-    target.unlink(missing_ok=True)
-    if not source.is_file():
-        print('lastfm: no app key (%s); the image has no Last.fm' % source, flush=True)
+# The app's Last.fm key (the owner's API account) and the error report receiver's build-wide
+# upload key (tools/reports/README.md), neither in the source. They are given as variables
+# (tools/image/helpers/key_files.py) and rendered 0600 into the build folder for post-build,
+# which installs them; without one the image lacks what it is for.
+def _key_file(out, target, values):
+    name = target.rsplit('/', 1)[-1]
+    path = out / name
+    path.unlink(missing_ok=True)
+    who, _, names, without = next(entry for entry in key_files.FILES if entry[1] == target)
+    values = os.environ if values is None else values
+    text = key_files.render({n: values.get(n, '') for n in names}).get(target)
+    if text is None:
+        print('%s: no key (%s not set); %s' % (who, ', '.join(names), without), flush=True)
         return False
-    if source.stat().st_mode & 0o077:
-        raise SystemExit('lastfm: %s must be readable by its owner only (chmod 600)' % source)
-    value = json.loads(source.read_text())
-    if set(value) != {'api_key', 'shared_secret'} or not all(
-            isinstance(v, str) and re.fullmatch(r'[0-9a-f]{32}', v) for v in value.values()):
-        raise SystemExit('lastfm: %s must hold exactly api_key and shared_secret (32 hex digits)' % source)
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as f:
-        json.dump(value, f)
-    print('lastfm: app key included', flush=True)
+        f.write(text)
+    print('%s: key included' % who, flush=True)
     return True
 
 
-
-# The error report receiver's build-wide upload key (tools/reports/README.md:
-# made by tools/reports/new_upload_key.py, also set as the Worker's UPLOAD_KEY).
-# Installed as /usr/share/y2linux/report-upload.json; without it the image never
-# uploads and Reborn offers only Save Report.
-REPORT_KEY = Path.home() / '.local/share/y2linux/report-upload.json'
+def lastfm_key(out, values=None):
+    return _key_file(out, 'usr/share/reborn/lastfm-api.json', values)
 
 
-def report_upload_key(out, source=None):
-    source = REPORT_KEY if source is None else source
-    target = out / 'report-upload.json'
-    target.unlink(missing_ok=True)
-    if not source.is_file():
-        print('reports: no upload key (%s); the image saves reports but never uploads them' % source, flush=True)
-        return False
-    if source.stat().st_mode & 0o077:
-        raise SystemExit('reports: %s must be readable by its owner only (chmod 600)' % source)
-    value = json.loads(source.read_text())
-    if set(value) != {'upload_key'} or not isinstance(value['upload_key'], str) or \
-            not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', value['upload_key']):
-        raise SystemExit('reports: %s must hold exactly upload_key (32-128 URL-safe characters)' % source)
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, 'w') as f:
-        json.dump(value, f)
-    print('reports: upload key included', flush=True)
-    return True
+def report_upload_key(out, values=None):
+    return _key_file(out, 'usr/share/y2linux/report-upload.json', values)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -102,6 +78,8 @@ def main():
     p.add_argument('--reuse-userspace',type=Path,help='verified production package whose root/data and rescue binaries are retained')
     p.add_argument('--owner-firmware',type=Path,help='ignored since RELEASE-49 (images carry no radio firmware)')
     a=p.parse_args();out=(PROJECT/a.output).resolve()
+    # Checked, and out of the environment before git, make or a compiler is started.
+    keys=key_files.take()
     if not out.is_relative_to(PROJECT/'out') or (out.exists() and not a.resume):p.error('fresh directory inside out required')
     out.mkdir(parents=True,exist_ok=True)
     commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=PROJECT,text=True).strip()
@@ -149,8 +127,8 @@ def main():
     if not a.reuse_userspace:
         apply_buildroot_modernization(source)
         apply_ffmpeg9(source, PROJECT/'.cache/buildroot-dl')
-    lastfm_key(out)
-    report_upload_key(out)
+    lastfm_key(out, keys)
+    report_upload_key(out, keys)
     env=os.environ.copy();env.pop('Y2_PUBLIC_KEY_FILE',None)
     env.pop('Y2_OWNER_FIRMWARE',None)
     build_id = versions.get('build_id', 'Y2LINUX-REBORN-PREMIUM-' + versions['rootfs_version'].rsplit('.', 1)[-1].zfill(2))

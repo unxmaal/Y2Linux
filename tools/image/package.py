@@ -4,8 +4,10 @@ folder bound read-only. BuildKit never sees the stock firmware. build.py --packa
 from pathlib import Path
 
 
-def command(image, stock, export, public_key, public):
-    """The docker command that packages; export must be empty, a private package needs a key."""
+def command(image, stock, export, public_key, public, name=None):
+    """The docker command that packages; export must be empty, a private package needs a key.
+    The container reads the owner's keys from stdin (helpers/keyroot.py): nothing about them is
+    in its specification, which Docker keeps on disk even after the container is removed."""
     stock, export = Path(stock).resolve(), Path(export).resolve()
     if export.exists() and any(export.iterdir()):
         raise SystemExit(f'{export}: not empty')
@@ -15,7 +17,10 @@ def command(image, stock, export, public_key, public):
     options = ['--public'] if public else ['--public-key', '/owner.pub']
     if not public:
         mounts.append(f'{Path(public_key).resolve()}:/owner.pub:ro')
-    line = ['docker', '--context', 'rootless', 'run', '--rm', '--network=none', '--user', '0:0']
+    line = ['docker', '--context', 'rootless', 'run', '--rm', '--network=none', '--user', '0:0',
+            '--interactive', '--log-driver', 'none']
+    if name:
+        line += ['--name', name]
     for mount in mounts:
         line += ['--volume', mount]
     return line + [image, 'sh', '/usr/local/lib/package.sh', *options, '--stock', str(stock)]

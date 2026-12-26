@@ -88,7 +88,7 @@ class Main(unittest.TestCase):
             if moving:
                 commit(self.repo, {'platform/a': str(dest)})
         patches = (mock.patch.object(build, 'HERE', self.repo),
-                   mock.patch.object(build, 'watch', lambda line, *_: self.lines.append(line)),
+                   mock.patch.object(build, 'watch', lambda line, *_, **__: self.lines.append(line)),
                    mock.patch.object(build, 'host_folders', lambda *_: dict.fromkeys(
                        ('downloads', 'dl', 'env', 'rust'), self.root)),
                    mock.patch.object(contexts, 'export', export))

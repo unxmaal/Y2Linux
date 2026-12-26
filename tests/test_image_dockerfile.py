@@ -144,63 +144,35 @@ class Remaining(unittest.TestCase):
             self.assertIn(name, kernel)
         self.assertNotIn("-exec cp {} /out/", kernel)
 
-    def test_secrets_are_mounted_in_the_key_stage_alone(self):
-        holders = [name for name in stages() if 'type=secret' in text_of(name)]
-        self.assertEqual(holders, ['keys'])
-        for secret in ('id=lastfm', 'id=report'):
-            self.assertIn(secret, text_of('keys'))
-        self.assertEqual(stages()['keys'][0], 'rootfs')
+    def test_buildkit_is_given_no_key(self):
+        text = (IMAGE / 'Dockerfile').read_text()
+        self.assertNotIn('type=secret', text)
+        self.assertNotIn('KEYS_LABEL', text)
+        self.assertNotIn('keys', stages())
+        for name in ('Y2_LASTFM_API_KEY', 'Y2_LASTFM_SHARED_SECRET', 'Y2_REPORT_UPLOAD_KEY'):
+            self.assertNotIn(name, text)
 
-    def test_a_hand_chosen_label_marks_a_new_key(self):
-        declared = [name for name in stages()
-                    if any(word == 'ARG' and 'KEYS_LABEL' in rest
-                           for word, rest in stages()[name][1])]
-        self.assertEqual(declared, ['keys'])
-        arguments = [rest for word, rest in instructions() if word == 'ARG']
-        self.assertFalse([a for a in arguments if 'api_key' in a or 'HASH' in a])
-
-    def test_what_holds_the_keys_gives_only_the_final_image(self):
-        self.assertIn('sh /usr/local/lib/keys.sh', text_of('keys'))
-        self.assertIn('rm -f $OUT/lastfm-api.json $OUT/report-upload.json',
-                      (IMAGE / 'helpers/keys.sh').read_text())
-        for name in stages():
-            for word, rest in stages()[name][1]:
-                if word == 'COPY' and '--from=keys' in rest:
-                    self.assertIn(name, ('output', 'package'))
-                    self.assertNotIn('logs', rest)
-                    if name == 'output':
-                        self.assertIn('buildroot/images/', rest)
-
-    def test_images_and_package_come_from_the_root_with_the_keys(self):
-        self.assertIn('from=keys', text_of('images'))
-        self.assertNotIn('from=rootfs', text_of('images'))
-        self.assertIn('--from=keys', text_of('package'))
-        self.assertNotIn('from=rootfs', text_of('package'))
+    def test_images_package_and_output_come_from_the_root(self):
+        self.assertIn('from=rootfs', text_of('images'))
+        self.assertIn('--from=rootfs', text_of('package'))
         output = text_of('output')
         self.assertIn('--from=images', output)
-        self.assertIn('--from=keys', output)
-        self.assertNotIn('rootfs.ext2', '\n'.join(
-            line for line in output.splitlines() if '--from=rootfs' in line))
+        self.assertIn('buildroot/images/rootfs.tar', output)
 
     def test_the_packaging_image_is_small(self):
         # It is loaded into docker's image store: not the whole Buildroot tree.
         self.assertEqual(stages()['package'][0], 'base')
         copied = [rest for word, rest in stages()['package'][1]
-                  if word == 'COPY' and '--from=keys' in rest]
+                  if word == 'COPY' and '--from=rootfs' in rest]
         self.assertTrue(copied)
         for rest in copied:
             self.assertNotIn('per-package', rest)
             self.assertNotRegex(rest, r'buildroot/(build|host)/? ')
 
-    def test_the_packaging_image_holds_the_keys_only_inside_the_images(self):
-        script = (IMAGE.parents[1] / 'buildroot/board/y2/post-build-production.sh').read_text()
-        installed = set(re.findall(r'"\$target/(usr/share/[\w/-]+\.json)"', script))
-        self.assertEqual(len(installed), 2)
-        copies = [rest.split() for word, rest in stages()['package'][1]
-                  if word == 'COPY' and '$OUT/buildroot/target' in rest.split()]
-        self.assertEqual(len(copies), 1)
-        for name in installed:
-            self.assertIn('--exclude=' + name, copies[0])
+    def test_packaging_gets_what_puts_the_keys_in(self):
+        package = text_of('package')
+        for name in ('helpers/keyroot.py', 'helpers/key_files.py', 'helpers/templates'):
+            self.assertIn(name, package)
 
     def test_the_stock_firmware_is_never_given_to_buildkit(self):
         text = (IMAGE / 'Dockerfile').read_text()
@@ -232,33 +204,8 @@ class LaterQueries(unittest.TestCase):
         block = re.search(r'^\[ ! -e /tmp/git-unknown \] \|\|\n.*$', text, re.M).group()
         self.fails_only_with_a_query(block + '\ntrue')
 
-    def test_the_key_stage(self):
-        self.helper('keys.sh')
-
     def test_the_codec_stage(self):
         self.helper('codecs.sh')
-
-
-class KeyImports(unittest.TestCase):
-    def test_the_old_ways_key_functions_find_reborns_ffmpeg_version(self):
-        # tools/production/build.py, imported for them, reads it when it is loaded.
-        self.assertIn('FFMPEG_VERSION /tmp/reborn/', text_of('br-source'))
-        script = (IMAGE / 'helpers/keys.sh').read_text()
-        # For that one program only: make would take another source folder as a changed Reborn
-        # and build it again.
-        self.assertIn('Y2_REBORN_SOURCE=/tmp/reborn python3 /usr/local/lib/keys.py', script)
-        self.assertEqual(script.count('Y2_REBORN_SOURCE'), 1)
-
-    def test_the_key_stage_builds_none_of_our_packages_again(self):
-        script = (IMAGE / 'helpers/keys.sh').read_text()
-        block = re.search(r'^if grep .*\n(?:    .*\n)+fi$', script, re.M).group()
-        for built, code in (('busybox\nhost-fakeroot', 0), ('reborn', 1), ('y2-mtp', 1)):
-            with tempfile.TemporaryDirectory() as folder, self.subTest(built):
-                log = Path(folder) / 'log'
-                log.write_text(''.join(f'>>> {name}  Building\n' for name in built.split('\n')))
-                done = subprocess.run(['sh', '-c', f'set -eu\nlog={log}\n{block}\n'],
-                                      capture_output=True)
-                self.assertEqual(done.returncode != 0, bool(code), done.stderr)
 
 
 class PublicCodecs(unittest.TestCase):

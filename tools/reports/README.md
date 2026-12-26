@@ -94,9 +94,9 @@ Needs Node 20 or newer (`npx` fetches wrangler) and the Cloudflare account that 
    ```
    Then `python3 tools/reports/fetch.py --list` lists the bucket.
 
-From then on every release build includes the upload key (`tools/production/build.py` prints
-`reports: upload key included`), and its players show the error report switch, Send Report Now and the one-time
-question. A build without the key file saves reports only. Keep a backup of
+A build takes the upload key from the variable `Y2_REPORT_UPLOAD_KEY` (the value of `upload_key`
+in that file). A build that is given it prints `reports: key included`, and its players show the error report switch, Send Report Now and the one-time
+question. A build without the variable saves reports only. Keep a backup of
 `~/.local/share/y2linux/report-upload.json`: a new key needs the Worker secret changed and a release, and players
 on older releases lose uploads until they update.
 

@@ -7,8 +7,9 @@
 #   locked-env -> observer -> observer-test -> output
 #   base -> rust (mounted into platform and reborn-build)
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
-#   rootfs -> keys -> images -> output
-#   keys -> package (run afterwards by tools/image/package.py, with the stock firmware)
+#   rootfs -> images -> output
+#   rootfs -> package (run afterwards by tools/image/package.py, with the stock firmware and the
+#   owner's keys: no stage is given a key)
 # WORK holds the two source trees inside the build and NAME the output folder below Y2Linux/out.
 # Programs contain these paths: two builds compare byte for byte only with the same ones.
 ARG WORK=/work
@@ -335,19 +336,6 @@ python3 $PROJECT/tools/production/verify-ffmpeg.py --buildroot-output $OUT/build
     { echo 'ROOTFS GIT QUERIES WITHOUT ANSWER:'; sort /tmp/git-unknown | uniq -c; exit 1; }
 SH
 
-# The owner's keys, as secrets. A secret's bytes are not part of the step's cache key, so the
-# label (chosen by hand) is what says that they changed. Without a label nothing happens here.
-# With one, the root is put together again with the keys in it. This stage and those above it
-# are never exported as a cache or pushed; only the images made from them leave the build.
-FROM rootfs AS keys
-COPY --chown=1000:1000 --parents --from=proj tools/production/build.py \
-    tools/production/prepare.py tools/production/ffmpeg9.py \
-    tools/production/modernize_buildroot.py tools/production/application.py $PROJECT/
-COPY helpers/keys.py helpers/keys.sh /usr/local/lib/
-ARG KEYS_LABEL=
-RUN --network=none --mount=type=secret,id=lastfm,uid=1000,mode=0400 \
-    --mount=type=secret,id=report,uid=1000,mode=0400 sh /usr/local/lib/keys.sh
-
 # Rescue archive, device trees and boot images, in the locked environment as today.
 FROM locked-env AS images
 ARG WORK NAME KERNEL_EPOCH BUILD_USER BUILD_HOST VARIANT=private
@@ -364,7 +352,7 @@ COPY --from=programs /tmp/prog/y2-* /build/
 COPY --from=observer /y2-observer /build/
 COPY helpers/images.sh /usr/local/lib/
 RUN --network=none \
-    --mount=type=bind,from=keys,source=$WORK/Y2Linux/out/$NAME/buildroot/target,target=/build/buildroot/target \
+    --mount=type=bind,from=rootfs,source=$WORK/Y2Linux/out/$NAME/buildroot/target,target=/build/buildroot/target \
     --mount=type=bind,from=kernel-source,source=/src,target=/src \
     --mount=type=bind,from=dl,source=wireless-regdb,target=/project/.cache/buildroot-dl/wireless-regdb \
     sh /usr/local/lib/images.sh $VARIANT
@@ -373,24 +361,23 @@ RUN --network=none \
 # Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
 # firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
 FROM base AS package
-COPY --from=keys $OUT/buildroot/.config $OUT/buildroot/
-COPY --from=keys $OUT/buildroot/images $OUT/buildroot/images
-# The key files are left out: packaging reads only etc/y2linux here, and they are in the images.
-COPY --from=keys --exclude=usr/share/reborn/lastfm-api.json \
-    --exclude=usr/share/y2linux/report-upload.json $OUT/buildroot/target $OUT/buildroot/target
-COPY --from=keys $OUT/buildroot/host/bin $OUT/buildroot/host/bin
-COPY --from=keys $OUT/buildroot/host/sbin $OUT/buildroot/host/sbin
-COPY --from=keys $OUT/buildroot/host/etc $OUT/buildroot/host/etc
-COPY --from=keys $OUT/buildroot/host/lib/libfakeroot* $OUT/buildroot/host/lib/libext2fs.so* \
+COPY --from=rootfs $OUT/buildroot/.config $OUT/buildroot/
+COPY --from=rootfs $OUT/buildroot/images $OUT/buildroot/images
+COPY --from=rootfs $OUT/buildroot/target $OUT/buildroot/target
+COPY --from=rootfs $OUT/buildroot/host/bin $OUT/buildroot/host/bin
+COPY --from=rootfs $OUT/buildroot/host/sbin $OUT/buildroot/host/sbin
+COPY --from=rootfs $OUT/buildroot/host/etc $OUT/buildroot/host/etc
+COPY --from=rootfs $OUT/buildroot/host/lib/libfakeroot* $OUT/buildroot/host/lib/libext2fs.so* \
     $OUT/buildroot/host/lib/libcom_err.so* $OUT/buildroot/host/lib/libe2p.so* \
     $OUT/buildroot/host/lib/libblkid.so* $OUT/buildroot/host/lib/libuuid.so* \
     $OUT/buildroot/host/lib/
-COPY --from=keys $OUT/versions.json $OUT/kernel-source-commit $OUT/
+COPY --from=rootfs $OUT/versions.json $OUT/kernel-source-commit $OUT/
 COPY --from=br-source $BRSRC/COPYING $BRSRC/
 COPY --from=dl wireless-regdb $PROJECT/.cache/buildroot-dl/wireless-regdb/
 COPY helpers/package-git /usr/local/bin/git
 COPY helpers/package-ssh-keygen /usr/local/bin/ssh-keygen
-COPY helpers/package.sh /usr/local/lib/
+COPY helpers/package.sh helpers/keyroot.py helpers/key_files.py /usr/local/lib/
+COPY helpers/templates /usr/local/lib/templates
 COPY --chown=1000:1000 --parents --from=proj tools/production/package.py \
     tools/production/validate.py tools/production/layout.py tools/production/owner_data.py \
     tools/production/privacy.py tools/production/system_update.py tools/production/composition.py \
@@ -415,7 +402,7 @@ COPY --link --from=images /out/ /
 COPY --link --from=kernel /out/ /kernel/
 COPY --link --from=programs /tmp/prog/ /
 COPY --link --from=observer /y2-observer /
-COPY --link --from=keys $WORK/Y2Linux/out/$NAME/buildroot/images/rootfs.tar \
+COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/buildroot/images/rootfs.tar \
     $WORK/Y2Linux/out/$NAME/buildroot/images/rootfs.ext2 /buildroot/images/
 COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/buildroot/.config /buildroot/.config
 COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/config.third $WORK/Y2Linux/out/$NAME/config.full \
