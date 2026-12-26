@@ -1,4 +1,6 @@
 """The script that runs the image build: its arguments and what it refuses."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import shutil
@@ -93,9 +95,10 @@ class Main(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        build.main(['--linux', str(self.repo), '--reborn', str(self.repo), '--contexts',
-                    str(self.root / 'ctx'), '--out', str(self.root / 'out'),
-                    '--min-free-gb', '0', *more])
+        with contextlib.redirect_stdout(io.StringIO()):
+            build.main(['--linux', str(self.repo), '--reborn', str(self.repo), '--contexts',
+                        str(self.root / 'ctx'), '--out', str(self.root / 'out'),
+                        '--min-free-gb', '0', *more])
 
     def test_contexts_of_another_commit_are_not_reused(self):
         self.run_main()

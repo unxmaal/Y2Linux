@@ -2,9 +2,9 @@
 """Build the image with BuildKit (docker context "rootless") from two commits.
 
 The kernel is built first and alone, then everything else, so that no more than 6 jobs run.
-Everything the build is given comes from the commits (contexts.py) or from host folders whose
-contents the commits lock by hash: downloads, buildroot-dl, the locked environment. Rust is a
-host folder too, but only its version is given by the commit; its files are not checked.
+Everything the build is given comes from the commits (contexts.py) or from host folders. The
+commits lock the files of downloads and buildroot-dl by hash. Of the locked environment only the
+hash of its lock files is compared, and of Rust only the version: their files are not checked.
 """
 import argparse
 import hashlib
@@ -27,6 +27,10 @@ def text(repo, *args):
     return contexts.git(repo, *args).decode().strip()
 
 
+def resolved(repo, commit):
+    return text(repo, 'rev-parse', '--verify', commit + '^{commit}')
+
+
 def committed(repo, commit, path):
     return text(repo, 'show', f'{commit}:{path}')
 
@@ -40,7 +44,7 @@ def arguments(linux, linux_commit, reborn, reborn_commit):
     release = read('tools/production/release.json')
     archive = next(entry for entry in kernel['base_archives']
                    if entry['name'].startswith('linux-'))
-    commit = text(linux, 'rev-parse', '--verify', linux_commit + '^{commit}')
+    commit = resolved(linux, linux_commit)
     # As tools/production/build.py names a build.
     build_id = release.get('build_id', 'Y2LINUX-REBORN-PREMIUM-'
                            + release['rootfs_version'].rsplit('.', 1)[-1].zfill(2))
@@ -55,7 +59,7 @@ def arguments(linux, linux_commit, reborn, reborn_commit):
         'GIT_DESCRIBE': text(linux, 'describe', commit),
         'PLATFORM_TREE': text(linux, 'rev-parse', '--short=12', commit + ':platform'),
         'BUILD_ID': build_id,
-        'REBORN_COMMIT': text(reborn, 'rev-parse', '--verify', reborn_commit + '^{commit}'),
+        'REBORN_COMMIT': resolved(reborn, reborn_commit),
     }
 
 
@@ -118,8 +122,9 @@ def parser():
     p.add_argument('--builder-commit', default='HEAD', help="commit of this checkout's "
                    'tools/image')
     p.add_argument('--contexts', type=Path, required=True, help='folder to make them in')
-    p.add_argument('--reuse-contexts', action='store_true', help='build the folder as it is')
-    p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--reuse-contexts', action='store_true', help='build the folder as it is; '
+                   'refused if it is of other commits')
+    p.add_argument('--out', type=Path, required=True, help='new or empty folder')
     p.add_argument('--cache', type=Path, help="Y2Linux's .cache (default: in --linux)")
     p.add_argument('--rustup', type=Path, help='default: ~/.rustup/toolchains')
     p.add_argument('--work', help='folder inside the build that holds both source trees')
@@ -136,15 +141,21 @@ def main(argv=None):
     a, extra = parser().parse_args(argv[:cut]), argv[cut + 1:]
     if free(a.contexts) < a.min_free_gb * GIB:
         raise SystemExit(f'under {a.min_free_gb:g} GB free at {a.contexts}: not started')
+    if a.out.exists() and any(a.out.iterdir()):
+        raise SystemExit(f'{a.out}: not empty; old files would stay beside the new ones')
+    # Each name is looked up once: a commit made while this runs must not name the build.
+    linux, reborn, builder = (resolved(repo, commit) for repo, commit in (
+        (a.linux, a.linux_commit), (a.reborn, a.reborn_commit), (HERE, a.builder_commit)))
     try:
-        if not a.reuse_contexts:
-            contexts.make(a.linux, a.linux_commit, a.reborn, a.reborn_commit, HERE,
-                          a.builder_commit, a.contexts)
-        args = arguments(a.linux, a.linux_commit, a.reborn, a.reborn_commit)
+        if a.reuse_contexts:
+            contexts.check_stamp(a.contexts, linux, reborn, builder)
+        else:
+            contexts.make(a.linux, linux, a.reborn, reborn, HERE, builder, a.contexts)
+        args = arguments(a.linux, linux, a.reborn, reborn)
         args.update({key: value for key, value in (('WORK', a.work), ('NAME', a.name))
                      if value})
         named = {'proj': a.contexts / 'proj', 'reborn': a.contexts / 'reborn'}
-        named.update(host_folders(a.linux, a.linux_commit, a.reborn, a.reborn_commit,
+        named.update(host_folders(a.linux, linux, a.reborn, reborn,
                                   (a.cache or a.linux / '.cache').resolve(),
                                   a.rustup or Path.home() / '.rustup/toolchains'))
         for name in ('downloads', 'dl', 'env'):

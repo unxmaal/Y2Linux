@@ -251,6 +251,8 @@ COPY --chown=1000:1000 --from=observer /y2-observer $OUT/
 ARG GIT_COMMIT GIT_TIME GIT_DESCRIBE BUILD_ID REBORN_COMMIT PLATFORM_TREE
 RUN --network=none <<SH
 set -eu
+# The third-party step's list, printed there.
+rm -f /tmp/git-unknown
 export Y2_GIT_COMMIT=$GIT_COMMIT Y2_GIT_TIME=$GIT_TIME Y2_GIT_DESCRIBE=$GIT_DESCRIBE
 export Y2_REBORN_COMMIT=$REBORN_COMMIT Y2_PLATFORM_TREE=$PLATFORM_TREE
 python3 /usr/local/lib/versions.py $PROJECT $REBORN $OUT/versions.json $GIT_COMMIT $REBORN_COMMIT
@@ -272,7 +274,7 @@ if grep -E '^(reborn|y2-)' $OUT/logs/rootfs.built; then
 fi
 python3 $PROJECT/tools/production/verify-ffmpeg.py --buildroot-output $OUT/buildroot
 [ ! -e /tmp/git-unknown ] ||
-    { echo 'ROOTFS GIT QUERIES WITHOUT ANSWER:'; sort /tmp/git-unknown | uniq -c; }
+    { echo 'ROOTFS GIT QUERIES WITHOUT ANSWER:'; sort /tmp/git-unknown | uniq -c; exit 1; }
 SH
 
 FROM scratch AS output
