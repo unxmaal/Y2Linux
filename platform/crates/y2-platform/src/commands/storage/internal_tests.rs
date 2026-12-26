@@ -819,7 +819,10 @@ fn a_large_library_waits_for_the_listener_and_nothing_is_written() {
     assert!(!player.ran("mkfs.ext4"));
     assert!(!player.fixture.exists(SETUP));
     assert!(player.mounted().contains(OLD_LINE)); // Old Storage stays readable
-    assert!(player.first("mount")[4].starts_with("ro,"));
+    assert_eq!(
+        player.first("mount")[4],
+        "ro,nosuid,nodev,noexec,utf8=1,uid=991,gid=991,fmask=0177,dmask=0077"
+    );
     // Set Up Now: only with the old storage's serial; then it is erased, nothing kept.
     assert_eq!(
         player.set_up(false, Some("AAAA-BBBB"))["reason"],

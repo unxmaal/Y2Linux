@@ -230,7 +230,7 @@ fn mount_old(root: &Root, device: &str) -> Result<Option<&'static str>, Failure>
             "-t",
             "vfat",
             "-o",
-            "ro,nosuid,nodev,noexec,utf8=1,fmask=0177,dmask=0077",
+            "ro,nosuid,nodev,noexec,utf8=1,uid=991,gid=991,fmask=0177,dmask=0077",
             device,
             OLD,
         ],

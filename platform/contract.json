@@ -10400,11 +10400,11 @@
       "-t",
       "<fs>",
       "-o",
-      "<ro|rw>,nosuid,nodev,noexec,noatime[,fmask=0177,dmask=0077][,utf8=1]",
+      "<ro|rw>,nosuid,nodev,noexec,noatime[,uid=991,gid=991,fmask=0177,dmask=0077][,utf8=1]",
       "<dev>",
       "/media/sd"
      ],
-     "how": "ctx.command; fmask/dmask for vfat+exfat, utf8=1 for vfat only",
+     "how": "ctx.command; uid/gid/fmask/dmask for vfat+exfat, utf8=1 for vfat only",
      "timeout": 3
     }
    ],
@@ -12266,7 +12266,7 @@
       "-t",
       "vfat",
       "-o",
-      "ro,nosuid,nodev,noexec,utf8=1,fmask=0177,dmask=0077",
+      "ro,nosuid,nodev,noexec,utf8=1,uid=991,gid=991,fmask=0177,dmask=0077",
       "<p8>",
       "/run/y2/old-storage"
      ],

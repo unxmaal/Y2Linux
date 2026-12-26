@@ -418,7 +418,7 @@ fn admit(
         }
     );
     if fallback_filesystem(filesystem) {
-        options += ",fmask=0177,dmask=0077";
+        options += ",uid=991,gid=991,fmask=0177,dmask=0077";
     }
     if filesystem == "vfat" {
         options += ",utf8=1";

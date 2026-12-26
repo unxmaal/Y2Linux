@@ -406,7 +406,7 @@ fn fat_mount_enables_utf8_without_changing_private_mount_masks() {
     // A healthy card is protected: read-only until something writes (media.write_window).
     assert_eq!(
         card.mount_options(),
-        ["ro,nosuid,nodev,noexec,noatime,fmask=0177,dmask=0077,utf8=1"]
+        ["ro,nosuid,nodev,noexec,noatime,uid=991,gid=991,fmask=0177,dmask=0077,utf8=1"]
     );
 }
 
@@ -414,8 +414,8 @@ fn fat_mount_enables_utf8_without_changing_private_mount_masks() {
 fn every_card_format_mounts_noatime() {
     // Read-only between writes since 8.27 (protected card), noatime either way.
     for (filesystem, masks) in [
-        ("exfat", ",fmask=0177,dmask=0077"),
-        ("vfat", ",fmask=0177,dmask=0077,utf8=1"),
+        ("exfat", ",uid=991,gid=991,fmask=0177,dmask=0077"),
+        ("vfat", ",uid=991,gid=991,fmask=0177,dmask=0077,utf8=1"),
         ("ext4", ""),
     ] {
         for writable in [false, true] {
