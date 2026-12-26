@@ -1,4 +1,5 @@
 """What the image's Dockerfile must keep to, read as text, and its two rsync workarounds."""
+import ast
 import fnmatch
 from pathlib import Path
 import re
@@ -280,6 +281,28 @@ class Inputs(unittest.TestCase):
         taken = [part for word, rest in stages()['images'][1] if word == 'COPY'
                  for part in rest.split()]
         for name in named:
+            self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
+                            name)
+
+    def test_packaging_gets_every_module_it_imports(self):
+        root = IMAGE.parents[1]
+        seen, todo = set(), ['tools/production/package.py', 'tools/production/validate.py']
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            for node in ast.walk(ast.parse((root / name).read_text())):
+                modules = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    modules = [node.module] + [f'{node.module}.{a.name}' for a in node.names]
+                for module in modules:
+                    path = module.replace('.', '/') + '.py'
+                    if module.startswith('tools.') and (root / path).is_file():
+                        todo.append(path)
+        taken = [part for word, rest in stages()['package'][1]
+                 if word == 'COPY' and '--from=proj' in rest for part in rest.split()]
+        for name in sorted(seen):
             self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
                             name)
 
