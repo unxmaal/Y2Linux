@@ -307,6 +307,10 @@ pub const COMMANDS: &[Command] = &[
         int_option("--seconds", 300),
     ]),
     command("space", &[flag("--cleanup")]),
+    command("data-owner", &[
+        positional("action").choices(&["repair"]),
+        positional("tree").choices(&["player", "music"]),
+    ]).help("the player's files, or the music, belong to the player's user"),
     command("bench-library", &[
         option("--volume").choices(VOLUMES).default(Default::Str("/data")),
         int_option("--tracks", 1000).choices(&["1000", "10000", "20000"]),
