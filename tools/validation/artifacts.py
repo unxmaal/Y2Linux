@@ -128,7 +128,7 @@ def check(root, project):
     require(b'Y2BASELINE M2-BASELINE-03' in image, 'Diagnostic heading/build mismatch')
     require(b'/dev/y2diag\0' in init, 'PID1 diagnostic endpoint missing')
     require(b'/dev/y2input0\0' in init, 'PID1 evdev endpoint missing')
-    for symbol in ('pins_probe', 'wrap_probe', 'y2_clocks_probe', 'gc9503v_probe', 'mt6582_keypad_probe', 'mtk_i2c_probe', 'msdc_drv_probe', 'gpio_keys_polled_probe', 'evdev_read', 'evdev_ioctl'):
+    for symbol in ('pins_probe', 'wrap_probe', 'y2_clocks_probe', 'gc9503v_probe', 'mt6582_keypad_probe', 'mtk_i2c_probe', 'msdc_drv_probe', 'gpio_keys_probe', 'evdev_read', 'evdev_ioctl'):
         require(kernel.sym(symbol) >= text, 'GPIO/evdev implementation missing: ' + symbol)
     require(struct.unpack_from('<III', z, 0x24) == (0x016f2818, start, comp.sym('_edata')), 'zImage header')
     require(off('_edata_real') == off('_edata') == len(z), 'zImage real end')
