@@ -167,7 +167,7 @@ class Root(Folder):
             keyroot.check(self.folder / 'old.tar', self.folder / 'new.tar', {LASTFM: '{}'})
 
     def test_the_files_are_written_for_their_owner_only(self):
-        os.umask(os.umask(0o022))
+        (self.folder / 'usr/share').mkdir(parents=True)
         keyroot.add(self.folder, key_files.render(VALUES))
         for name, text in key_files.render(VALUES).items():
             path = self.folder / name

@@ -6,12 +6,18 @@ Everything the build is given comes from the commits (contexts.py) or from host 
 commits lock the files of downloads and buildroot-dl by hash, and the Rust archives, which are
 fetched here and checked again inside. The files of the locked environment are compared inside
 with a fresh unpack of the locked archives (helpers/env.py says what is left out).
+
+The owner's keys are variables, never files: Y2_LASTFM_API_KEY with Y2_LASTFM_SHARED_SECRET, and
+Y2_REPORT_UPLOAD_KEY. BuildKit is not given them: the root leaves it without keys, and the
+packaging container of --package renders them into it (helpers/keyroot.py).
 """
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -19,7 +25,7 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.image import contexts, package  # noqa: E402
-from tools.image.helpers import rust  # noqa: E402
+from tools.image.helpers import key_files, rust  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
@@ -86,24 +92,6 @@ def host_folders(linux, linux_commit, reborn, reborn_commit, cache, rust_cache):
             'apks': cache / 'apks', 'rust-dist': dist}
 
 
-def key_arguments(lastfm, report, label):
-    """The build argument and docker options for the owner's keys. The files are only looked at
-    from outside (their mode); BuildKit reads them, and checks their content in the key stage."""
-    given = [(name, Path(path).resolve()) for name, path in
-             (('lastfm', lastfm), ('report', report)) if path]
-    if bool(given) != bool(label):
-        raise SystemExit('keys and --keys-label go together: the label, chosen by hand, is what '
-                         'says that a key changed')
-    flags = []
-    for name, path in given:
-        if not path.is_file():
-            raise SystemExit(f'{path}: no such key file')
-        if path.stat().st_mode & 0o077:
-            raise SystemExit(f'{path} must be readable by its owner only (chmod 600)')
-        flags += ['--secret', f'id={name},src={path}']
-    return ({'KEYS_LABEL': label} if label else {}), flags
-
-
 def command(folder, target, args, named, out, tag=None):
     """The docker command for one target of the contexts under folder."""
     line = ['docker', '--context', 'rootless', 'build', '--progress=plain',
@@ -126,17 +114,57 @@ def free(path):
     return shutil.disk_usage(path).free
 
 
-def watch(line, disk, floor):
-    """Run line; stop it (it alone) when the free space falls under floor."""
-    process = subprocess.Popen(line)
-    while process.poll() is None:
-        if free(disk) < floor:
+def watch(line, disk, floor, env=None):
+    """Run line; stop it (it alone) when the free space falls under floor or we are stopped."""
+    process = subprocess.Popen(line, env=env)
+    try:
+        while process.poll() is None:
+            if free(disk) < floor:
+                raise SystemExit(f'stopped: under {floor // GIB} GB free')
+            time.sleep(5)
+    finally:
+        if process.poll() is None:
             process.terminate()
             process.wait()
-            raise SystemExit(f'stopped: under {floor // GIB} GB free')
-        time.sleep(5)
     if process.returncode:
         raise SystemExit(process.returncode)
+
+
+def quiet(line):
+    """A docker command of the cleanup: it runs whatever it finds."""
+    subprocess.run(line, check=False, capture_output=True)
+
+
+def empty(folder):
+    for path in folder.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+
+
+def packaged(a, image, keys, stop):
+    """Run the packaging container. It alone gets the keys, as variables: they can be seen with
+    docker inspect while it exists, so it has a name and is removed however the run ends. After
+    a run that failed, the package folder (empty before) is emptied again."""
+    name = f'y2-package-{image.rsplit(":", 1)[-1]}-{os.getpid()}'
+    line = package.command(image, a.stock, a.package, a.public_key, a.public, name, list(keys))
+
+    def stopped(number, frame):
+        raise SystemExit(128 + number)
+
+    before = {number: signal.signal(number, stopped)
+              for number in (signal.SIGTERM, signal.SIGHUP)}
+    done = False
+    try:
+        watch(line, a.contexts, stop, env={**os.environ, **keys})
+        done = True
+    finally:
+        quiet(['docker', '--context', 'rootless', 'rm', '--force', name])
+        if not done:
+            empty(a.package)
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 def parser():
@@ -160,9 +188,6 @@ def parser():
     p.add_argument('--target', help='build this one stage only')
     p.add_argument('--public', action='store_true', help='public codec set (no aptX); with '
                    '--package also the public package (no SSH key, no local paths)')
-    p.add_argument('--lastfm-key', type=Path, help="Last.fm app key file, mode 600")
-    p.add_argument('--report-key', type=Path, help='error report upload key file, mode 600')
-    p.add_argument('--keys-label', help='chosen by hand; change it when a key changed')
     p.add_argument('--package', type=Path, help='also package into this new or empty folder')
     p.add_argument('--stock', type=Path, help='unpacked stock firmware folder, for --package')
     p.add_argument('--public-key', type=Path, help="owner's SSH public key, for --package")
@@ -173,21 +198,23 @@ def parser():
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    # Out of the environment before anything is started: only the packaging container gets them.
+    keys = key_files.take()
     cut = argv.index('--') if '--' in argv else len(argv)
     a, extra = parser().parse_args(argv[:cut]), argv[cut + 1:]
     if free(a.contexts) < a.min_free_gb * GIB:
         raise SystemExit(f'under {a.min_free_gb:g} GB free at {a.contexts}: not started')
     if a.out.exists() and any(a.out.iterdir()):
         raise SystemExit(f'{a.out}: not empty; old files would stay beside the new ones')
-    keys, secrets = key_arguments(a.lastfm_key, a.report_key, a.keys_label)
-    if secrets and any(part.startswith('--cache-to') for part in extra):
-        raise SystemExit('no cache export with keys: the key stage must stay on this machine')
     if a.package:
         if not a.stock or not a.stock.is_dir():
             raise SystemExit('--package needs --stock, the stock firmware folder')
         package.check_key(a.public_key, a.public)
         if a.package.exists() and any(a.package.iterdir()):
             raise SystemExit(f'{a.package}: not empty')
+        key_files.say(key_files.render(keys))
+    elif keys:
+        print(f'{", ".join(keys)}: set, but without --package nothing gets them', flush=True)
     # Each name is looked up once: a commit made while this runs must not name the build.
     linux, reborn, builder = (resolved(repo, commit) for repo, commit in (
         (a.linux, a.linux_commit), (a.reborn, a.reborn_commit), (HERE, a.builder_commit)))
@@ -200,7 +227,6 @@ def main(argv=None):
         args.update({key: value for key, value in (('WORK', a.work), ('NAME', a.name))
                      if value})
         args['VARIANT'] = 'public' if a.public else 'private'
-        args.update(keys)
         named = {'proj': a.contexts / 'proj', 'reborn': a.contexts / 'reborn'}
         cache = (a.cache or a.linux / '.cache').resolve()
         folders = host_folders(a.linux, linux, a.reborn, reborn, cache,
@@ -211,7 +237,7 @@ def main(argv=None):
     except contexts.Refused as error:
         raise SystemExit(f'refused: {error}') from None
     def docker(target, out=None, tag=None):
-        line = command(a.contexts, target, args, named, out, tag) + secrets + extra
+        line = command(a.contexts, target, args, named, out, tag) + extra
         line.append(str(a.contexts / 'image'))
         print(' '.join(line), flush=True)
         watch(line, a.contexts, a.stop_free_gb * GIB)
@@ -225,10 +251,9 @@ def main(argv=None):
         docker('package', tag=image)
         a.package.mkdir(parents=True, exist_ok=True)
         try:
-            watch(package.command(image, a.stock, a.package, a.public_key, a.public),
-                  a.contexts, a.stop_free_gb * GIB)
+            packaged(a, image, keys, a.stop_free_gb * GIB)
         finally:
-            subprocess.run(['docker', '--context', 'rootless', 'rmi', image], check=False)
+            quiet(['docker', '--context', 'rootless', 'rmi', image])
 
 
 if __name__ == '__main__':
