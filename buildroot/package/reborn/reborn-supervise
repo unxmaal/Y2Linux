@@ -40,7 +40,8 @@ cleanup() {
     fi
     [ -z "$napper" ] || kill "$napper" 2>/dev/null || :
     stop_screen
-    rm -f /run/reborn/supervisor.pid /run/reborn/process.pid
+    # Also when the stop came before the screen had started.
+    rm -f /run/reborn/supervisor.pid /run/reborn/process.pid /run/y2/recovery-screen
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM
@@ -87,16 +88,20 @@ save_report() {
 }
 # Why the last start failed: the player's fatal record, else how it ended.
 explain() {
-    reason='The app stopped by itself.'
+    reason='The app stopped 5 times.'
     if [ "$result" -gt 128 ]; then error="signal $((result - 128))"; else error="exit $result"; fi
     last=$(tail -n 1 /data/reborn/logs/startup-last.jsonl 2>/dev/null)
     case "$last" in *'"event":"fatal"'*)
-        case "$last" in *'"reason":"screen"'*) reason='The screen did not open.' ;; esac
-        # 26 and the two brackets fill the 28 columns.
+        case "$last" in *'"reason":"screen"'*) reason='No picture after 5 tries.' ;; esac
         error=$(printf '%s\n' "$last" |
             sed -nE 's/.*"message":"(([^"\\]|\\.)*)".*/\1/p' |
-            sed 's/\\\(["\\]\)/\1/g' | cut -b1-26) ;;
+            sed 's/\\\(["\\]\)/\1/g') ;;
     esac
+    # Two lines of 28 columns, folded as init's rescue screen does.
+    folded=$(printf '(%s)\n' "$error" | fold -s -w 28 | sed 's/ *$//')
+    error=$(printf '%s\n' "$folded" | head -n 2)
+    [ "$error" = "$folded" ] ||
+        error="$(printf '%s\n' "$error" | sed '2s/^\(.\{27\}\).*/\1/'))"
 }
 report_line() {
     if [ -n "$saver" ] && kill -0 "$saver" 2>/dev/null; then
@@ -110,8 +115,8 @@ report_line() {
     esac
 }
 write_screen() {
-    printf '%s\n' "Couldn't Start" "$reason" "($error)" 'Tried 5 times.' "$report" \
-        'Connect to a computer.' >/run/y2/recovery-screen.tmp &&
+    printf '%s\n' "Couldn't Start" "$reason" "$error" "$report" 'Connect to a computer.' \
+        >/run/y2/recovery-screen.tmp &&
         mv -f /run/y2/recovery-screen.tmp /run/y2/recovery-screen
 }
 old_screen() {

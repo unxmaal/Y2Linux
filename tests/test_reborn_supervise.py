@@ -202,7 +202,7 @@ class Supervise(unittest.TestCase):
 
     def saved_screen(self):
         self.screen()
-        self.wait(lambda: self.screen()[4] != 'Saving a report...')
+        self.wait(lambda: self.screen()[-2] != 'Saving a report...')
         return self.screen()
 
     def stop(self):
@@ -219,25 +219,26 @@ class Supervise(unittest.TestCase):
     def test_the_screen_names_the_reason(self):
         self.text_screen()
         self.stay()
-        for reason, words in (('screen', 'The screen did not open.'),
-                              ('audio', 'The app stopped by itself.'),
-                              (None, 'The app stopped by itself.')):
+        for reason, words in (('screen', 'No picture after 5 tries.'),
+                              ('audio', 'The app stopped 5 times.'),
+                              (None, 'The app stopped 5 times.')):
             with self.subTest(reason=reason):
                 records = ['{"event":"boot"}', self.fatal('no panel', reason)]
                 self.assertEqual(self.shown(records=records),
-                                 ["Couldn't Start", words, '(no panel)', 'Tried 5 times.',
+                                 ["Couldn't Start", words, '(no panel)',
                                   'Report: Internal Storage', 'Connect to a computer.'])
 
     def test_an_unknown_end_names_the_signal_or_status(self):
         self.text_screen()
         self.stay()
-        for end, error in (('exit 101', '(exit 101)'),
-                           ('ulimit -c 0; kill -SEGV $$', '(signal 11)')):
+        # A real SEGV would call the host's crash reporter; the shell reports one as 139.
+        for end, error in (('exit 101', '(exit 101)'), ('exit 139', '(signal 11)'),
+                           ('kill -KILL $$', '(signal 9)')):
             with self.subTest(end=end):
                 # Only the last line counts.
                 records = [self.fatal('old'), 'thread main panicked']
                 self.assertEqual(self.shown(records=records, end=end)[1:3],
-                                 ['The app stopped by itself.', error])
+                                 ['The app stopped 5 times.', error])
 
     def test_a_quote_in_the_error_is_shown(self):
         self.text_screen()
@@ -253,33 +254,41 @@ class Supervise(unittest.TestCase):
             with self.subTest(saves=saves):
                 (self.root / 'run/reborn/report-saved').unlink(missing_ok=True)
                 self.put('saves-on', saves + '\n')
-                self.assertEqual(self.shown(records=[])[4], line)
+                self.assertEqual(self.shown(records=[])[-2], line)
         # While it is saved, then again later in the same boot.
         (self.root / 'run/reborn/report-saved').unlink()
         self.tool('usr/sbin/y2-platform', 'echo "$*" >> %s\n'
                   'while [ ! -e %s ]; do sleep 0.02; done\necho \'{"saved": true}\'\n'
                   % (self.root / 'platform.log', self.root / 'go'))
         self.begin()
-        self.assertEqual(self.screen()[4], 'Saving a report...')
+        self.assertEqual(self.screen()[-2], 'Saving a report...')
         (self.root / 'sys/block/mmcblk1').mkdir()       # a new budget while still saving
         self.wait(lambda: len(self.lines('reborn.log')) >= 10)
         self.wait(lambda: self.lines('ui.log')[-1] == 'start reborn-splash')
         self.wait(lambda: len([l for l in self.lines('ui.log') if l != 'stop']) >= 5)
-        self.assertEqual(self.screen()[4], 'Saving a report...')
+        self.assertEqual(self.screen()[-2], 'Saving a report...')
         self.put('go', '')
-        self.assertEqual(self.saved_screen()[4], 'Report: Internal Storage')
+        self.assertEqual(self.saved_screen()[-2], 'Report: Internal Storage')
         self.stop()
         self.begin()
-        self.assertEqual(self.screen()[4], 'Report: Internal Storage')
+        self.assertEqual(self.screen()[-2], 'Report: Internal Storage')
 
-    def test_no_line_is_wider_than_the_screen(self):
+    def test_a_long_error_has_two_lines(self):
         self.text_screen()
         self.stay()
         self.put('saves-on', 'nowhere\n')
-        lines = self.shown(records=[self.fatal('failed to open /dev/dri/card0: ' * 4)])
-        self.assertEqual(len(lines), 6)
-        self.assertEqual(lines[2], '(failed to open /dev/dri/ca)')
-        self.assertEqual([line for line in lines if len(line) > 28], [])
+        long = 'DRM/GBM/EGL initialization failed: -19, errno=2 (No such file or directory), x'
+        for error, shown in (
+                (long, ['(DRM/GBM/EGL initialization', 'failed: -19, errno=2 (No)']),
+                ('a' * 26, ['(' + 'a' * 26 + ')']),
+                ('a' * 20 + ' ' + 'b' * 27, ['(' + 'a' * 20, 'b' * 27 + ')']),
+                ('a' * 20 + ' ' + 'b' * 28, ['(' + 'a' * 20, 'b' * 27 + ')']),
+                ('/' * 90, ['(' + '/' * 27, '/' * 27 + ')'])):
+            with self.subTest(error):
+                lines = self.shown(records=[self.fatal(error)])
+                self.assertEqual(lines[2:-2], shown)
+                self.assertEqual(lines[-2:], ['No report could be saved.', 'Connect to a computer.'])
+                self.assertEqual([line for line in lines if len(line) > 28], [])
 
     def test_without_the_text_screen_the_old_one_shows(self):
         self.stay()
@@ -317,6 +326,18 @@ class Supervise(unittest.TestCase):
         self.tool('stand/killall', 'mkdir %s\n' % (self.root / 'sys/block/mmcblk1'))
         self.begin()
         self.wait(lambda: len(self.lines('reborn.log')) == 10)
+
+    def test_a_stop_before_the_screen_starts_leaves_no_text(self):
+        self.text_screen()
+        self.stay()
+        self.put('run/reborn/report-saved', 'internal\n')
+        path = self.root / 'run/y2/recovery-screen'
+        self.begin()
+        end = time.monotonic() + 10
+        while not path.exists() and time.monotonic() < end:
+            pass
+        self.stop()
+        self.assertFalse(path.exists())
 
     def test_the_light_goes_out_with_the_text_screen(self):
         light = 'sys/class/backlight/y2-backlight/bl_power'
