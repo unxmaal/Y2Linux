@@ -308,8 +308,10 @@ pub const COMMANDS: &[Command] = &[
     ]),
     command("space", &[flag("--cleanup")]),
     command("data-owner", &[
-        positional("action").choices(&["repair"]),
+        positional("action").choices(&["repair", "give-up"]),
         positional("tree").choices(&["player", "music"]),
+        flag("--wait")
+            .help("repair music only: after another repair that works, 15 minutes at most"),
     ]).help("the player's files, or the music, belong to the player's user"),
     command("player-start", &[])
         .help("replaces itself with the player, as its own user where the image has one"),
