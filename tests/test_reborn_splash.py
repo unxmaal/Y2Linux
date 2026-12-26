@@ -327,6 +327,120 @@ int main(int argc,char **argv) {
             for word in ('switch_root', 'systemd', 'drm', 'alsa', 'mount', '/', '_', '%'):
                 self.assertNotIn(word, phase['label'].lower())
 
+    # ---- the player's card ---------------------------------------------------------------------
+
+    def card(self):
+        path = self.root / 'card'
+        path.touch()
+        stream = path.open('rb')
+        self.addCleanup(stream.close)
+        return stream.fileno()
+
+    def state_is(self, name):
+        try:
+            return json.loads((self.root / 'state.json').read_text())['state'] == name
+        except (OSError, ValueError):
+            return False
+
+    def closed_by_splash(self, s):
+        try:
+            self.assertEqual(s.recv(32), b'')
+        except ConnectionResetError:
+            pass
+
+    def test_a_card_sent_with_ready_is_claimed_for_the_player(self):
+        with self.connect() as s:
+            socket.send_fds(s, [b'READY 1\n'], [self.card()])
+            self.assertEqual(s.recv(32), b'RELEASED 2\n')
+            events = self.events()
+            self.assertLess(events.index('splash_test_release'), events.index('splash_test_claim_for'))
+            s.sendall(b'PRESENTED 1\n')
+        self.assertEqual(self.process.wait(timeout=3), 0)
+
+    def test_a_card_that_comes_with_the_first_half_of_ready_is_kept(self):
+        with self.connect() as s:
+            socket.send_fds(s, [b'REA'], [self.card()])
+            time.sleep(.05)
+            s.sendall(b'DY 1\n')
+            self.assertEqual(s.recv(32), b'RELEASED 2\n')
+
+    def test_a_second_hand_over_claims_again_without_letting_go_again(self):
+        (self.root / 'master-busy').touch()
+        for _ in range(2):
+            aborted = self.events().count('splash_handoff_aborted')
+            with self.connect() as s:
+                socket.send_fds(s, [b'READY 1\n'], [self.card()])
+                self.assertEqual(s.recv(32), b'RELEASED 2\n')
+            self.wait(lambda: self.events().count('splash_handoff_aborted') > aborted)
+        self.assertEqual(self.events().count('splash_test_release'), 1)
+        self.assertEqual(self.events().count('splash_test_claim_for'), 2)
+
+    def test_ready_without_a_card_is_answered_as_before(self):
+        with self.connect() as s:
+            s.sendall(b'READY 1\n')
+            self.assertEqual(s.recv(32), b'RELEASED 1\n')
+        self.assertNotIn('splash_test_claim_for', self.events())
+
+    def test_a_descriptor_that_is_no_display_is_refused(self):
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        self.addCleanup(os.close, write)
+        with self.connect() as s:
+            socket.send_fds(s, [b'READY 1\n'], [read])
+            self.assertEqual(s.recv(32), b'RELEASED 1\n')
+        self.assertNotIn('splash_test_claim_for', self.events())
+
+    def test_a_claim_that_fails_leaves_the_display_free(self):
+        (self.root / 'claim-for-busy').touch()
+        with self.connect() as s:
+            socket.send_fds(s, [b'READY 1\n'], [self.card()])
+            self.assertEqual(s.recv(32), b'RELEASED 1\n')
+            self.assertIn('splash_test_release', self.events())
+            self.assertNotIn('splash_test_claim', self.events())
+        self.wait(lambda: 'splash_test_claim' in self.events())
+        self.assertNotIn('splash_test_claim_for', self.events())
+
+    @unittest.skipUnless(Path('/proc/self/fd').is_dir(), 'no /proc')
+    def test_received_descriptors_are_closed(self):
+        def held():
+            return len(os.listdir(f'/proc/{self.process.pid}/fd'))
+        def released(s):
+            reply = s.recv(32)
+            self.assertEqual((len(reply), reply[:9]), (11, b'RELEASED '))
+        card = self.card()
+        self.wait(lambda: (self.root / 'state.json').exists())
+        before = held()
+        # Every kind of aborted hand-over, four times; one of them runs into the deadline.
+        for turn in range(20):
+            kind = turn % 5
+            with self.connect() as s:
+                if kind == 0:
+                    socket.send_fds(s, [b'READY 1\n'], [card])
+                    released(s)
+                elif kind == 1:
+                    socket.send_fds(s, [b'READY 1\n'], [card, card, card])
+                    released(s)
+                elif kind == 2:
+                    socket.send_fds(s, [b'REA'], [card, card])
+                    time.sleep(.02)
+                    socket.send_fds(s, [b'DY 1\n'], [card])
+                    released(s)
+                elif kind == 3:
+                    socket.send_fds(s, [b'x' * 100 if turn == 3 else b'exec reboot\n'], [card])
+                    self.closed_by_splash(s)
+                elif turn == 4:
+                    s.settimeout(5)
+                    socket.send_fds(s, [b'REA'], [card])
+                    self.closed_by_splash(s)
+                else:
+                    socket.send_fds(s, [b'REA'], [card])
+            if kind < 3:
+                self.wait(lambda: self.state_is('handoff_failed'))
+            elif kind == 4:
+                time.sleep(.1)  # nothing reports a disconnect before READY
+            # Checked before the next client arrives: its hand-over could tidy up after this one.
+            self.wait(lambda: held() == before)
+
     # ---- daemon -------------------------------------------------------------------------------
 
     def write_phase(self, name):
