@@ -234,8 +234,21 @@ class KeyImports(unittest.TestCase):
         # tools/production/build.py, imported for them, reads it when it is loaded.
         self.assertIn('FFMPEG_VERSION /tmp/reborn/', text_of('br-source'))
         script = (IMAGE / 'helpers/keys.sh').read_text()
-        self.assertIn('export Y2_REBORN_SOURCE=/tmp/reborn\n', script)
-        self.assertLess(script.index('Y2_REBORN_SOURCE'), script.index('keys.py'))
+        # For that one program only: make would take another source folder as a changed Reborn
+        # and build it again.
+        self.assertIn('Y2_REBORN_SOURCE=/tmp/reborn python3 /usr/local/lib/keys.py', script)
+        self.assertEqual(script.count('Y2_REBORN_SOURCE'), 1)
+
+    def test_the_key_stage_builds_none_of_our_packages_again(self):
+        script = (IMAGE / 'helpers/keys.sh').read_text()
+        block = re.search(r'^if grep .*\n(?:    .*\n)+fi$', script, re.M).group()
+        for built, code in (('busybox\nhost-fakeroot', 0), ('reborn', 1), ('y2-mtp', 1)):
+            with tempfile.TemporaryDirectory() as folder, self.subTest(built):
+                log = Path(folder) / 'log'
+                log.write_text(''.join(f'>>> {name}  Building\n' for name in built.split('\n')))
+                done = subprocess.run(['sh', '-c', f'set -eu\nlog={log}\n{block}\n'],
+                                      capture_output=True)
+                self.assertEqual(done.returncode != 0, bool(code), done.stderr)
 
 
 class Variant(unittest.TestCase):
