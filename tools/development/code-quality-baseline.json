@@ -10,22 +10,14 @@
   "reborn/reborn-ui": 12
  },
  "json_lookups": {
-  "Y2Linux/platform/crates/y2-platform/src/commands/connectivity/wifi/monitor.rs": 4,
-  "Y2Linux/platform/crates/y2-platform/src/commands/connectivity/wifi/recovery.rs": 3,
-  "Y2Linux/platform/crates/y2-platform/src/commands/connectivity/wifi/scan.rs": 2,
+  "Y2Linux/platform/crates/y2-platform/src/commands/connectivity/wifi/monitor.rs": 1,
   "Y2Linux/platform/crates/y2-platform/src/commands/mod.rs": 2,
   "Y2Linux/platform/crates/y2-platform/src/commands/observation/bench/device.rs": 9,
   "Y2Linux/platform/crates/y2-platform/src/commands/observation/bench/scratch.rs": 3,
   "Y2Linux/platform/crates/y2-platform/src/commands/observation/mod.rs": 1,
-  "Y2Linux/platform/crates/y2-platform/src/commands/reports/build/sources.rs": 1,
-  "Y2Linux/platform/crates/y2-platform/src/commands/reports/checks.rs": 1,
-  "Y2Linux/platform/crates/y2-platform/src/commands/reports/diagnostics.rs": 1,
-  "Y2Linux/platform/crates/y2-platform/src/commands/reports/maintenance/plan.rs": 1,
   "Y2Linux/platform/crates/y2-platform/src/commands/storage/media/check.rs": 1,
-  "Y2Linux/platform/crates/y2-platform/src/commands/suspend/mod.rs": 2,
   "Y2Linux/platform/crates/y2-platform/src/commands/suspend/receipt/transition.rs": 2,
   "Y2Linux/platform/crates/y2-platform/src/main.rs": 1,
-  "Y2Linux/platform/crates/y2p-contract/src/storage.rs": 1,
   "Y2Reborn/app/reborn/src/bin/reborn-preview.rs": 2,
   "Y2Reborn/app/reborn/src/ctl.rs": 5,
   "Y2Reborn/app/reborn/src/diagnostics.rs": 8,
@@ -35,12 +27,10 @@
   "Y2Reborn/app/reborn/src/views.rs": 16,
   "Y2Reborn/crates/reborn-library/src/benchmark.rs": 2,
   "Y2Reborn/crates/reborn-observability/src/lib.rs": 7,
-  "Y2Reborn/crates/reborn-platform/src/client.rs": 366,
+  "Y2Reborn/crates/reborn-platform/src/client.rs": 364,
   "Y2Reborn/crates/reborn-platform/src/geo.rs": 3,
   "Y2Reborn/crates/reborn-platform/src/power.rs": 9,
-  "Y2Reborn/crates/reborn-platform/src/radio.rs": 7,
-  "Y2Reborn/crates/reborn-ui/src/boot.rs": 1,
-  "Y2Reborn/crates/reborn-ui/src/screens.rs": 3
+  "Y2Reborn/crates/reborn-platform/src/radio.rs": 7
  },
  "long_files": {
   "Y2Reborn/app/reborn/src/bin/reborn-preview.rs": 2217,
