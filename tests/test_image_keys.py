@@ -9,6 +9,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -203,24 +204,100 @@ class Root(Folder):
         self.assertIn('never uploads', said.getvalue())
 
 
+class Stdin(Folder):
+    """How the values reach the container and the programs in it: stdin and nothing else."""
+
+    def test_the_values_are_one_json_object(self):
+        for data, found in ((json.dumps(VALUES), VALUES), ('', {}), ('{}', {}), ('\n', {})):
+            self.assertEqual(keyroot.read_values(io.StringIO(data)), found)
+        self.assertEqual(keyroot.read_values(None), {})
+
+    def test_anything_else_is_refused_without_repeating_it(self):
+        text = json.dumps(VALUES)
+        for data in (text[:-2], '["%s"]' % VALUES['Y2_REPORT_UPLOAD_KEY'],
+                     json.dumps({'PATH': VALUES['Y2_REPORT_UPLOAD_KEY']}),
+                     json.dumps({'Y2_REPORT_UPLOAD_KEY': [VALUES['Y2_REPORT_UPLOAD_KEY']]})):
+            with self.subTest(length=len(data)), self.assertRaises(SystemExit) as refused:
+                keyroot.read_values(io.StringIO(data))
+            no_values(self, str(refused.exception))
+            self.assertIsNone(refused.exception.__cause__)
+            self.assertTrue(refused.exception.__suppress_context__
+                            or refused.exception.__context__ is None)
+
+    def test_the_session_under_fakeroot_gets_them_on_stdin_too(self):
+        build_folder = self.folder / 'out/name'
+        (self.folder / 'buildroot').mkdir()
+        (self.folder / 'buildroot/inputs.lock.json').write_text('{"source_date_epoch": 9}')
+        (build_folder / 'buildroot').mkdir(parents=True)
+        with contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(keyroot.subprocess, 'run', side_effect=KeyError) as run, \
+                self.assertRaises(KeyError):
+            keyroot.remake(build_folder, VALUES)
+        args, kwargs = run.call_args
+        self.assertEqual(json.loads(kwargs['input']), VALUES)
+        self.assertFalse(set(VALUES) & set(kwargs['env']))
+        no_values(self, ' '.join(args[0]) + ' '.join(kwargs['env'].values()))
+
+    def test_without_keys_stdin_may_be_empty_or_closed(self):
+        script = str(HELPERS / 'keyroot.py')
+        for how in ({'input': b''}, {'stdin': subprocess.DEVNULL}):
+            done = subprocess.run([sys.executable, script, '/no/build'], capture_output=True,
+                                  **how)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        done = subprocess.run(['sh', '-c', 'exec "$@" <&-', 'sh', sys.executable, script,
+                               '/no/build'], capture_output=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+
 class Container(unittest.TestCase):
-    def test_the_values_go_into_the_container_by_name_only(self):
+    def test_the_container_is_given_stdin_and_no_variable_and_keeps_no_log(self):
         with tempfile.TemporaryDirectory() as folder:
             line = package.command('img', folder, Path(folder) / 'e', None, True,
-                                   name='y2-package-x', env=list(VALUES))
+                                   name='y2-package-x')
         self.assertEqual(line[line.index('--name') + 1], 'y2-package-x')
         self.assertIn('--rm', line)
-        self.assertEqual([line[i + 1] for i, part in enumerate(line) if part == '--env'],
-                         list(VALUES))
-        no_values(self, ' '.join(line))
+        self.assertIn('--interactive', line[:line.index('img')])
+        self.assertEqual(line[line.index('--log-driver') + 1], 'none')
+        for option in ('--env', '-e', '--env-file', '--label'):
+            self.assertNotIn(option, line)
 
-    def test_packaging_puts_the_keys_in_before_it_reads_the_root(self):
+    def test_packaging_reads_stdin_once_before_it_reads_the_root(self):
         script = (HELPERS / 'package.sh').read_text()
         remade = script.index('keyroot.py')
-        forgotten = script.index('unset ' + ' '.join(VALUES))
-        self.assertLess(remade, forgotten)
-        self.assertLess(forgotten, script.index('tools/production/package.py --build'))
+        closed = script.index('exec </dev/null')
+        self.assertLess(remade, closed)
+        self.assertLess(closed, script.index('tools/production/package.py --build'))
         self.assertNotIn('set -x', script)
+        for name in VALUES:
+            self.assertNotIn(name, script)
+
+
+class Watch(unittest.TestCase):
+    def test_the_data_goes_to_stdin_which_is_then_closed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            got = Path(folder) / 'got'
+            build.watch([sys.executable, '-c',
+                         'import sys; open(sys.argv[1], "w").write(sys.stdin.read())', str(got)],
+                        Path('/'), 0, data=b'made up')
+            self.assertEqual(got.read_text(), 'made up')
+
+    def test_a_program_that_dies_early_neither_hangs_nor_shows_the_data(self):
+        data = json.dumps(VALUES).encode() * 20000      # far more than a pipe holds
+        for code in ('import sys; sys.exit(3)', 'import os, time; os.close(0); os._exit(3)'):
+            with self.assertRaises(SystemExit) as ended:
+                build.watch([sys.executable, '-c', code], Path('/'), 0, data=data)
+            self.assertEqual(ended.exception.code, 3)
+            self.assertIsNone(ended.exception.__context__)
+
+    def test_an_interrupted_watch_takes_its_process_with_it(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        with mock.patch.object(build.subprocess, 'Popen', return_value=process), \
+                mock.patch.object(build.time, 'sleep', side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            build.watch(['docker'], Path('/'), 0)
+        process.terminate.assert_called_once()
+        process.wait.assert_called()
 
 
 @unittest.skipUnless(shutil.which('git'), 'needs git')
@@ -242,10 +319,12 @@ class Main(Folder):
         self.stock.mkdir()
         self.export = self.folder / 'package'
         self.lines, self.environments, self.quiet, self.fails = [], [], [], None
+        self.inputs = []
 
-    def watch(self, line, disk, floor, env=None):
+    def watch(self, line, disk, floor, data=None):
         self.lines.append(line)
-        self.environments.append(dict(os.environ) if env is None else env)
+        self.environments.append(dict(os.environ))
+        self.inputs.append(data)
         if 'run' in line[:4]:
             (self.export / 'install').mkdir()
             (self.export / 'install/Y2ROOT.img').write_text(VALUES['Y2_REPORT_UPLOAD_KEY'])
@@ -289,16 +368,19 @@ class Main(Folder):
         name = line[line.index('--name') + 1]
         self.assertIn(['docker', '--context', 'rootless', 'rm', '--force', name], self.quiet)
 
-    def test_only_the_packaging_container_gets_the_values(self):
+    def test_only_the_packaging_containers_stdin_gets_the_values(self):
         self.packaged(VALUES)
         at = self.run_line()
-        for i, (line, environ) in enumerate(zip(self.lines, self.environments)):
+        for i, (line, environ, data) in enumerate(zip(self.lines, self.environments,
+                                                      self.inputs)):
+            self.assertFalse(set(VALUES) & set(environ), line)
+            no_values(self, ' '.join(environ.values()))
+            self.assertNotIn('--secret', line)
+            self.assertNotIn('--env', line)
             if i == at:
-                self.assertEqual({k: environ[k] for k in VALUES}, VALUES)
-                self.assertTrue(all(name in line for name in VALUES))
+                self.assertEqual(json.loads(data), VALUES)
             else:
-                self.assertFalse(set(VALUES) & set(environ), line)
-                self.assertNotIn('--secret', line)
+                self.assertIsNone(data)
         self.removed()
         self.assertTrue((self.export / 'install/Y2ROOT.img').exists())
 
@@ -306,7 +388,7 @@ class Main(Folder):
         said = self.packaged(dict.fromkeys(VALUES, ''))
         self.assertIn('no Last.fm', said)
         self.assertIn('never uploads', said)
-        self.assertNotIn('--env', self.lines[self.run_line()])
+        self.assertEqual(json.loads(self.inputs[self.run_line()]), {})
 
     def test_keys_without_a_package_go_nowhere_and_the_build_says_so(self):
         said = self.main(VALUES)
@@ -334,7 +416,7 @@ class Main(Folder):
                      lambda: signal.raise_signal(signal.SIGTERM),
                      lambda: signal.raise_signal(signal.SIGHUP)):
             before = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
-            self.lines, self.quiet, self.fails = [], [], stop
+            self.lines, self.inputs, self.quiet, self.fails = [], [], [], stop
             with self.assertRaises((KeyboardInterrupt, SystemExit)):
                 self.packaged(VALUES)
             self.assertEqual(self.left(), [])
@@ -346,15 +428,3 @@ class Main(Folder):
             with self.subTest(option), contextlib.redirect_stderr(io.StringIO()), \
                     self.assertRaises(SystemExit):
                 build.parser().parse_args([option, 'x'])
-
-
-class Watch(unittest.TestCase):
-    def test_an_interrupted_watch_takes_its_process_with_it(self):
-        process = mock.Mock()
-        process.poll.return_value = None
-        with mock.patch.object(build.subprocess, 'Popen', return_value=process), \
-                mock.patch.object(build.time, 'sleep', side_effect=KeyboardInterrupt), \
-                self.assertRaises(KeyboardInterrupt):
-            build.watch(['docker'], Path('/'), 0)
-        process.terminate.assert_called_once()
-        process.wait.assert_called()
