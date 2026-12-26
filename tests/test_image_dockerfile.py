@@ -192,6 +192,16 @@ class Remaining(unittest.TestCase):
             self.assertNotIn('per-package', rest)
             self.assertNotRegex(rest, r'buildroot/(build|host)/? ')
 
+    def test_the_packaging_image_holds_the_keys_only_inside_the_images(self):
+        script = (IMAGE.parents[1] / 'buildroot/board/y2/post-build-production.sh').read_text()
+        installed = set(re.findall(r'"\$target/(usr/share/[\w/-]+\.json)"', script))
+        self.assertEqual(len(installed), 2)
+        copies = [rest.split() for word, rest in stages()['package'][1]
+                  if word == 'COPY' and '$OUT/buildroot/target' in rest.split()]
+        self.assertEqual(len(copies), 1)
+        for name in installed:
+            self.assertIn('--exclude=' + name, copies[0])
+
     def test_the_stock_firmware_is_never_given_to_buildkit(self):
         text = (IMAGE / 'Dockerfile').read_text()
         self.assertNotIn('from=stock', text)
