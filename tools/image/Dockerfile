@@ -8,7 +8,7 @@
 #   base -> rust (mounted into platform and reborn-build)
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> images -> output
-#   tests: kernel-check, quality-test, platform-test -> output, package
+#   tests: kernel-check, quality-test, platform-test, reborn-test -> output, package
 #   rootfs -> package (run afterwards by tools/image/package.py, with the stock firmware and the
 #   owner's keys: no stage is given a key)
 # WORK holds the two source trees inside the build and NAME the output folder below Y2Linux/out.
@@ -432,6 +432,47 @@ Y2_PLATFORM_RUST=$PROJECT/platform/target/debug/y2-platform PYTHONPATH=.:tests \
 echo passed > /stamp/platform-test
 SH
 
+# FFmpeg for this machine, which Reborn's tests link: the version and archive of the image's.
+FROM base AS ffmpeg-host
+COPY --parents --from=proj tools/production/ffmpeg9.py /in/
+RUN --network=none --mount=type=bind,from=dl,source=ffmpeg,target=/dl \
+    --mount=type=tmpfs,target=/build <<SH
+set -eu
+sha=$(sed -n 's/^ARCHIVE_SHA256 = "\([0-9a-f]\{64\}\)"$/\1/p' /in/tools/production/ffmpeg9.py)
+[ -n "$sha" ] || { echo 'no FFmpeg hash in ffmpeg9.py'; exit 1; }
+echo "$sha  $(ls /dl/ffmpeg-*.tar.xz)" | sha256sum -c -
+tar -xf /dl/ffmpeg-*.tar.xz -C /build --strip-components=1
+cd /build
+./configure --prefix=/ffmpeg --enable-shared --disable-static --disable-programs --disable-doc \
+    --disable-network --disable-x86asm --disable-debug >/build/configure.log ||
+    { tail -n 40 /build/configure.log; exit 1; }
+nice make -j6 >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
+make install >/dev/null
+rm -rf /ffmpeg/share
+SH
+
+# Reborn: format, clippy, its tests and the Wi-Fi Share page's. No step can mount a card: the
+# tests that want one say "not run" and are left out.
+FROM test-base AS reborn-test
+COPY --from=ffmpeg-host /ffmpeg /ffmpeg
+COPY --chown=1000:1000 --from=reborn . $REBORN/
+USER builder
+ARG TEST_RUN=
+RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=$REBORN/target <<SH
+set -eu
+umask 022
+export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=6
+export PKG_CONFIG_PATH=/ffmpeg/lib/pkgconfig LD_LIBRARY_PATH=/ffmpeg/lib
+export CARGO_INCREMENTAL=0
+cd $REBORN
+cargo fmt --all --check
+cargo clippy --offline --locked --workspace --all-targets -j6 -- -D warnings
+cargo test --offline --locked --workspace --no-fail-fast -j6
+node --test crates/reborn-platform/src/share/tests/page.test.mjs
+echo passed > /stamp/reborn-test
+SH
+
 # What packaging reads, and no more: package.py loads this into docker's image store. From the
 # Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
 # firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
@@ -442,6 +483,7 @@ COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
 COPY --link --from=kernel-check /kernel-check /checks/kernel-config
 COPY --link --from=quality-test /quality-test /checks/quality
 COPY --link --from=platform-test /stamp/platform-test /checks/platform
+COPY --link --from=reborn-test /stamp/reborn-test /checks/reborn
 COPY --from=rootfs $OUT/buildroot/.config $OUT/buildroot/
 COPY --from=rootfs $OUT/buildroot/images $OUT/buildroot/images
 COPY --from=rootfs $OUT/buildroot/target $OUT/buildroot/target
@@ -482,6 +524,7 @@ COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
 COPY --link --from=kernel-check /kernel-check /checks/kernel-config
 COPY --link --from=quality-test /quality-test /checks/quality
 COPY --link --from=platform-test /stamp/platform-test /checks/platform
+COPY --link --from=reborn-test /stamp/reborn-test /checks/reborn
 COPY --link --from=images /out/ /
 COPY --link --from=kernel /out/ /kernel/
 COPY --link --from=programs /tmp/prog/ /
