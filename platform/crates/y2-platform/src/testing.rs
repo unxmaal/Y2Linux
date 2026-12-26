@@ -5,13 +5,13 @@
 use serde_json::Value;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    os::{fd::BorrowedFd, unix::fs::PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
 };
 pub use y2p_core::command::testing::{failed, ok};
 pub use y2p_core::command::{Outcome, Scripted};
-use y2p_core::command::{Processes, Runner};
+use y2p_core::command::{Processes, Runner, Written};
 use y2p_core::Root;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -180,6 +180,25 @@ impl Runner for FsckEnds {
             return Processes.run_status(&["/bin/sh", "-c", &self.script], 2.0);
         }
         (outcome, None)
+    }
+
+    fn run_writer(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        hold: BorrowedFd<'_>,
+    ) -> Written {
+        if argv[0] != "e2fsck" {
+            let runner = self.before.runner();
+            return runner.run_writer(argv, timeout, limit, hold);
+        }
+        let (outcome, exit) = self.run_status(argv, timeout);
+        Written {
+            outcome,
+            exit,
+            living: None,
+        }
     }
 
     fn calls(&self) -> Vec<(Vec<String>, f64)> {
