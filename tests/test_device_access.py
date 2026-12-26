@@ -19,6 +19,14 @@ PANEL = 'sys/devices/platform/panel/backlight/panel'
 CODEC = 'sys/devices/platform/i2c/0-0030'
 BACKLIGHT = 'sys/class/backlight/panel'
 I2C = 'sys/bus/i2c/devices/0-0030'
+TUNER = 'sys/devices/platform/18070000.connectivity/fm'
+FM = {
+    TUNER + '/power': (991, '0660'),
+    TUNER + '/frequency': (991, '0660'),
+    TUNER + '/scan': (991, '0660'),
+    TUNER + '/signal': (991, '0440'),
+    TUNER + '/state': (991, '0440'),
+}
 DEVICES = {
     'dev/dri/card0': (28, '0660'),
     'dev/dri/card1': (28, '0660'),
@@ -32,10 +40,11 @@ DEVICES = {
     BACKLIGHT + '/bl_power': (991, '0664'),
     BACKLIGHT + '/brightness': (991, '0664'),
     I2C + '/y2_hp/hold': (991, '0664'),
+    **FM,
 }
 # These stay root's.
 OTHERS = ('dev/y2input0', 'dev/fm', 'dev/rfkill', 'dev/input/mice', 'dev/snd/by-path/inside',
-          BACKLIGHT + '/actual_brightness')
+          BACKLIGHT + '/actual_brightness', TUNER + '/seek')
 
 
 class DeviceAccess(unittest.TestCase):
@@ -108,6 +117,27 @@ class DeviceAccess(unittest.TestCase):
         self.assertEqual(self.run_script(),
                          [('chgrp', '991', 'dev/y2-workload'), ('chmod', '0620', 'dev/y2-workload')])
         self.assertEqual(self.kmsg(), [])
+
+    def test_fm_goes_to_the_player(self):
+        for names in (list(FM), [TUNER + '/power']):
+            with self.subTest(names=names):
+                for name in names:
+                    self.put(name)
+                calls = self.run_script()
+                for name in names:
+                    group, mode = FM[name]
+                    self.assertEqual([call for call in calls if call[2] == name],
+                                     [('chgrp', str(group), name), ('chmod', mode, name)])
+                self.assertEqual(len(calls), 2 * len(names))
+                self.assertEqual(self.kmsg(), [])
+                shutil.rmtree(self.root / TUNER)
+
+    def test_fm_seek_stays_roots(self):
+        for name in (*FM, TUNER + '/seek'):
+            self.put(name)
+        given = {name for _, _, name in self.run_script()}
+        self.assertIn(TUNER + '/scan', given, 'no FM file is given')
+        self.assertNotIn(TUNER + '/seek', given)
 
     def test_a_link_is_never_followed(self):
         self.tree([])

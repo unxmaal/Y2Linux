@@ -46,12 +46,14 @@ class Shell:
         self.temp = tempfile.TemporaryDirectory(prefix='rb-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
-        for name in ('data', 'data/logs', 'run/y2/player', 'dev', 'etc/y2linux', 'proc/sys/fs', 'usr/bin',
-                     'usr/sbin', 'usr/libexec/y2', 'var/lib', 'tmp', 'stand', 'run/y2-live'):
+        for name in ('data', 'data/logs', 'run/y2/player', 'dev', 'etc/y2linux', 'proc/sys/fs',
+                     'proc/sys/net/ipv4', 'usr/bin', 'usr/sbin', 'usr/libexec/y2', 'var/lib', 'tmp', 'stand',
+                     'run/y2-live'):
             (self.root / name).mkdir(parents=True)
         self.put('data/.y2data-schema', '1\n')
         self.put('dev/kmsg', '')
         self.put('proc/sys/fs/protected_hardlinks', '0\n')
+        self.put('proc/sys/net/ipv4/ip_unprivileged_port_start', '1024\n')
         for name in PROGRAMS:
             self.tool('stand/' + name, self.note(name))
         self.tool('usr/libexec/y2/boot-gate', self.note('boot-gate'))
