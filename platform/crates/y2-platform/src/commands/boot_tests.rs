@@ -142,3 +142,13 @@ fn the_boot_copy_is_made_while_the_journal_is_locked() {
     assert!(copied, "no copy before the trail");
     assert!(!free, "the journal was not locked");
 }
+
+#[test]
+fn a_record_that_cannot_be_written_is_copied_all_the_same() {
+    let fixture = mounted();
+    // A folder in the record's place: like a full /data, the write fails and the rest works.
+    fixture.mkdir(RECORD);
+    assert!(mark(&fixture.root, "platform_start").is_err());
+    assert_eq!(fixture.json(COPY)["last_stage"], "platform_start");
+    assert_eq!(fixture.mode(COPY), 0o640);
+}
