@@ -151,8 +151,9 @@ fn a_repaired_card_comes_back_by_itself_when_the_command_is_killed_while_it_wait
 }
 
 #[test]
-fn the_service_is_not_asked_for_a_card_while_its_repairer_works() {
-    // A repairer outlives a killed command: the service must not mount the card under it.
+fn the_service_is_asked_for_the_card_before_its_repairer_starts() {
+    // Safe although a repairer outlives a killed command: it holds the media lock, and the service
+    // mounts nothing before it is gone.
     let card = damaged_card(Some(1));
     let root = card.root().clone();
     let mut before = card.fake().special.take().unwrap();
@@ -160,12 +161,57 @@ fn the_service_is_not_asked_for_a_card_while_its_repairer_works() {
     let saw = Arc::clone(&seen);
     card.special(move |argv, timeout| {
         if argv.starts_with(&["fsck.fat", "-a"]) {
-            saw.store(!wanted(&root), Ordering::SeqCst);
+            saw.store(wanted(&root) && reconcile(&root).is_err(), Ordering::SeqCst);
         }
         before(argv, timeout)
     });
     repair_during(&card, || ());
     assert!(seen.load(Ordering::SeqCst));
+    assert_eq!((mounts(&card), place(&card, "/media/sd")), (1, 1));
+    assert!(!wanted(card.root()));
+}
+
+/// The command is killed while its repairer works, which lives on.
+fn killed_at_work(card: &Card) {
+    let mut before = card.fake().special.take().unwrap();
+    card.fake().lives = Some(Duration::from_secs(1 << 20));
+    card.special(move |argv, timeout| {
+        if argv.starts_with(&["fsck.fat", "-a"]) {
+            panic!("killed");
+        }
+        before(argv, timeout)
+    });
+    assert!(repair_during(card, || ()).result.is_err());
+    card.fake.clear_poison();
+}
+
+#[test]
+fn the_card_of_a_killed_repair_comes_back_however_long_its_repairer_works() {
+    let card = damaged_card(Some(1));
+    killed_at_work(&card);
+    // However often the service looks: none is counted.
+    let asked = json!(lifecycle(card.root()));
+    for _ in 0..50 {
+        assert!(wanted(card.root()), "the service gave up");
+        assert!(reconcile(card.root()).is_err());
+    }
+    assert_eq!(json!(lifecycle(card.root())), asked);
+    assert_eq!((mounts(&card), place(&card, "/media/sd")), (0, 0));
+    card.fake().held = None;
+    reconcile(card.root()).unwrap();
+    assert_eq!((mounts(&card), place(&card, "/media/sd")), (1, 1));
+    assert!(!wanted(card.root()));
+}
+
+#[test]
+fn a_repair_that_stops_before_its_work_leaves_nothing_to_the_service() {
+    let card = damaged_card(Some(1));
+    card.swapped_during("umount");
+    assert_eq!(
+        repair_during(&card, || ()).result.unwrap()["reason"],
+        "card_changed"
+    );
+    assert_eq!(json!(lifecycle(card.root()))["retry"], false);
 }
 
 /// `damaged_card` whose repairer ends for `reason`, without a status, after `seconds`.
@@ -298,6 +344,7 @@ fn nobody_mounts_the_card_under_the_repairer_of_a_killed_command() {
     let run = repair_during(&card, || ());
     assert!(run.result.is_err());
     card.fake.clear_poison();
+    assert!(!wanted(card.root()), "it was not in the player before");
     assert!(operation(card.root(), "mount").is_err());
     card.fake().held = None;
     card.fake().special = None;

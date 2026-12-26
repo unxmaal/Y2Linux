@@ -28,6 +28,13 @@
     "mode": "0o600",
     "type": "file"
    },
+   "/run/y2/media-lifecycle.json": {
+    "content": {
+     "reason": null
+    },
+    "mode": "0o600",
+    "type": "file"
+   },
    "/run/y2/media.lock": {
     "content": [],
     "mode": "0o600",

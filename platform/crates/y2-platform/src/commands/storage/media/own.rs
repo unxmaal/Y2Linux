@@ -72,7 +72,7 @@ pub(super) fn own_with(
     }
     if state.reason.as_deref() != Some(STILL_MOUNTED) {
         if owner.as_ref().is_some_and(|owner| owner.given > 0) {
-            away.wait(tell)?;
+            away.wait(tell);
         }
         away.back(&mut state)?;
     }

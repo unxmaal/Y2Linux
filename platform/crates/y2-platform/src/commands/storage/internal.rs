@@ -19,6 +19,7 @@ use crate::reply::{At, Failure};
 use serde::Serialize;
 use std::{
     fs::File,
+    os::fd::AsFd,
     path::{Path, PathBuf},
 };
 use y2p_core::{command, lenient, mounts::mounts_at, Root};
@@ -223,11 +224,12 @@ pub fn ready(root: &Root) -> bool {
 }
 
 pub fn mount(root: &Root) -> Result<Marker, Failure> {
-    let _lock = lock_runtime(root)?;
-    mount_locked(root)
+    let lock = lock_runtime(root)?;
+    mount_locked(root, &lock)
 }
 
-fn mount_locked(root: &Root) -> Result<Marker, Failure> {
+/// `mount` for the holder of `lock`, which a killed `e2fsck` keeps until it is gone.
+fn mount_locked(root: &Root, lock: &File) -> Result<Marker, Failure> {
     let Some(entry) = partition(root) else {
         let marker = Marker::new(root, "Unavailable", Some("partition_geometry_not_found"));
         return record(root, marker);
@@ -252,7 +254,14 @@ fn mount_locked(root: &Root) -> Result<Marker, Failure> {
         return record(root, marker.mounted(Mounted::of(first)));
     }
     // Same policy as Y2DATA in the initramfs: only safe automatic repairs (journal replay etc).
-    if !preened(root, &["e2fsck", "-p", &device], 180.0) {
+    let argv = ["e2fsck", "-p", &device];
+    if !preened(&command::run_writer(
+        root,
+        &argv,
+        180.0,
+        1 << 20,
+        lock.as_fd(),
+    )) {
         let marker = Marker::new(root, "Degraded", Some("filesystem_check_failed"));
         return record(root, marker);
     }

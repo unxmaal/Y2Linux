@@ -18,7 +18,7 @@ use crate::reply::{atomic_json, atomic_json_mode, write_text, Failure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
@@ -384,8 +384,8 @@ impl Resume {
 /// otherwise the listener confirmed with the old storage's serial (erases what is too much to keep).
 /// Resumes an interrupted run from the Y2DATA record.
 pub fn setup(root: &Root, automatic: bool, confirm_serial: Option<&str>) -> Result<Note, Failure> {
-    let _lock = lock_runtime(root)?;
-    setup_locked(root, automatic, confirm_serial).or_else(|error| {
+    let lock = lock_runtime(root)?;
+    setup_locked(root, &lock, automatic, confirm_serial).or_else(|error| {
         let reason: String = error.message().chars().take(100).collect();
         note(
             root,
@@ -397,6 +397,7 @@ pub fn setup(root: &Root, automatic: bool, confirm_serial: Option<&str>) -> Resu
 
 fn setup_locked(
     root: &Root,
+    lock: &File,
     automatic: bool,
     confirm_serial: Option<&str>,
 ) -> Result<Note, Failure> {
@@ -511,7 +512,7 @@ fn setup_locked(
 
     if saved.phase() == Some(SetupPhase::Migrating) {
         splash(root, 60);
-        let state = mount_locked(root)?;
+        let state = mount_locked(root, lock)?;
         if !state.ready() {
             let reason = state.reason.as_deref().unwrap_or("None");
             return note(

@@ -69,6 +69,23 @@ fn media_reconcile_runs_in_the_background_and_stops_a_hung_check() {
 }
 
 #[test]
+fn a_reconcile_that_failed_is_tried_again_at_every_look() {
+    // As under the lock of a repairer that works for hours after its command was killed.
+    let fixture = fixture();
+    let mut run = Run::default();
+    for look in 0..50 {
+        let mut child = running();
+        child.kill();
+        assert!(child.wait(2.0));
+        run.process = Some((child, f64::from(look)));
+        run = media_reconcile(&fixture.root, run, f64::from(look) + 1.0);
+        // It was started again (refused below a fixture root), without a pause.
+        assert!(run.process.is_none() && run.retry_at == 0.0);
+        assert!(media_reconcile_needed(&fixture.root));
+    }
+}
+
+#[test]
 fn media_verify_runs_one_background_check_while_a_card_is_checking() {
     let fixture = fixture();
     assert!(!media_verify_needed(&fixture.root));
