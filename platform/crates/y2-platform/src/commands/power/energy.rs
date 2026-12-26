@@ -20,13 +20,14 @@
 //! estimate where the voltage says ~1.4).
 // SPDX-License-Identifier: GPL-2.0-only
 use super::battery::{interpolate, load_profile, BatteryStatus, Table};
-use crate::reply::{atomic_json, Failure};
+use super::unix::PLAYER;
+use crate::reply::{atomic_json, private_directory, unlink_missing_ok, At, Failure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{self, Permissions},
-    io,
-    os::unix::fs::PermissionsExt,
+    io::{self, Write},
+    os::unix::fs::{chown, PermissionsExt},
     path::Path,
 };
 use y2p_contract::sleep::Awake;
@@ -283,6 +284,7 @@ pub struct Energy {
 
 impl Energy {
     pub fn new(root: &Root, boot_id: Option<String>) -> Self {
+        copy_records(root);
         let profile = root
             .json(PROFILE)
             .and_then(|v| serde_json::from_value::<Profile>(v).ok());
@@ -498,7 +500,10 @@ impl Energy {
         }
         self.record.updated = root.clock().wall_ns() as f64 / 1e9;
         self.written_ns = Some(root.clock().boottime_ns());
-        atomic_json(&root.path(RECORD), &self.record, true)
+        let written = atomic_json(&root.path(RECORD), &self.record, true);
+        // Also after a failed write: the old record may have been moved by then.
+        copy_records(root);
+        written
     }
 
     /// A record of another boot becomes the previous one; this boot's own is overwritten.
@@ -512,14 +517,54 @@ impl Energy {
     }
 }
 
-/// Copy a record into `HISTORY`.
-pub fn copy_for_player<T: Serialize>(_root: &Root, _name: &str, _record: Option<&T>) {}
+/// Copy both records as they are on /data, the previous boot's first.
+fn copy_records(root: &Root) {
+    for (name, record) in [("energy.previous.json", PREVIOUS), ("energy.json", RECORD)] {
+        copy_for_player(root, name, root.json(record).as_ref());
+    }
+}
 
+/// Copy a record into `HISTORY`; without one, or when that fails, no copy stays. A failure is one
+/// line on stderr and nothing more.
+pub fn copy_for_player<T: Serialize>(root: &Root, name: &str, record: Option<&T>) {
+    let folder = root.path(HISTORY);
+    let path = folder.join(name);
+    let copied = match record {
+        Some(record) => history_folder(&folder, |path, group| chown(path, None, Some(group)))
+            .and_then(|()| y2p_core::record::shared_json(&path, record, false).at(&path)),
+        None => Ok(()),
+    };
+    // Never through a link in the folder's place.
+    let stale = (record.is_none() || copied.is_err()) && is_folder(&folder);
+    let removed = if stale {
+        unlink_missing_ok(&path)
+    } else {
+        Ok(())
+    };
+    if let Err(error) = copied.and(removed) {
+        let _ = writeln!(io::stderr(), "history/{name}: {}", error.message());
+    }
+}
+
+fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+/// Make the folder when it is missing: the player's group passes through it and cannot list it.
 fn history_folder(
-    _path: &Path,
-    _set_group: impl FnOnce(&Path, u32) -> io::Result<()>,
+    path: &Path,
+    set_group: impl FnOnce(&Path, u32) -> io::Result<()>,
 ) -> Result<(), Failure> {
-    todo!()
+    if !is_folder(path) {
+        // boot-stage and the power daemon may both be making it.
+        private_directory(path).or_else(|e| if is_folder(path) { Ok(()) } else { Err(e) })?;
+    }
+    match set_group(path, PLAYER) {
+        // No root, or a user namespace without the group.
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EINVAL)) => {}
+        result => result.at(path)?,
+    }
+    fs::set_permissions(path, Permissions::from_mode(0o710)).at(path)
 }
 
 fn add(map: &mut BTreeMap<String, f64>, key: &str, value: f64) {

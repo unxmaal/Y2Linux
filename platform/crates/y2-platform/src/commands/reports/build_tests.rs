@@ -55,6 +55,44 @@ fn no_planted_secret_reaches_the_report() {
     }
 }
 
+/// The player's copies of what it reads from closed folders.
+#[test]
+fn the_players_copies_add_nothing_to_the_report() {
+    let fixture = Fixture::new();
+    player::player(fixture.base());
+    // Made up, in the form of real ones.
+    let (key, secret) = (
+        "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "13579bdf02468ace13579bdf02468ace",
+    );
+    let before = built(&fixture.root, "manual", "", None).0;
+    fixture
+        .put_json(
+            "/run/y2/lastfm-api.json",
+            &serde_json::json!({"api_key": key, "shared_secret": secret}),
+        )
+        .put("/run/y2/bluetooth-enabled", "1\n")
+        .put("/run/y2/history/boot.json", "{}")
+        .put("/run/y2/history/energy.json", "{}")
+        .put("/run/y2/history/energy.previous.json", "{}")
+        .put("/run/y2/harmless.json", "{\"state\":\"harmless\"}");
+    let everything = player::members(&built(&fixture.root, "manual", "", None).0);
+    for (name, body) in &everything {
+        for value in [key, secret] {
+            let found = body.windows(value.len()).any(|w| w == value.as_bytes());
+            assert!(!found, "a Last.fm value is in {name}");
+        }
+    }
+    let before = player::members(&before);
+    let new: Vec<_> = everything
+        .keys()
+        .filter(|name| !before.contains_key(*name))
+        .collect();
+    assert_eq!(new, ["files/run/y2/harmless.json"]);
+    let harmless: Value = serde_json::from_slice(&everything[new[0]]).unwrap();
+    assert_eq!(harmless["state"], "harmless");
+}
+
 #[test]
 fn parallel_scrubbing_matches_one_process_and_tokens_hold_across_files() {
     let fixture = Fixture::new();
