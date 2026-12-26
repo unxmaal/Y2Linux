@@ -79,7 +79,8 @@ int main(int argc,char **argv) {
         return [json.loads(s)['event'] for s in (self.root / 'events.jsonl').read_text().splitlines()]
 
     def test_native_client_explicit_ready_then_presented(self):
-        self.assertEqual(self.sock.stat().st_mode & 0o777, 0o600)
+        self.wait(lambda: (self.root / 'state.json').exists())
+        self.assertEqual(self.sock.stat().st_mode & 0o777, 0o660)
         p = subprocess.run([str(self.client_binary), str(self.sock)], capture_output=True, timeout=3)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.strip(), b'released')
@@ -528,9 +529,66 @@ int main(int argc,char **argv) {
         self.assertLessEqual(switches() - before, 3, 'no polling loop while startup is quiet')
 
     def test_a_dropped_phase_file_is_not_followed_through_symlinks(self):
+        (self.root / 'phase').unlink(missing_ok=True)
         (self.root / 'phase').symlink_to('/etc/hostname')
         time.sleep(.2)
         self.assertEqual(self.phase_events(), [])
+        self.assertIsNone(self.process.poll())
+
+    # ---- the player's user ---------------------------------------------------------------------
+
+    def mode(self, name):
+        return (self.root / name).stat().st_mode & 0o7777
+
+    def test_the_folder_and_socket_belong_to_the_players_group(self):
+        self.wait(lambda: (self.root / 'state.json').exists())
+        self.assertEqual(self.mode('.'), 0o750)
+        self.assertEqual(self.mode('control.sock'), 0o660)
+        self.assertEqual(self.mode('phase'), 0o660)
+        self.assertEqual(self.mode('events.jsonl'), 0o640)
+        self.assertEqual(self.mode('state.json'), 0o600)
+
+    def test_who_may_connect(self):
+        me = os.geteuid()
+        for uid in (me, 991):
+            (self.root / 'peer-uid').write_text(f'{uid}\n')
+            aborted = self.events().count('splash_handoff_aborted')
+            with self.connect() as s:
+                try:
+                    s.sendall(b'READY 1\n')
+                    reply = s.recv(32)
+                except (BrokenPipeError, ConnectionResetError):
+                    reply = b''  # cut off
+                self.assertEqual(reply, b'RELEASED 1\n', f'uid {uid} is served')
+            self.wait(lambda: self.events().count('splash_handoff_aborted') > aborted)
+        released = self.events().count('splash_test_release')
+        for uid in [n for n in (990, 992, 993) if n != me][:2]:
+            (self.root / 'peer-uid').write_text(f'{uid}\n')
+            with self.connect() as s:
+                self.closed_by_splash(s)
+        self.assertEqual(self.events().count('splash_test_release'), released)
+
+    def test_a_phase_file_that_is_there_already_keeps_its_content(self):
+        self.wait(lambda: (self.root / 'state.json').exists())
+        self.process.terminate()
+        self.process.wait(timeout=3)
+        (self.root / 'state.json').unlink()
+        phase = self.root / 'phase'
+        phase.write_text('storage_discovery\n')
+        phase.chmod(0o600)
+        inode = phase.stat().st_ino
+        self.process = subprocess.Popen([str(self.binary), '--test', str(self.root), str(self.sock)])
+        self.wait(lambda: (self.root / 'state.json').exists())
+        self.assertEqual(phase.read_text(), 'storage_discovery\n')
+        self.assertEqual(phase.stat().st_ino, inode)
+        self.assertEqual(self.mode('phase'), 0o660)
+        self.wait(lambda: [e['phase'] for e in self.phase_events()] == ['storage_discovery'])
+
+    def test_an_empty_phase_file_is_no_milestone(self):
+        (self.root / 'phase').write_bytes(b'')
+        time.sleep(.1)
+        self.assertEqual(self.phase_events(), [])
+        self.assertEqual(self.phase_events('splash_phase_ignored'), [])
         self.assertIsNone(self.process.poll())
 
 

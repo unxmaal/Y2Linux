@@ -341,7 +341,15 @@ static int claim_for(Display *d, int card) {
     if (!faccessat(dirfd,"claim-for-busy",F_OK,AT_SYMLINK_NOFOLLOW)) return -EBUSY;
     event("test_claim_for",0); return 0;
 }
+/* The tests have one user: a file says who the caller is. */
+static uid_t peer_uid(uid_t real) {
+    char b[16]={0}; int fd=openat(dirfd,"peer-uid",O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if (fd<0) return real;
+    ssize_t n=read(fd,b,sizeof(b)-1); close(fd);
+    return n>0 ? (uid_t)strtoul(b,NULL,10) : real;
+}
 #else
+static uid_t peer_uid(uid_t real) { return real; }
 static int claim(Display *d) { return d->fd < 0 ? 0 : drmSetMaster(d->fd); }
 static int release(Display *d) { return d->fd < 0 ? 0 : drmDropMaster(d->fd); }
 static void before_wait(void) {}
@@ -459,7 +467,7 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
             int fd=accept4(listener,NULL,NULL,SOCK_NONBLOCK|SOCK_CLOEXEC);
             struct ucred cred; socklen_t n=sizeof(cred);
             if (fd>=0) {
-                if (client>=0 || getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&cred,&n) || cred.uid!=geteuid()) close(fd);
+                if (client>=0 || getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&cred,&n) || peer_uid(cred.uid)!=geteuid()) close(fd);
                 else {
                     client=fd; used=0; client_ready=false; drop_card(&card);
                     deadline=now_ms()+HANDOFF_MS;
