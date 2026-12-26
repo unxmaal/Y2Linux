@@ -212,7 +212,7 @@ pub(super) fn repair_with(root: &Root, tell: &mut dyn FnMut(&str)) -> Result<Med
     if let Some(record) = record {
         let _ = atomic_json(&root.path(REPAIR_LAST), &record, true);
     }
-    if changed && state.state_is("Starting") {
+    if changed {
         away.wait(tell)?;
     }
     // Admission after the repair: a clean check mounts it read-write.
@@ -220,8 +220,8 @@ pub(super) fn repair_with(root: &Root, tell: &mut dyn FnMut(&str)) -> Result<Med
     Ok(state)
 }
 
-/// Whether the repairer changed the card. Only 0 tells that it did not: `e2fsck` and `fsck.exfat`
-/// may have corrected something before they end with 4.
+/// Whether the repairer changed the card. Once it started only 0 tells that it did not: `e2fsck`
+/// and `fsck.exfat` may have corrected something before they end with 4 or are killed.
 fn changes(result: &command::Outcome, exit: Option<i32>) -> bool {
     exit != Some(0) && result.reason.as_deref() != Some("command_unavailable")
 }
