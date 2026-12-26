@@ -222,7 +222,7 @@ def player_root(root, groups=()):
     put('/data/network/enabled', '0\n')
     put('/data/bluetooth/enabled', '0\n')
     put('/run/y2/wifi-epoch', EPOCH + '\n', 0o600)
-    (root / 'run/y2').chmod(0o700)
+    (root / 'run/y2').chmod(0o710)
     put('/etc/y2linux/versions.json', json.dumps({
         'release_version': '1.0.0-fixture', 'build_git_commit': 'linux-commit', 'reborn_source_commit': 'reborn',
         'rootfs_version': 'v1.0', 'platform_api_version': 1, 'feature_contract_version': 2,

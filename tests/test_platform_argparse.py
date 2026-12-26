@@ -41,10 +41,21 @@ PLAIN_FLOAT = re.compile(r'[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\Z
 ERROR = re.compile(r'y2-platform( [a-z-]+)?: error: .+\Z')
 # What the decision dropped, as `reasons` names it.
 REASONS = ['not UTF-8', 'abbreviation', 'ambiguous prefix', 'short-option cluster', 'int spelling',
-           'int beyond 64 bits', 'float spelling', 'float out of range', 'removed command']
+           'int beyond 64 bits', 'float spelling', 'float out of range', 'removed command', 'removed choice']
 # Commands the platform no longer has: `bluetooth-power` went with the radio daemon (y2-radiod owns
 # Bluetooth's power since Beta 9.3). Python's help still lists them.
 REMOVED = ['bluetooth-power']
+# SBC XQ and XQ+ went in 6cd59c94: `codec-settings --sbc-quality` takes only `high`.
+REMOVED_CHOICES = ['xq', 'xq+']
+# What came after the recording, word for word as today's help says it, by the command that shows it
+# (None: the list of all commands).
+ADDED = {
+    None: ['usb-sd-disk,', 'data-owner,', 'player-start,',
+           "data-owner the player's files, or the music, belong to the player's user",
+           'player-start replaces itself with the player, as its own user where the image has one'],
+    'update': ['[--sequence SEQUENCE]', '--sequence SEQUENCE stage only: download only the release with this '
+               'sequence (the approved one)'],
+}
 
 
 def golden():
@@ -164,6 +175,8 @@ def reasons(argv):
                 at += 1
             found.add(number_reason(argument['type'], value))
     found.update('removed command' for token in argv if token in REMOVED)
+    if 'codec-settings' in argv and any(t.rpartition('=')[2] in REMOVED_CHOICES for t in argv):
+        found.add('removed choice')
     found.discard(None)
     return found
 
@@ -173,16 +186,31 @@ def words(text):
     return re.sub(r'-\n\s+', '-', text).split()
 
 
+def help_today(recorded):
+    """The recorded help in words, without what is gone."""
+    text = ' '.join(words(recorded.replace('main.py', 'y2-platform')))
+    for name in REMOVED:
+        text = text.replace(name + ',', '')
+    return text.replace('{high,' + ','.join(REMOVED_CHOICES) + '}', '{high}')
+
+
+def help_then(today):
+    """Today's help in words, without what came after the recording."""
+    text = ' '.join(words(today))
+    command = text.split()[2]
+    for added in ADDED.get(command if command in ARGUMENTS else None, []):
+        text = ' '.join(text.replace(added, '').split())
+    return text
+
+
 def same_outcome(python, now):
     if python['exit'] != now['exit']:
         return False
     if python['canonical'] is not None:
         return now['canonical'] == python['canonical']
     if python['exit'] == 0:
-        was = python['stdout'].replace('main.py', 'y2-platform')
-        for name in REMOVED:
-            was = was.replace(name + ',', '')
-        return now['stdout'].startswith('usage: y2-platform') and words(now['stdout']) == words(was)
+        return now['stdout'].startswith('usage: y2-platform') and \
+            help_then(now['stdout']) == help_today(python['stdout'])
     return now['stdout'] == '' and now['canonical'] is None and refused(now)
 
 
@@ -203,6 +231,11 @@ class PlatformArgparse(unittest.TestCase):
         found = Counter(reason for line in lines for reason in reasons(line['argv']))
         for reason in REASONS:
             self.assertGreater(found[reason], 0, reason)
+
+    def test_what_is_called_added_is_in_no_recorded_help(self):
+        recorded = [' '.join(words(line['python']['stdout'])) for line in golden()]
+        for added in [text for texts in ADDED.values() for text in texts]:
+            self.assertFalse([text for text in recorded if added in text], added)
 
     @unittest.skipUnless(rust_binary(), SKIP)
     def test_rust_parses_the_corpus_as_decided(self):

@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 static int write_fault, sync_fault, space_fault;
@@ -24,13 +25,100 @@ static int test_space(int fd, struct statvfs *info)
     if (!result && space_fault) info->f_bavail=0;
     return result;
 }
+/* The owner of what is new: never changed here, only written down. */
+static int owner_fault, owners;
+static const char *owner_name; /* the final name of the upload that is running */
+static struct stat64 owned;
+__attribute__((unused)) static int test_owner(int fd, uid_t uid, gid_t gid)
+{
+    owners++;
+    assert(uid == 991 && gid == 991);
+    assert(!fstat64(fd, &owned));
+    assert(fcntl(fd, F_GETFL) & O_NOFOLLOW);
+    assert(!owner_name || access(owner_name, F_OK));
+    if (owner_fault) { errno=owner_fault; return -1; }
+    return 0;
+}
+/* A folder that is another one's link by the time it is opened. */
+static const char *swap_name, *swap_target;
+static int test_mkdirat(int fd, const char *name, mode_t mode)
+{
+    int result=mkdirat(fd, name, mode);
+    if (!result && swap_name) assert(!rmdir(swap_name) && !symlink(swap_target, swap_name));
+    return result;
+}
 #define write test_write
+#define fchown test_owner
+#define mkdirat test_mkdirat
 #define fsync test_sync
 #define fstatvfs test_space
 #include "../tools/usb/mtp-safe.c"
 #undef write
+#undef fchown
+#undef mkdirat
 #undef fsync
 #undef fstatvfs
+static unsigned entries(const char *path)
+{
+    DIR *dir=opendir(path); assert(dir);
+    unsigned count=0;
+    for (struct dirent *e; (e=readdir(dir));) count += strcmp(e->d_name,".") && strcmp(e->d_name,"..");
+    closedir(dir);
+    return count;
+}
+static void is_owned(const char *path, mode_t mode)
+{
+    struct stat64 st;
+    assert(!lstat64(path,&st));
+    assert(owners == 1 && "no owner is set");
+    assert(st.st_ino == owned.st_ino && st.st_dev == owned.st_dev && (st.st_mode & 07777) == mode);
+    owners=0;
+}
+static void the_players_files(const char *media)
+{
+    char top[4096], song[4096+16], album[4096+16], copy[4096+16], target[4096+16];
+    snprintf(top,sizeof top,"%s/owners",media); assert(!mkdir(top,0700));
+    snprintf(song,sizeof song,"%s/song.flac",top);
+    snprintf(album,sizeof album,"%s/album",top);
+    snprintf(copy,sizeof copy,"%s/copy.flac",top);
+    snprintf(target,sizeof target,"%s/target",top);
+    /* An upload is the player's before it has its name, a folder as soon as it is there. */
+    owners=0; owner_name=song;
+    struct y2_upload *u=y2_upload_begin(song,6); assert(u);
+    assert(!y2_upload_write(u,"abcdef",6) && !y2_upload_finish(u));
+    is_owned(song,0600);
+    owner_name=NULL;
+    assert(!y2_mkdir(album,0700)); is_owned(album,0700);
+    struct timespec times[2]={{1600000000,5},{1600000000,5}};
+    assert(!utimensat(AT_FDCWD,song,times,0));
+    owner_name=copy; assert(!y2_copy_file(song,copy)); is_owned(copy,0600);
+    struct stat64 st; assert(!stat64(copy,&st) && st.st_mtim.tv_sec == 1600000000);
+    /* What is there already keeps its owner. */
+    owner_name=NULL;
+    assert(y2_mkdir(album,0700)<0 && errno == EEXIST && !access(album,F_OK));
+    assert(!y2_upload_begin(song,6) && !owners);
+    assert(!y2_remove(album) && !y2_remove(copy) && !y2_remove(song));
+    /* A card without owners, or a namespace without the player, takes the files all the same. */
+    int passed[]={EPERM,EINVAL};
+    for(unsigned i=0;i<2;i++) {
+        owner_fault=passed[i];
+        u=y2_upload_begin(song,6); assert(u);
+        assert(!y2_upload_write(u,"abcdef",6) && !y2_upload_finish(u)); is_owned(song,0600);
+        assert(!y2_mkdir(album,0700)); is_owned(album,0700);
+        assert(!y2_remove(album) && !y2_remove(song));
+    }
+    /* Any other error ends it, and nothing is left. */
+    owner_fault=EIO;
+    assert(!y2_upload_begin(song,6) && errno == EIO && owners == 1 && !entries(top));
+    assert(y2_mkdir(album,0700)<0 && errno == EIO && owners == 2 && !entries(top));
+    owner_fault=0; owners=0;
+    /* A link that took the new folder's place is not followed. */
+    assert(!mkdir(target,0700)); swap_name=album; swap_target=target;
+    assert(y2_mkdir(album,0700)<0 && !owners);
+    swap_name=NULL;
+    assert(!lstat64(album,&st) && S_ISLNK(st.st_mode) && !access(target,F_OK));
+    assert(!unlink(album) && !rmdir(target) && !rmdir(top));
+}
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -85,5 +173,6 @@ int main(int argc, char **argv)
         snprintf(other,sizeof other,"%s/%u.mp3",argv[1],i);
         u=y2_upload_begin(other,6); assert(u); assert(!y2_upload_write(u,"abcdef",6)); assert(!y2_upload_finish(u));
     }
-    puts("PASS atomic writes, short/EINTR/ENOSPC/fsync failure, cancellation, race, traversal, symlink, special file, 64-bit streaming, small files");
+    the_players_files(argv[1]);
+    puts("PASS atomic writes, short/EINTR/ENOSPC/fsync failure, cancellation, race, traversal, symlink, special file, owner, 64-bit streaming, small files");
 }

@@ -13,7 +13,7 @@ interfaces it consumes are:
 | Interface | Purpose | Reference |
 | --- | --- | --- |
 | `/usr/sbin/y2-platform` | Versioned JSON observations and platform operations | [CLI source](../../platform/crates/y2-platform/src/cli.rs), [contract inventory](../../platform/CONTRACT.md) |
-| `/run/y2/radiod.sock` | Root-only, newline-delimited JSON radio requests, replies and state subscriptions | [Radio daemon](radio-daemon.md), [typed protocol](../../platform/crates/y2p-contract/src/radiod.rs) |
+| `/run/y2/radiod.sock` | Newline-delimited JSON radio requests from root and the player's user, replies and state subscriptions | [Radio daemon](radio-daemon.md), [typed protocol](../../platform/crates/y2p-contract/src/radiod.rs) |
 | Runtime state records | Selected device state, including power and radio state | [Contract inventory](../../platform/CONTRACT.md) |
 | `y2p-contract` | Shared Rust record types and schema identifiers, canonical in Y2Linux | [Source](../../platform/crates/y2p-contract/src/lib.rs) |
 

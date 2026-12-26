@@ -6,9 +6,9 @@ use super::{
     fs, os_path, py, sha256_hex, Error, Ext4, Files, Image, OpenOptions, Path, Result, Reviewed,
     Root, DEFAULTS, FILES, TARGET,
 };
+use crate::commands::power::unix::PLAYER;
 use std::io::Write;
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{fchown, DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
 /// The generic Wi-Fi/BT board records of the stock reader library, with the
 /// default addresses cleared.
@@ -135,6 +135,25 @@ fn rmtree(path: &Path) {
     }
 }
 
+/// The player's group may go through the folder, not list it: it looks whether the files are there.
+/// The radios work without this, and the next start does it again (S02y2-data).
+fn pass_through(path: &Path) {
+    let given = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+        .and_then(|folder| {
+            match fchown(&folder, None, Some(PLAYER)) {
+                // No root, or a user namespace without the group.
+                Err(e) if !matches!(e.raw_os_error(), Some(libc::EPERM | libc::EINVAL)) => Err(e),
+                _ => folder.set_permissions(fs::Permissions::from_mode(0o710)),
+            }
+        });
+    if let Err(error) = given {
+        eprintln!("firmware: {} keeps its mode: {error}", path.display());
+    }
+}
+
 /// Write the checked files to Y2DATA: a fresh directory, then one rename.
 pub(super) fn install(root: &Root, reviewed: &Reviewed, files: Files) -> Result<()> {
     let files = checked(reviewed, files)?;
@@ -169,6 +188,8 @@ pub(super) fn install(root: &Root, reviewed: &Reviewed, files: Files) -> Result<
     }
     let old = parent.join(format!(".mt6582.old.{pid}"));
     super::fm::carry(&target, &staging);
+    pass_through(&staging);
+    pass_through(&parent);
     if target.exists() {
         fs::rename(&target, &old).map_err(|e| rename_error(e, &target, &old))?;
     }

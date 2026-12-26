@@ -4,6 +4,7 @@
 //! owner's stock package present, the real system.img is read as well.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
+use crate::commands::reports::media::owners::Owners;
 use crate::testing::{ok, repository, Fixture};
 use serde_json::{json, Value};
 use std::{process::Command, time::Duration};
@@ -336,7 +337,7 @@ fn owner_copy_is_taken_once_complete_then_deleted_and_radios_start() {
         .collect();
     names.sort();
     assert_eq!(names, firmware.names());
-    assert_eq!(firmware.fixture.mode(TARGET), 0o700);
+    assert_eq!(firmware.fixture.mode(TARGET), 0o710);
     assert!(installed(root, reviewed) && present(root));
     assert_eq!(state(root), json!({"state": "Ready"}));
 }
@@ -543,4 +544,318 @@ fn one_reviewed_list_everywhere() {
     kept.sort();
     all.sort();
     assert_eq!(kept, all);
+}
+
+/// Internal Storage as the recorded, live Y2Media mount, with its music folder.
+fn with_internal() -> Fixture {
+    let fixture = Fixture::new();
+    let mount = "40 30 179:8 / /media/internal rw - ext4 /dev/mmcblk0p8 rw\n";
+    fixture
+        .put("/proc/sys/kernel/random/boot_id", "boot-a\n")
+        .put("/proc/self/mountinfo", mount)
+        .put_json(
+            "/run/y2/internal-media.json",
+            &json!({"state": "Ready", "boot_id": "boot-a", "mount_id": 40, "device_id": "179:8"}),
+        )
+        .mkdir("/media/internal/music");
+    assert!(internal(&fixture.root));
+    fixture
+}
+
+fn listed(folder: &Path) -> Vec<String> {
+    let entries = fs::read_dir(folder).unwrap().flatten();
+    entries
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn the_firmware_folder_and_its_note_are_the_players() {
+    let fixture = with_internal();
+    let owners = Owners::watch();
+    let folder = inbox(&fixture.root).unwrap();
+    owners.has(&fixture, INTERNAL_INBOX);
+    owners.has(&fixture, &format!("{INTERNAL_INBOX}/README.txt"));
+    assert_eq!(listed(&folder), ["README.txt"]);
+    assert_eq!(fixture.mode(INTERNAL_INBOX), 0o755);
+    // Every later pass leaves both alone.
+    fixture.put(&format!("{INTERNAL_INBOX}/README.txt"), "mine");
+    inbox(&fixture.root).unwrap();
+    assert_eq!(
+        fixture.read(&format!("{INTERNAL_INBOX}/README.txt")),
+        "mine"
+    );
+    assert_eq!(owners.count(), 2);
+}
+
+#[test]
+fn the_firmware_drive_stays_with_root() {
+    let fixture = Fixture::new();
+    let owners = Owners::watch();
+    let folder = inbox(&fixture.root).unwrap();
+    assert_eq!(listed(&folder), ["README.txt"]);
+    assert_eq!(fixture.mode(INBOX), 0o700);
+    assert_eq!(owners.count(), 0);
+}
+
+#[test]
+fn a_note_or_folder_that_is_a_link_is_not_followed() {
+    use std::os::unix::fs::symlink;
+    let fixture = with_internal();
+    fixture.mkdir("/outside").mkdir(INTERNAL_INBOX);
+    let note = fixture.path(&format!("{INTERNAL_INBOX}/README.txt"));
+    symlink(fixture.path("/outside/new"), &note).unwrap();
+    let _ = inbox(&fixture.root);
+    assert!(
+        listed(&fixture.path("/outside")).is_empty(),
+        "written through"
+    );
+    fs::remove_file(&note).unwrap();
+    fs::remove_dir(fixture.path(INTERNAL_INBOX)).unwrap();
+    symlink(fixture.path("/outside"), fixture.path(INTERNAL_INBOX)).unwrap();
+    assert!(inbox(&fixture.root).is_err());
+    assert!(
+        listed(&fixture.path("/outside")).is_empty(),
+        "written through"
+    );
+}
+
+#[test]
+fn a_note_or_folder_that_cannot_be_given_is_not_left() {
+    let fixture = with_internal();
+    let owners = Owners::answering(|_| Some(libc::EIO));
+    assert!(inbox(&fixture.root).is_err(), "no owner is set");
+    assert!(!fixture.exists(INTERNAL_INBOX));
+    drop(owners);
+    let _owners = Owners::answering(|name| (name != "Firmware").then_some(libc::EIO));
+    assert!(inbox(&fixture.root).is_err());
+    assert!(listed(&fixture.path(INTERNAL_INBOX)).is_empty());
+}
+
+/// The seven files as `install` takes them.
+fn seven(firmware: &Firmware) -> Files {
+    let mut files = firmware.files.clone();
+    files.extend(defaults(&firmware.custom).unwrap());
+    files
+}
+
+#[test]
+fn an_installed_firmware_folder_can_be_passed_through() {
+    use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
+    let parent = "/data/firmware";
+    for before in [None, Some(0o700), Some(0o755)] {
+        let firmware = Firmware::new();
+        let (fixture, root) = (&firmware.fixture, firmware.root());
+        if let Some(mode) = before {
+            fixture.mkdir(TARGET).mkdir(INBOX);
+            for name in [parent, TARGET, INBOX] {
+                let mode = if name == INBOX { 0o700 } else { mode };
+                fs::set_permissions(fixture.path(name), fs::Permissions::from_mode(mode)).unwrap();
+            }
+        }
+        install(root, &firmware.reviewed, seven(&firmware)).unwrap();
+        // Root alone (outside a user namespace without 991) can give a folder to group 991.
+        fixture.mkdir("/probe");
+        let may = chown(fixture.path("/probe"), None, Some(991)).is_ok();
+        if !may {
+            eprintln!("cannot give a folder to group 991: the group is not checked");
+        }
+        for name in [parent, TARGET] {
+            assert_eq!(fixture.mode(name), 0o710, "{name}, {before:?} before");
+            let gid = fs::metadata(fixture.path(name)).unwrap().gid();
+            assert!(!may || gid == 991, "{name} has group {gid}");
+        }
+        for name in firmware.names() {
+            let meta = fs::metadata(fixture.path(TARGET).join(&name)).unwrap();
+            assert_eq!(meta.mode() & 0o7777, 0o600, "{name}");
+            assert_ne!(meta.gid(), 991, "{name}");
+        }
+        assert!(before.is_none() || fixture.mode(INBOX) == 0o700);
+    }
+}
+
+#[test]
+fn a_link_in_place_of_the_firmware_folder_keeps_its_targets_mode() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let firmware = Firmware::new();
+    let (fixture, root) = (&firmware.fixture, firmware.root());
+    fixture.mkdir("/outside");
+    let outside = fixture.path("/outside");
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o750)).unwrap();
+    symlink(&outside, fixture.path("/data/firmware")).unwrap();
+    install(root, &firmware.reviewed, seven(&firmware)).unwrap();
+    assert_eq!(fixture.mode("/outside"), 0o750);
+}
+
+const COPY: &str = "/media/internal/music/Firmware/system.img";
+
+/// The player's own copy, an hour old, beside a file of root's that is as old.
+fn with_copy() -> Fixture {
+    let fixture = with_internal();
+    fixture.put_json("/run/y2/mtp-roots.json", &json!({"roots": []}));
+    fixture.put(COPY, "own");
+    fixture.put("/secret/system.img", "root's");
+    settle(&fixture.path(COPY));
+    settle(&fixture.path("/secret/system.img"));
+    fixture
+}
+
+fn secret_stays(fixture: &Fixture) {
+    assert_eq!(listed(&fixture.path("/secret")), ["system.img"]);
+    assert_eq!(fixture.read("/secret/system.img"), "root's");
+}
+
+/// Two passes: the second one takes a finished copy, or says why not.
+fn scanned(fixture: &Fixture) -> Value {
+    let reviewed = Reviewed::stock();
+    scan(&fixture.root, &reviewed).unwrap();
+    scan(&fixture.root, &reviewed).unwrap()["state"].take()
+}
+
+fn swap(path: &Path, make: &dyn Fn(&Path)) {
+    fs::remove_file(path).unwrap();
+    make(path);
+}
+
+fn pipe(path: &Path) {
+    let made = Command::new("mkfifo").arg(path).status();
+    assert!(made.unwrap().success());
+}
+
+/// The copy is looked at, `make` puts something else in its place, then it is read.
+fn read_after(make: impl Fn(&Fixture, &Path)) {
+    let fixture = with_copy();
+    let path = fixture.path(COPY);
+    let copy = Held::open(&fixture.root, &path).unwrap();
+    swap(&path, &|to| make(&fixture, to));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(copy.read(|image| fs::read(image).ok())));
+    let read = receiver.recv_timeout(Duration::from_secs(10));
+    let read = read.expect("held up by a pipe").flatten();
+    assert_eq!(read.as_deref(), Some(&b"own"[..]));
+}
+
+#[test]
+fn a_link_put_there_after_the_check_is_not_read() {
+    read_after(|fixture, to| {
+        std::os::unix::fs::symlink(fixture.path("/secret/system.img"), to).unwrap();
+    });
+}
+
+#[test]
+fn a_pipe_put_there_after_the_check_holds_nothing_up() {
+    read_after(|_, to| pipe(to));
+}
+
+#[test]
+fn a_linked_folder_is_not_looked_into() {
+    for folder in [INTERNAL_INBOX, "/media/internal/music", SD_INBOX] {
+        let fixture = with_copy();
+        fs::remove_dir_all(fixture.path("/media/internal/music")).unwrap();
+        let secret = fixture.path("/secret");
+        fixture.mkdir("/media/sd");
+        if folder == INTERNAL_INBOX {
+            fixture.mkdir("/media/internal/music");
+        }
+        // Below the linked music folder the copy would be in Firmware.
+        if folder == "/media/internal/music" {
+            fixture.put("/outside/Firmware/system.img", "root's");
+            settle(&fixture.path("/outside/Firmware/system.img"));
+            std::os::unix::fs::symlink(fixture.path("/outside"), fixture.path(folder)).unwrap();
+        } else {
+            std::os::unix::fs::symlink(&secret, fixture.path(folder)).unwrap();
+        }
+        assert!(!leftover_waiting(&fixture.root), "{folder}");
+        assert_eq!(scanned(&fixture), "Missing", "{folder}");
+        tidy(&fixture.root);
+        secret_stays(&fixture);
+        if folder == "/media/internal/music" {
+            assert_eq!(listed(&fixture.path("/outside/Firmware")), ["system.img"]);
+        }
+    }
+}
+
+#[test]
+fn a_note_is_not_taken_from_a_linked_folder() {
+    let fixture = with_internal();
+    fixture.put("/outside/README.txt", "root's");
+    let folder = fixture.path(INTERNAL_INBOX);
+    std::os::unix::fs::symlink(fixture.path("/outside"), folder).unwrap();
+    tidy(&fixture.root);
+    assert_eq!(fixture.read("/outside/README.txt"), "root's");
+}
+
+#[test]
+fn a_copy_with_a_second_name_is_not_taken() {
+    let fixture = with_copy();
+    assert_eq!(scanned(&fixture), "Failed"); // it was read
+    let fixture = with_copy();
+    let secret = fixture.path("/secret/system.img");
+    swap(&fixture.path(COPY), &|to| {
+        fs::hard_link(&secret, to).unwrap()
+    });
+    assert!(!leftover_waiting(&fixture.root));
+    assert_eq!(scanned(&fixture), "Missing");
+    secret_stays(&fixture);
+}
+
+#[test]
+fn a_copy_that_grows_while_it_is_read_is_not_finished() {
+    let fixture = with_copy();
+    let path = fixture.path(COPY);
+    let copy = Held::open(&fixture.root, &path).unwrap();
+    let grown = copy.read(|_| {
+        let mut file = fs::File::options().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b" and more").unwrap();
+    });
+    assert!(grown.is_none());
+    let copy = Held::open(&fixture.root, &path).unwrap();
+    assert_eq!(copy.read(|_| 1), Some(1));
+}
+
+#[test]
+fn only_the_copy_that_was_read_is_deleted() {
+    for place in [COPY, "/data/firmware/inbox/system.img"] {
+        let fixture = with_copy();
+        fixture.put(place, "own");
+        let path = fixture.path(place);
+        let copy = Held::open(&fixture.root, &path).unwrap();
+        fs::rename(&path, fixture.path("/read")).unwrap();
+        fixture.put(place, "another");
+        remove(&fixture.root, &path, copy);
+        assert!(path.exists(), "another file is deleted");
+        let copy = Held::open(&fixture.root, &path).unwrap();
+        remove(&fixture.root, &path, copy);
+        assert!(!path.exists());
+    }
+    let fixture = with_copy();
+    let path = fixture.path(COPY);
+    let copy = Held::open(&fixture.root, &path).unwrap();
+    let folder = fixture.path(INTERNAL_INBOX);
+    fs::rename(&folder, fixture.path("/moved")).unwrap();
+    std::os::unix::fs::symlink(fixture.path("/secret"), &folder).unwrap();
+    remove(&fixture.root, &path, copy);
+    secret_stays(&fixture);
+    assert!(!fixture.exists("/moved/system.img"));
+}
+
+/// Guard: it is no copy from the start.
+#[test]
+fn a_link_or_pipe_in_place_of_the_copy_is_no_copy() {
+    let link = |fixture: &Fixture, to: &Path| {
+        std::os::unix::fs::symlink(fixture.path("/secret/system.img"), to).unwrap();
+    };
+    let queue = |_: &Fixture, to: &Path| pipe(to);
+    for make in [&link as &dyn Fn(&Fixture, &Path), &queue] {
+        let fixture = with_copy();
+        let path = fixture.path(COPY);
+        swap(&path, &|to| make(&fixture, to));
+        let root = fixture.root.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(Held::open(&root, &path).is_some()));
+        let held = receiver.recv_timeout(Duration::from_secs(10));
+        assert!(!held.expect("held up by a pipe"));
+        assert_eq!(scanned(&fixture), "Missing");
+        secret_stays(&fixture);
+    }
 }

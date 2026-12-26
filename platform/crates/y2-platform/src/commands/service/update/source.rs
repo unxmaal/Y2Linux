@@ -253,7 +253,7 @@ impl Progress {
             speed_bytes_per_s: speed,
             seconds_left: left,
         };
-        let _ = record::atomic_json(&self.path, &progress, false, 0o644);
+        let _ = record::shared_json(&self.path, &progress, false);
     }
 
     pub(super) fn finish(&mut self, phase: DownloadPhase) {

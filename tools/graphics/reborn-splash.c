@@ -37,6 +37,8 @@
 #define SOCKET_PATH "/run/reborn-splash/control.sock"
 #define TIMEOUT_MS 60000
 #define HANDOFF_MS 3000
+/* The player's user and group. */
+#define PLAYER_ID 991
 #define BG RB_BG
 /* The bar glides at least 1/4 px per tick and a quarter-eighth of its distance. */
 #define FILL_UNIT 256u
@@ -76,7 +78,25 @@ static void state(const char *name) {
                 (long)getpid(), (unsigned long long)now_ms()); close(fd);
     }
 }
+/* The group first, so no other group gets in between. Without root the group stays. */
+static int share(int fd, mode_t mode) {
+    if (fchown(fd,-1,PLAYER_ID)) {}
+    return fchmod(fd,mode);
+}
 static void signal_stop(int sig) { (void)sig; stopped = 1; }
+static sigset_t waiting; /* the signals held back while waiting: none of the stops */
+/* A stop only arrives inside await(), so none is lost between looking for one and waiting. */
+static void catch_stops(void) {
+    sigset_t stops; sigemptyset(&stops); sigaddset(&stops,SIGTERM); sigaddset(&stops,SIGINT);
+    signal(SIGTERM,signal_stop); signal(SIGINT,signal_stop);
+    sigprocmask(SIG_BLOCK,&stops,&waiting);
+    sigdelset(&waiting,SIGTERM); sigdelset(&waiting,SIGINT);
+}
+/* poll for this many ms, below 0 for as long as it takes. */
+static int await(struct pollfd *p, nfds_t n, int64_t ms) {
+    struct timespec t={.tv_sec=ms/1000,.tv_nsec=ms%1000*1000000};
+    return ppoll(p,n,ms<0?NULL:&t,&waiting);
+}
 typedef struct {
     int fd;
     uint32_t connector, crtc, fb, handle, pitch;
@@ -317,13 +337,40 @@ static int claim(Display *d) {
     event("test_claim",0); return 0;
 }
 static int release(Display *d) { (void)d; event("test_release",0); return 0; }
+/* The worst moment for a stop: after the loop looked for one, before it waits. */
+static void before_wait(void) {
+    if (!faccessat(dirfd,"stop-before-wait",F_OK,AT_SYMLINK_NOFOLLOW)) raise(SIGTERM);
+}
+/* A regular file stands for a card. */
+static int claim_for(Display *d, int card) {
+    (void)d; struct stat s;
+    if (fstat(card,&s) || !S_ISREG(s.st_mode)) return -EINVAL;
+    if (!faccessat(dirfd,"claim-for-busy",F_OK,AT_SYMLINK_NOFOLLOW)) return -EBUSY;
+    event("test_claim_for",0); return 0;
+}
+/* The tests have one user: a file says who the caller is. */
+static uid_t peer_uid(uid_t real) {
+    char b[16]={0}; int fd=openat(dirfd,"peer-uid",O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if (fd<0) return real;
+    ssize_t n=read(fd,b,sizeof(b)-1); close(fd);
+    return n>0 ? (uid_t)strtoul(b,NULL,10) : real;
+}
 #else
+static uid_t peer_uid(uid_t real) { return real; }
 static int claim(Display *d) { return d->fd < 0 ? 0 : drmSetMaster(d->fd); }
 static int release(Display *d) { return d->fd < 0 ? 0 : drmDropMaster(d->fd); }
+static void before_wait(void) {}
+/* Only root may claim for a card that a root process held when the player opened it. */
+static int claim_for(Display *d, int card) {
+    struct stat own, sent;
+    if (d->fd < 0 || fstat(d->fd,&own) || fstat(card,&sent)) return -1;
+    if (!S_ISCHR(sent.st_mode) || sent.st_rdev != own.st_rdev) return -1;
+    return drmSetMaster(card);
+}
 #endif
 /* The latest milestone a producer reported, or false if there is none. */
 static bool read_phase(char *name, size_t size) {
-    int fd = openat(dirfd, "phase", O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    int fd = openat(dirfd, "phase", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
     if (fd < 0) return false;
     ssize_t n = read(fd, name, size - 1);
     close(fd);
@@ -335,10 +382,33 @@ static void drain_notifications(int notify) {
     char buffer[512] __attribute__((aligned(__alignof__(struct inotify_event))));
     while (read(notify, buffer, sizeof(buffer)) > 0) {}
 }
+static void drop_card(int *card) {
+    if (*card>=0) close(*card);
+    *card=-1;
+}
+/* recv that keeps at most one passed descriptor in *card and closes every other. */
+static ssize_t receive(int client, void *buffer, size_t size, int *card) {
+    union { struct cmsghdr align; char space[CMSG_SPACE(sizeof(int))]; } control;
+    struct iovec io={.iov_base=buffer,.iov_len=size};
+    struct msghdr m={.msg_iov=&io,.msg_iovlen=1,
+                     .msg_control=control.space,.msg_controllen=sizeof(control.space)};
+    ssize_t n=recvmsg(client,&m,MSG_CMSG_CLOEXEC);
+    if (n<0) return n;
+    /* What did not fit was never installed here: only what is listed needs closing. */
+    if (m.msg_flags&MSG_CTRUNC) event("card_truncated",0);
+    for (struct cmsghdr *c=CMSG_FIRSTHDR(&m); c; c=CMSG_NXTHDR(&m,c)) {
+        if (c->cmsg_level!=SOL_SOCKET || c->cmsg_type!=SCM_RIGHTS) continue;
+        for (size_t at=0; at+sizeof(int)<=c->cmsg_len-CMSG_LEN(0); at+=sizeof(int)) {
+            int fd; memcpy(&fd,CMSG_DATA(c)+at,sizeof(fd));
+            if (*card<0) *card=fd; else close(fd);
+        }
+    }
+    return n;
+}
 static int serve(int listener, int notify, unsigned timeout, bool test) {
     Display d={.fd=-1};
     Progress progress={0};
-    int client=-1;
+    int client=-1, card=-1;
     bool released=false, failure=false, painted=false, client_ready=false;
     size_t used=0; char request[32], reported[48], ignored[48]={0};
     /* The failure timeout is a stall timeout: it counts from the last accepted
@@ -396,19 +466,25 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
         if (notify<0) { if (wait<0||wait>100) wait=100; check_phase=true; }
 #undef SOONER
         struct pollfd p[3]={{.fd=listener,.events=POLLIN},{.fd=client,.events=POLLIN},{.fd=notify,.events=POLLIN}};
-        int result=poll(p,3,wait>INT32_MAX?INT32_MAX:(int)wait);
+        before_wait();
+        int result=await(p,3,wait>INT32_MAX?INT32_MAX:wait);
         if (result<0 && errno!=EINTR) break;
         if (p[2].revents&POLLIN) { drain_notifications(notify); check_phase=true; }
         if (p[0].revents&POLLIN) {
             int fd=accept4(listener,NULL,NULL,SOCK_NONBLOCK|SOCK_CLOEXEC);
             struct ucred cred; socklen_t n=sizeof(cred);
             if (fd>=0) {
-                if (client>=0 || getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&cred,&n) || cred.uid!=geteuid()) close(fd);
-                else { client=fd; used=0; client_ready=false; deadline=now_ms()+HANDOFF_MS; }
+                bool known=client<0 && !getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&cred,&n);
+                if (known) cred.uid=peer_uid(cred.uid);
+                if (!known || (cred.uid!=geteuid() && cred.uid!=PLAYER_ID)) close(fd);
+                else {
+                    client=fd; used=0; client_ready=false; drop_card(&card);
+                    deadline=now_ms()+HANDOFF_MS;
+                }
             }
         }
         if (client>=0 && (p[1].revents&(POLLIN|POLLHUP|POLLERR))) {
-            ssize_t n=recv(client,request+used,sizeof(request)-1-used,0);
+            ssize_t n=receive(client,request+used,sizeof(request)-1-used,&card);
             if (n>0) {
                 used+=(size_t)n; request[used]=0;
                 if (strchr(request,'\n')) {
@@ -430,7 +506,10 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
                     if (ready && (released || !release(&d))) {
                         released=true; client_ready=true;
                         state("handoff"); event("released",0);
-                        if (send(client,"RELEASED 1\n",11,MSG_NOSIGNAL)!=11) deadline=0;
+                        bool claimed=card>=0 && !claim_for(&d,card);
+                        drop_card(&card);
+                        const char *reply=claimed ? "RELEASED 2\n" : "RELEASED 1\n";
+                        if (send(client,reply,11,MSG_NOSIGNAL)!=11) deadline=0;
                         else deadline=now_ms()+HANDOFF_MS;
                         used=0;
                     } else if (released && client_ready && !strcmp(request,"PRESENTED 1\n")) {
@@ -439,13 +518,14 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
                         if (done>=0) close(done);
                         /* Reborn has an open DRM fd and its own scanout now. Neither
                          * old CRTC restoration nor last-close fbcon restoration occurs. */
+                        drop_card(&card);
                         close(client); display_close(&d); return 0;
                     } else deadline=0;
                 } else if (used==sizeof(request)-1) deadline=0;
             } else if (!n || (errno!=EAGAIN && errno!=EINTR)) deadline=0;
         }
         if (client>=0 && now_ms()>=deadline) {
-            close(client); client=-1; used=0;
+            close(client); client=-1; used=0; drop_card(&card);
             if (released) event("handoff_aborted",0);
         }
         if (released && client<0 && !claim(&d)) {
@@ -455,6 +535,7 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
         }
     }
     if (client>=0) close(client);
+    drop_card(&card);
     /* Never change KD_GRAPHICS to KD_TEXT, even on a service failure. */
     display_close(&d); state("stopped"); event("stopped",0); return 1;
 }
@@ -470,12 +551,12 @@ static int failed_screen(void) {
     Progress progress={0};
     logfd=open("/dev/kmsg",O_WRONLY|O_CLOEXEC);
     devfd=open("/dev",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-    signal(SIGTERM,signal_stop); signal(SIGINT,signal_stop);
+    catch_stops();
     if (devfd<0 || display_open(&d)) { light("4\n"); event("failed_screen_unavailable",errno); return 1; }
     draw(&d,&progress,true);
     if (show(&d)) { display_close(&d); light("4\n"); event("failed_screen_unavailable",errno); return 1; }
     event("failed_screen",0);
-    while (!stopped) poll(NULL,0,1000);
+    while (!stopped) await(NULL,0,-1);
     light("4\n");
     display_close(&d);
     return 0;
@@ -532,13 +613,21 @@ int main(int argc, char **argv) {
     umask(077);
     if (mkdir(directory,0700) && errno!=EEXIST) return 1;
     dirfd=open(directory,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
-    if (dirfd<0) return 1;
+    if (dirfd<0 || share(dirfd,0750)) return 1;
     int lock=openat(dirfd,"lock",O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
     if (lock<0) return 1;
     if (flock(lock,LOCK_EX|LOCK_NB)) return errno==EWOULDBLOCK ? 0 : 1;
     if (!faccessat(dirfd,"done",F_OK,AT_SYMLINK_NOFOLLOW)) return 0;
+    /* The player may write here but not create; a second start keeps what is there. */
+    int phase=openat(dirfd,"phase",O_RDONLY|O_CREAT|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW,0600);
+    if (phase>=0) {
+        struct stat s;
+        if (!fstat(phase,&s) && S_ISREG(s.st_mode) && share(phase,0660)) return 1;
+        close(phase);
+    }
     if (!test) logfd=open("/dev/kmsg",O_WRONLY|O_CLOEXEC);
     journal=openat(dirfd,"events.jsonl",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC|O_NOFOLLOW,0600);
+    if (journal>=0 && share(journal,0640)) return 1;
     if (!test) {
         if (hide_console()) return 1;
         devfd=open("/dev",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
@@ -548,15 +637,16 @@ int main(int argc, char **argv) {
     if (strlen(socket_path)>=sizeof(address.sun_path)) return 1;
     strcpy(address.sun_path,socket_path);
     unlinkat(dirfd,"control.sock",0);
-    if (listener<0 || bind(listener,(struct sockaddr *)&address,sizeof(address)) ||
-        fchmodat(dirfd,"control.sock",0600,0) || listen(listener,2)) return 1;
+    if (listener<0 || bind(listener,(struct sockaddr *)&address,sizeof(address))) return 1;
+    if (fchownat(dirfd,"control.sock",-1,PLAYER_ID,AT_SYMLINK_NOFOLLOW)) {}
+    if (fchmodat(dirfd,"control.sock",0660,0) || listen(listener,2)) return 1;
     if (!test) {
         pid_t pid=fork(); if (pid<0) return 1; if (pid>0) return 0;
         setsid();
         int null=open("/dev/null",O_RDWR|O_CLOEXEC);
         if (null>=0) { for (int i=0;i<3;i++) dup2(null,i); if (null>2) close(null); }
     }
-    signal(SIGTERM,signal_stop); signal(SIGINT,signal_stop);
+    catch_stops();
     /* Producers write the phase file; watching the directory costs nothing
      * while startup is quiet. Without inotify the loop falls back to a poll. */
     int notify=inotify_init1(IN_NONBLOCK|IN_CLOEXEC);

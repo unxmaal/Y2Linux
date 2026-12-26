@@ -15,7 +15,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::records::Properties;
 use super::sys::{device_instance, lock_now, mkdir, name, preened, read, resolve, Mount};
-use crate::reply::{atomic_json, Failure};
+use crate::reply::{At, Failure};
 use serde::Serialize;
 use std::{
     fs::File,
@@ -190,7 +190,7 @@ impl Marker {
 /// Write the marker; it is also the answer.
 fn record(root: &Root, marker: Marker) -> Result<Marker, Failure> {
     mkdir(&root.path("/run/y2"), 0o700)?;
-    atomic_json(&root.path(MARKER), &marker, false)?;
+    y2p_core::record::shared_json(&root.path(MARKER), &marker, false).at(root.path(MARKER))?;
     Ok(marker)
 }
 

@@ -8,6 +8,7 @@
 /usr/sbin/y2-platform internal-media setup --automatic > /dev/null 2>&1 || :
 /usr/sbin/y2-platform internal-media mount > /dev/null 2>&1 || :
 if mountpoint -q /media/internal; then
-    mkdir -p /media/internal/music
+    # A new folder is the player's; one that is there keeps its owner.
+    mkdir /media/internal/music 2> /dev/null && chown -h 991:991 /media/internal/music
 fi
 exit 0

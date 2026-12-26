@@ -1,11 +1,12 @@
 //! `internal-media provision`: Y2Media over the stock FAT the owner names, and the verified move
 //! of a music library onto it (also the setup's kept files).
 // SPDX-License-Identifier: GPL-2.0-only
-use super::super::sys::{is_symlink, mkdir, mkdir_io, mounts as all_mounts, name, statvfs};
+use super::super::sys::{is_symlink, mkdir_io, mounts as all_mounts, name, statvfs};
 use super::{
     lock_runtime, mkfs, mount_locked, partition, probe, record, valid, Marker, Mounted,
     LEGACY_MUSIC, MUSIC, PATH,
 };
+use crate::commands::reports::media::{give_player, open_at, player_folder};
 use crate::reply::At;
 use crate::reply::Failure;
 use serde::Serialize;
@@ -16,7 +17,7 @@ use std::{
     os::unix::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawFd,
+        io::{AsFd, AsRawFd, OwnedFd},
     },
     path::{Path, PathBuf},
 };
@@ -178,20 +179,66 @@ fn utime(path: &Path, source: &fs::Metadata) -> Result<(), Failure> {
             tv_nsec: source.mtime_nsec() as libc::c_long,
         },
     ];
+    let flags = libc::AT_SYMLINK_NOFOLLOW;
     // SAFETY: a NUL-terminated path and two valid timespecs.
-    if unsafe { libc::utimensat(libc::AT_FDCWD, name.as_ptr(), times.as_ptr(), 0) } != 0 {
+    if unsafe { libc::utimensat(libc::AT_FDCWD, name.as_ptr(), times.as_ptr(), flags) } != 0 {
         return Err(Failure::os(io::Error::last_os_error(), path));
     }
     Ok(())
 }
 
+/// The folder `path` of Y2Media by descriptor: no link on the way is followed, and each folder that
+/// is missing is made for the player.
+pub(super) fn media_folder(root: &Root, path: &str) -> Result<OwnedFd, Failure> {
+    let mut shown = root.path(PATH);
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let mut folder = open_at(None, &shown.to_string_lossy(), flags, 0).at(&shown)?;
+    let below = path.strip_prefix(PATH).unwrap_or(path);
+    for part in below.split('/').filter(|p| !matches!(*p, "" | ".")) {
+        shown.push(part);
+        (folder, _) = player_folder(folder.as_fd(), part).at(&shown)?;
+    }
+    Ok(folder)
+}
+
+/// Where a verified copy goes.
+pub(super) struct Target {
+    /// The name in messages.
+    shown: PathBuf,
+    path: PathBuf,
+    /// The opened folder that `path` leads through; the copy is the player's then, else root's.
+    media: Option<OwnedFd>,
+}
+
+impl Target {
+    pub(super) fn private(path: PathBuf) -> Target {
+        Target {
+            shown: path.clone(),
+            path,
+            media: None,
+        }
+    }
+
+    fn on_media(root: &Root, name: &str) -> Result<Target, Failure> {
+        let (parent, leaf) = name.rsplit_once('/').unwrap_or((PATH, name));
+        let folder = media_folder(root, parent)?;
+        Ok(Target {
+            shown: root.path(name),
+            path: PathBuf::from(format!("/proc/self/fd/{}/{leaf}", folder.as_raw_fd())),
+            media: Some(folder),
+        })
+    }
+}
+
 /// Copy to a temporary name, fsync, verify by hash, then publish atomically.
 pub(super) fn copy_verified(
     source: &Path,
-    target: &Path,
+    target: &Target,
     size: u64,
     digest: Digest,
 ) -> Result<&'static str, Failure> {
+    let Target { shown, path, media } = target;
+    let target = path.as_path();
     if found(target)? {
         let length = fs::metadata(target).at(target)?.len();
         if length == size && digest(source)? == digest(target)? {
@@ -199,37 +246,49 @@ pub(super) fn copy_verified(
         }
         return Err(Failure::Value(format!(
             "migration_target_differs:{}",
-            target.display()
+            shown.display()
         )));
     }
     let temporary = PathBuf::from(format!("{}.part", target.display()));
+    let part = PathBuf::from(format!("{}.part", shown.display()));
     let mut src = open_nofollow(source)?;
+    // What an interrupted copy left may have a second name.
+    match fs::remove_file(&temporary) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error).at(&part),
+        _ => {}
+    }
     let mut dst = OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o644)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&temporary)
-        .at(&temporary)?;
-    let mut chunk = vec![0u8; CHUNK];
-    loop {
-        let n = src.read(&mut chunk).at(source)?;
-        if n == 0 {
-            break;
+        .at(&part)?;
+    let copied = (|| {
+        if media.is_some() {
+            give_player(dst.as_fd()).at(&part)?;
         }
-        dst.write_all(&chunk[..n]).at(&temporary)?;
+        let mut chunk = vec![0u8; CHUNK];
+        loop {
+            let n = src.read(&mut chunk).at(source)?;
+            if n == 0 {
+                break;
+            }
+            dst.write_all(&chunk[..n]).at(&part)?;
+        }
+        dst.sync_all().at(&part)?;
+        if digest(source)? != digest(&temporary)? {
+            return Err(Failure::Value(format!(
+                "migration_hash_mismatch:{}",
+                source.display()
+            )));
+        }
+        fs::rename(&temporary, target).map_err(|e| os_error2(e, &part, shown))
+    })();
+    if copied.is_err() {
+        let _ = fs::remove_file(&temporary);
     }
-    dst.sync_all().at(&temporary)?;
-    drop((src, dst));
-    if digest(source)? != digest(&temporary)? {
-        fs::remove_file(&temporary).at(&temporary)?;
-        return Err(Failure::Value(format!(
-            "migration_hash_mismatch:{}",
-            source.display()
-        )));
-    }
-    fs::rename(&temporary, target).map_err(|e| os_error2(e, &temporary, target))?;
+    copied?;
     let info = fs::metadata(source).at(source)?;
     utime(target, &info)?;
     Ok("copied")
@@ -253,7 +312,7 @@ pub(super) fn migrate(
     progress: &mut dyn FnMut(u64, u64),
     digest: Digest,
 ) -> Result<Migration, Failure> {
-    let (src, dst) = (root.path(source), root.path(target));
+    let src = root.path(source);
     if !found(&src)? {
         return Ok(Migration::default());
     }
@@ -264,13 +323,14 @@ pub(super) fn migrate(
     if total + RESERVE > free.available() {
         return Err(Failure::value("migration_does_not_fit"));
     }
-    makedirs(&dst, 0o755)?;
+    media_folder(root, target)?;
     for relative in &directories {
-        makedirs(&dst.join(relative), 0o755)?;
+        media_folder(root, &join(target, relative))?;
     }
     let (mut copied, mut done) = (0u64, 0u64);
     for (relative, size) in &files {
-        if copy_verified(&src.join(relative), &dst.join(relative), *size, digest)? == "copied" {
+        let to = Target::on_media(root, &join(target, relative))?;
+        if copy_verified(&src.join(relative), &to, *size, digest)? == "copied" {
             copied += 1;
         }
         done += size;
@@ -332,7 +392,7 @@ pub(super) fn provision_with(
     if !state.ready() {
         return Ok(state);
     }
-    mkdir(&root.path(MUSIC), 0o755)?;
+    media_folder(root, MUSIC)?;
     let mut result = state.clone();
     if migrate_music {
         match migrate(root, LEGACY_MUSIC, MUSIC, &mut |_, _| {}, digest) {

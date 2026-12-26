@@ -9,11 +9,17 @@ use std::{
     io,
     os::{
         fd::{AsFd, AsRawFd, OwnedFd},
-        unix::net::{UnixListener, UnixStream},
+        unix::{
+            fs::chown,
+            net::{UnixListener, UnixStream},
+        },
     },
     path::Path,
     time::{Duration, Instant},
 };
+
+/// The player's user, and its group of the same number.
+pub const PLAYER: u32 = 991;
 
 /// `socket.timeout` (`TimeoutError: timed out`).
 pub fn timed_out() -> Failure {
@@ -33,11 +39,25 @@ fn socket(flags: libc::c_int) -> Result<OwnedFd, Failure> {
     )?)
 }
 
-/// `bind(path)`, `chmod(path, 0o600)`, `listen(4)`; non-blocking for the timed accept.
+/// `bind(path)`, the player's group, `chmod(path, 0o660)`, `listen(4)`; non-blocking for the timed
+/// accept.
 pub fn listen(path: &Path) -> Result<UnixListener, Failure> {
+    listen_for(path, |path| chown(path, None, Some(PLAYER)))
+}
+
+/// [`listen`] with the call that sets the socket's group.
+fn listen_for(
+    path: &Path,
+    set_group: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<UnixListener, Failure> {
     let fd = socket(libc::SOCK_NONBLOCK)?;
     y2p_core::sys::bind_unix(fd.as_fd(), &address(path)?)?;
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).at(path)?;
+    match set_group(path) {
+        // No root, or a user namespace without the group.
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EINVAL)) => {}
+        result => result.at(path)?,
+    }
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o660)).at(path)?;
     y2p_core::sys::listen(fd.as_fd(), 4)?;
     Ok(UnixListener::from(fd))
 }
@@ -137,6 +157,45 @@ pub fn recv(stream: &mut UnixStream, buffer: &mut [u8]) -> Result<usize, Failure
     }
 }
 
+/// One `recv(size)` that is over at `end`.
+pub fn recv_until(
+    stream: &mut UnixStream,
+    buffer: &mut [u8],
+    end: Instant,
+) -> Result<usize, Failure> {
+    use std::io::Read;
+    read_until(end, |left| {
+        stream.set_read_timeout(Some(left))?;
+        stream.read(buffer)
+    })
+}
+
+/// `read(time left)` until it is not interrupted; an interruption gives it no more time.
+fn read_until(
+    end: Instant,
+    mut read: impl FnMut(Duration) -> io::Result<usize>,
+) -> Result<usize, Failure> {
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(timed_out());
+        }
+        match read(left) {
+            Ok(n) => return Ok(n),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(timed_out())
+            }
+            Err(e) => return Err(Failure::from(e)),
+        }
+    }
+}
+
 /// `sendall(data)`.
 pub fn send_all(stream: &mut UnixStream, data: &[u8]) -> Result<(), Failure> {
     use std::io::Write;
@@ -151,3 +210,7 @@ pub fn send_all(stream: &mut UnixStream, data: &[u8]) -> Result<(), Failure> {
         }
     })
 }
+
+#[cfg(test)]
+#[path = "unix_tests.rs"]
+mod unix_tests;

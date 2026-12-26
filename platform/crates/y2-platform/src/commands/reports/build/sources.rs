@@ -1,6 +1,9 @@
 //! What a report reads: the live commands and the files, and what it never reads.
 // SPDX-License-Identifier: GPL-2.0-only
-use super::pyre;
+use super::{pyre, rel, Root};
+use crate::commands::reports::{open_folder, player_file, PLAYER};
+use std::{fs::File, os::fd::AsFd, os::fd::OwnedFd};
+use y2p_core::{root::fnmatch, sys::dir_names};
 
 /// Live state from tools (name, argv, timeout, output limit); each bounded.
 pub(super) const COMMANDS: [(&str, &[&str], f64, usize); 13] = [
@@ -64,8 +67,24 @@ pub(super) const COMMANDS: [(&str, &[&str], f64, usize); 13] = [
     ),
 ];
 
+/// The supervisor's record of Reborn's last start.
+const STARTUP_LOG: &str = "/data/logs/player/startup-last.jsonl";
+
+/// The same on the memory disk, there only when /data took none at the last start.
+const STARTUP_MEMORY: &str = "/run/y2/player/startup-last.jsonl";
+
+/// A file's path in the archive: its own, but the startup log keeps the one it had until it moved
+/// (tools/reports/summary.py). An older image's log there is left out when the new one is taken.
+pub(super) fn archived(path: &str) -> &str {
+    if path == STARTUP_LOG || path == STARTUP_MEMORY {
+        "/data/reborn/logs/startup-last.jsonl"
+    } else {
+        path
+    }
+}
+
 /// Files copied whole (logs keep their newest end). Globs are bounded by `Root::glob`.
-pub(super) const FILES: [&str; 71] = [
+pub(super) const FILES: [&str; 73] = [
     "/sys/fs/pstore/*",
     "/data/logs/system.log",
     "/data/logs/system.log.0",
@@ -135,6 +154,8 @@ pub(super) const FILES: [&str; 71] = [
     "/data/bluetooth/radiod.json",
     "/data/network/enabled",
     "/data/network/power-save.json",
+    STARTUP_MEMORY,
+    STARTUP_LOG,
     "/data/reborn/logs/*.jsonl",
     "/data/reborn/logs/panic-last.json",
     "/data/reborn/diagnostics/*.tar.gz",
@@ -142,12 +163,69 @@ pub(super) const FILES: [&str; 71] = [
     "",
 ];
 
+/// Names looked at in one of the player's folders, and paths taken (as `Root::glob`).
+const NAMES: usize = 65_536;
+const PATHS: usize = 256;
+
+/// What a pattern names. A folder of the player's stays open: what is listed is what is opened.
+pub(super) struct Listing {
+    pub paths: Vec<String>,
+    folder: Option<OwnedFd>,
+}
+
+impl Listing {
+    pub fn of(root: &Root, pattern: &str) -> Listing {
+        if let Some((folder, file)) = pattern.rsplit_once('/') {
+            if pattern.starts_with(PLAYER) {
+                return Listing::players(root, folder, file);
+            }
+        }
+        let paths = if pattern.contains('*') {
+            root.glob(pattern)
+        } else {
+            vec![root.path(pattern)]
+        };
+        Listing {
+            paths: paths.iter().map(|p| rel(root, p)).collect(),
+            folder: None,
+        }
+    }
+
+    fn players(root: &Root, path: &str, pattern: &str) -> Listing {
+        let folder = open_folder(root, path).ok();
+        let names = folder.as_ref().map(|f| dir_names(f.as_fd(), NAMES));
+        let mut paths: Vec<String> = names
+            .and_then(Result::ok)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|name| name.to_str().ok())
+            .filter(|name| fnmatch(pattern, name))
+            .map(|name| format!("{path}/{name}"))
+            .collect();
+        paths.sort();
+        paths.truncate(PATHS);
+        Listing { paths, folder }
+    }
+
+    pub fn open(&self, root: &Root, path: &str) -> Option<File> {
+        if let Some(folder) = &self.folder {
+            return player_file(folder, path.rsplit('/').next()?).ok();
+        }
+        let path = root.path(path);
+        path.is_file().then(|| File::open(path).ok())?
+    }
+}
+
 /// Never read into a report, even if a glob above ever matched them.
 pub(super) fn never(path: &str) -> bool {
     static CELL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     pyre::lazy(
         &CELL,
-        r"^/(media|data/music|data/ssh|root/\.ssh)/|wpa_supplicant|lastfm\.json|scrobbles\.jsonl|library\.db|/bluez/|machine-id|entropy|/keys?/|\.pem\n?\z|\.key\n?\z|session\.json",
+        r"^/(media|data/music|data/ssh|root/\.ssh)/|wpa_supplicant|lastfm(-api)?\.json|scrobbles\.jsonl|library\.db|/bluez/|machine-id|entropy|/keys?/|\.pem\n?\z|\.key\n?\z|session\.json",
     )
     .is_match(path)
 }
+
+#[cfg(test)]
+#[path = "sources_tests.rs"]
+mod sources_tests;

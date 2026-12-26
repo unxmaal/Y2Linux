@@ -4,6 +4,7 @@ Builds the pinned responder with every Y2 patch, then drives the real dataset
 builders against a temporary library shaped like Reborn's (WAL, written by
 another connection while umtprd reads it)."""
 import hashlib
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -111,6 +112,40 @@ class MusicTags(unittest.TestCase):
                 locked.close()
                 writer.close()
             self.assertFalse(list(media.glob('**/.y2-mtp-*')))
+            self.only_the_players_own_library(base, binary, media)
+
+    def only_the_players_own_library(self, base, binary, media):
+        def title(path):
+            try:
+                run = subprocess.run([str(binary), str(media), str(path), '', 'title'],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=5)
+            except subprocess.TimeoutExpired:
+                return 'held up'
+            self.assertEqual(run.returncode, 0, run.stdout)
+            return run.stdout.splitlines()[-1]
+        (base/'root').mkdir()
+        library(base/'root/library.db', media).close()
+        self.assertEqual(title(base/'root/library.db'), 'Real Title é')
+        (base/'linked').symlink_to(base/'root')
+        (base/'player').mkdir()
+        path = base/'player/library.db'
+        makers = {'link': lambda new: new.symlink_to(base/'root/library.db'),
+                  'second name': lambda new: os.link(base/'root/library.db', new),
+                  'pipe': os.mkfifo}
+        found = {'folder': title(base/'linked/library.db')}
+        for kind, make in makers.items():
+            make(path)
+            found[kind] = title(path)
+            path.unlink()
+        for suffix in ('-wal', '-shm', '-journal'):
+            for kind, make in makers.items():
+                library(path, media).close()
+                beside = base/('player/library.db'+suffix)
+                make(beside)
+                found[kind+suffix] = title(path)
+                beside.unlink()
+                path.unlink()
+        self.assertEqual({kind: name for kind, name in found.items() if name != 'song'}, {})
 
 
 if __name__ == '__main__':
