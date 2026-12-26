@@ -677,7 +677,8 @@ class Supervise(unittest.TestCase):
         self.refuse()
         old = self.root / 'usr/bin/reborn'
         shutil.copy(os.path.realpath('/bin/sh'), old)
-        player = subprocess.Popen([str(old), '-c', 'read line'], stdin=subprocess.PIPE)
+        # BusyBox's shell is one by its name only.
+        player = subprocess.Popen(['sh', '-c', 'read line'], executable=str(old), stdin=subprocess.PIPE)
         self.addCleanup(player.communicate)
         self.begin()
         self.saved_screen()
