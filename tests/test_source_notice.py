@@ -1,9 +1,9 @@
 """A package names the source it was built from, and credits the project it is based on."""
 # SPDX-License-Identifier: GPL-2.0-only
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from tools.production.source_notice import OWN, PUBLIC, address, notice
 
@@ -13,12 +13,19 @@ class SourceNotice(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        # The image's test environment has no git: this one knows the one question.
+        git = self.root / 'bin/git'
+        git.parent.mkdir()
+        git.write_text('#!/bin/sh\n[ "$*" = "remote get-url origin" ] && cat origin\n')
+        git.chmod(0o755)
+        path = mock.patch.dict('os.environ', PATH=f'{git.parent}:/usr/bin:/bin')
+        path.start()
+        self.addCleanup(path.stop)
 
     def checkout(self, name, origin):
         path = self.root / name
-        subprocess.run(['git', 'init', '-q', str(path)], check=True)
-        if origin:
-            subprocess.run(['git', 'remote', 'add', 'origin', origin], cwd=path, check=True)
+        path.mkdir()
+        (path / 'origin').write_text(origin + '\n')
         return path
 
     def test_an_origin_is_named_without_its_login(self):
