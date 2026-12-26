@@ -10,6 +10,7 @@ STAMPS = {
     'observer-test': ('/observer-selftest', 'observer-selftest'),
     'kernel-check': ('/kernel-check', 'kernel-config'),
     'quality-test': ('/quality-test', 'quality'),
+    'platform-test': ('/stamp/platform-test', 'platform'),
 }
 
 
@@ -52,6 +53,24 @@ class KernelAndQuality(unittest.TestCase):
                      '--from=reborn crates $REBORN/crates/', 'code-quality-baseline.json',
                      'python3 $PROJECT/tools/development/code-quality.py'):
             self.assertIn(part, text)
+
+
+class Platform(unittest.TestCase):
+    def test_format_lint_tests_and_recorded_cases(self):
+        text = text_of('platform-test')
+        for part in ('cargo fmt --all --check', '-- -D warnings', 'cargo test --offline --locked',
+                     'Y2_PLATFORM_RUST=', 'umask 022', 'type=tmpfs,target=/tmp,size=1g',
+                     'type=tmpfs,target=$PROJECT/platform/target', 'from=rust,'):
+            self.assertIn(part, text)
+        for module in ('differential', 'argparse', 'devices', 'observation', 'power_rpc',
+                       'reports', 'suspend'):
+            self.assertIn(f'tests.test_platform_{module}', text)
+
+    def test_at_most_six_jobs(self):
+        text = text_of('platform-test')
+        self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
+        self.assertIn('RUST_TEST_THREADS=6', text)
+        self.assertIn('taskset -c 0-5 python3 -m unittest', text)
 
 
 if __name__ == '__main__':
