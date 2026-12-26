@@ -168,24 +168,63 @@ fn the_service_is_not_asked_for_a_card_while_its_repairer_works() {
     assert!(seen.load(Ordering::SeqCst));
 }
 
+/// `damaged_card` whose repairer ends for `reason`, without a status, after `seconds`.
+fn cut_short(reason: &'static str, seconds: u64) -> Card {
+    let card = damaged_card(None);
+    let clock = Arc::clone(&card.clock);
+    let mut before = card.fake().special.take().unwrap();
+    card.special(move |argv, timeout| {
+        if argv.starts_with(&["fsck.fat", "-a"]) {
+            y2p_core::clock::Clock::sleep(&*clock, Duration::from_secs(seconds));
+            return Some(answer(false, Some(reason), None));
+        }
+        before(argv, timeout)
+    });
+    card
+}
+
 #[test]
-fn a_failed_repair_brings_the_card_back_at_once() {
+fn a_repair_that_was_cut_short_keeps_the_card_away() {
     for (reason, state) in [
+        ("command_failed", json!(["Degraded", "read_only"])), // killed by a signal
+        ("command_output_limit", json!(["Degraded", "read_only"])),
         ("command_timeout", json!(["Failed", "repair_timed_out"])),
-        ("command_unavailable", json!(["Degraded", "read_only"])),
     ] {
-        let card = damaged_card(None);
-        let mut before = card.fake().special.take().unwrap();
-        card.special(move |argv, timeout| {
-            if argv.starts_with(&["fsck.fat", "-a"]) {
-                return Some(answer(false, Some(reason), None));
-            }
-            before(argv, timeout)
-        });
+        let card = cut_short(reason, 5);
         let run = repair_during(&card, || ());
         assert_eq!(pair(&run.result.unwrap(), "state", "reason"), state);
-        assert_eq!((run.waited, run.told.len()), (Duration::ZERO, 0));
+        assert_eq!(run.waited, AWAY - Duration::from_secs(5), "{reason}");
+        assert_eq!(run.told.len(), 1);
         assert_eq!(place(&card, "/media/sd"), 1);
         assert!(!wanted(card.root()));
     }
+}
+
+#[test]
+fn a_repair_stopped_at_its_limit_was_away_long_enough() {
+    let card = cut_short("command_timeout", 1800);
+    let run = repair_during(&card, || ());
+    assert_eq!(run.result.unwrap()["reason"], "repair_timed_out");
+    assert_eq!((run.waited, run.told.len()), (Duration::ZERO, 0));
+    assert_eq!(place(&card, "/media/sd"), 1);
+    assert!(!wanted(card.root()));
+}
+
+#[test]
+fn a_repair_that_never_started_brings_the_card_back_at_once() {
+    let card = cut_short("command_unavailable", 0);
+    let run = repair_during(&card, || ());
+    assert_eq!(
+        pair(&run.result.unwrap(), "state", "reason"),
+        json!(["Degraded", "read_only"])
+    );
+    assert_eq!((run.waited, run.told.len()), (Duration::ZERO, 0));
+    assert_eq!(place(&card, "/media/sd"), 1);
+    // Another card in the slot, seen before the repairer starts.
+    let card = damaged_card(Some(1));
+    card.swapped_during("umount");
+    let run = repair_during(&card, || ());
+    assert_eq!(run.result.unwrap()["reason"], "card_changed");
+    assert_eq!((run.waited, run.told.len()), (Duration::ZERO, 0));
+    assert!(!card.fixed());
 }
