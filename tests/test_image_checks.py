@@ -2,6 +2,7 @@
 import io
 from pathlib import Path
 import re
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -48,14 +49,53 @@ class Stamps(unittest.TestCase):
                 self.assertTrue(declares_test_run_before_its_run(stage))
 
 
-class NoEndlessBuild(unittest.TestCase):
+class CargoTest(unittest.TestCase):
+    """helpers/cargo_test.sh SECONDS ARGUMENTS: cargo test, with what failed said last."""
+    def run_helper(self, cargo, seconds='20'):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / 'cargo'
+            program.write_text('#!/bin/sh\n' + cargo)
+            program.chmod(0o755)
+            return subprocess.run(
+                ['sh', str(IMAGE / 'helpers/cargo_test.sh'), seconds, '--locked', '-j6'],
+                env={'PATH': f'{folder}:/usr/bin:/bin', 'TMPDIR': folder}, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def test_a_pass_is_a_pass(self):
+        done = self.run_helper('echo "ran $*"\necho "test a ... ok"\n')
+        self.assertEqual((done.returncode, done.stdout), (0, 'ran test --locked -j6\ntest a ... ok\n'))
+
+    def test_the_failed_tests_are_said_last(self):
+        done = self.run_helper("""cat <<X
+test clock::utc ... FAILED
+thread 'clock::utc' (12) panicked at src/clock.rs:383:9:
+wrong zone
+test other ... ok
+error: 1 target failed:
+X
+exit 101
+""")
+        self.assertEqual(done.returncode, 1)
+        said = done.stdout.split('cargo test failed (101):\n')[1]
+        self.assertEqual(said, "test clock::utc ... FAILED\nthread 'clock::utc' (12) panicked at "
+                         "src/clock.rs:383:9:\nwrong zone\n")
+
+    def test_a_build_that_does_not_compile_fails(self):
+        done = self.run_helper('echo "error[E0308]: mismatched types"\nexit 101\n')
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue(done.stdout.endswith('(101):\nerror[E0308]: mismatched types\n'))
+
     def test_a_test_that_hangs_ends_the_build(self):
+        done = self.run_helper('echo "test a ... ok"\nexec sleep 30\n', '1')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('stopped after 1 seconds: a test hangs', done.stdout)
+
+    def test_both_stages_use_it(self):
         for stage in ('platform-test', 'reborn-test'):
             with self.subTest(stage):
                 text = text_of(stage)
-                self.assertEqual(len(re.findall(r'cargo test ', text)), 1)
-                self.assertRegex(text, r'timeout -k 10 \d+ cargo test ')
-                self.assertIn('a test hangs', text)
+                self.assertNotIn('cargo test ', text)
+                self.assertRegex(text, r'sh /usr/local/lib/cargo_test\.sh \d+ --offline --locked')
 
 
 class KernelAndQuality(unittest.TestCase):
@@ -75,7 +115,7 @@ class KernelAndQuality(unittest.TestCase):
 class Platform(unittest.TestCase):
     def test_format_lint_tests_and_recorded_cases(self):
         text = text_of('platform-test')
-        for part in ('cargo fmt --all --check', '-- -D warnings', 'cargo test --offline --locked',
+        for part in ('cargo fmt --all --check', '-- -D warnings', 'cargo_test.sh',
                      'Y2_PLATFORM_RUST=', 'umask 022', 'type=tmpfs,target=/tmp,size=1g',
                      'type=tmpfs,target=$PROJECT/platform/target', 'from=rust,'):
             self.assertIn(part, text)
@@ -93,7 +133,7 @@ class Platform(unittest.TestCase):
 class Reborn(unittest.TestCase):
     def test_format_lint_tests_and_the_share_page(self):
         text = text_of('reborn-test')
-        for part in ('cargo fmt --all --check', '-- -D warnings', 'cargo test --offline --locked',
+        for part in ('cargo fmt --all --check', '-- -D warnings', 'cargo_test.sh',
                      'share/tests/page.test.mjs', 'umask 022', 'from=rust,',
                      'type=tmpfs,target=$REBORN/target', '--from=ffmpeg-host /ffmpeg'):
             self.assertIn(part, text)
