@@ -21,12 +21,14 @@ use y2p_core::{command, lenient::Shaped, mounts::mounts_at, Root};
 mod change;
 mod check;
 pub mod lend;
+mod own;
 mod repair;
 mod window;
 
 pub use change::change_card;
 pub use check::verify;
 use check::{fallback_filesystem, read_only_check, remember_admission, CHECK_SECONDS};
+pub use own::own;
 pub use repair::repair;
 use window::{protect, PROTECT_OFF};
 pub use window::{window_expired, write_window, write_window_within};

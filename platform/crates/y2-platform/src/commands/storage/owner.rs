@@ -46,6 +46,8 @@ const NEEDED: [&CStr; 5] = [
 pub enum Tree {
     Player,
     Music,
+    /// Another user's card, mounted here: only what is root's alone.
+    Card(&'static str),
 }
 
 impl Tree {
@@ -61,6 +63,7 @@ impl Tree {
         match self {
             Tree::Player => &["/data/reborn"],
             Tree::Music => &["/media/internal/music", "/data/music"],
+            Tree::Card(_) => &[],
         }
     }
 
@@ -73,7 +76,7 @@ impl Tree {
                 rest: Duration::from_secs(14),
             },
             // The player no longer waits for one that began 15 minutes ago.
-            Tree::Music => Limits {
+            Tree::Music | Tree::Card(_) => Limits {
                 entries: 400_000,
                 needed: Duration::from_secs(14 * 60),
                 rest: Duration::from_secs(14 * 60),
@@ -116,6 +119,7 @@ pub fn run(root: &Root, tree: Tree) -> Outcome {
     match tree {
         Tree::Player => answer(&repaired(root, tree)),
         Tree::Music => music(root, false),
+        Tree::Card(_) => Err(Failure::Value("only `media own` does a card".into())),
     }
 }
 
@@ -126,6 +130,23 @@ fn repaired(root: &Root, tree: Tree) -> Report {
 
 fn answer(report: &Report) -> Outcome {
     Reply::sorted(report, u8::from(report.state != State::Ready))
+}
+
+/// What `media own` gave to the player on a card.
+#[derive(Debug, Serialize)]
+pub struct Given {
+    pub state: State,
+    /// How many files and folders were root's alone and are the player's now.
+    pub given: usize,
+    /// How many of other users stayed as they are.
+    pub others: usize,
+    /// What could not be changed first, then what was left on purpose.
+    pub left: Vec<Left>,
+}
+
+/// Give what is root's alone on the card mounted at `place`.
+pub fn card(_root: &Root, _place: &'static str) -> Given {
+    todo!()
 }
 
 /// Held for as long as a repair of the music works.
@@ -425,6 +446,8 @@ pub struct Repair<'a> {
     tree: Tree,
     limits: Limits,
     owner: (u32, u32),
+    /// Whose entries a card's walk gives.
+    from: (u32, u32),
     change: Change<'a>,
     start: Instant,
     needed: Budget,
@@ -437,6 +460,8 @@ pub struct Repair<'a> {
     device: u64,
     seen: usize,
     changed: usize,
+    /// Entries that are neither the player's nor `from`'s.
+    others: usize,
     failures: Vec<Left>,
     /// What failed in what the player can do without.
     spared: Vec<Left>,
@@ -463,6 +488,7 @@ impl<'a> Repair<'a> {
             tree,
             limits,
             owner,
+            from: (0, 0),
             change,
             start: Instant::now(),
             needed: Budget::new(limits.entries, limits.needed),
@@ -473,6 +499,7 @@ impl<'a> Repair<'a> {
             device: 0,
             seen: 0,
             changed: 0,
+            others: 0,
             failures: Vec::new(),
             spared: Vec::new(),
             left: Vec::new(),
@@ -491,6 +518,11 @@ impl<'a> Repair<'a> {
             }
         }
         self.report()
+    }
+
+    /// `run`, and how many entries of other users it met.
+    pub fn run_counting(self, _root: &Root) -> (Report, usize) {
+        todo!()
     }
 
     fn report(mut self) -> Report {

@@ -264,6 +264,7 @@ mod tests {
         assert_eq!(media_exit("reconcile", Some("Degraded")), 1);
         assert_eq!(media_exit("reconcile", Some("Unavailable")), 0);
         assert_eq!(media_exit("mount", Some("Unavailable")), 1);
+        assert_eq!(media_exit("own", Some("Unavailable")), 1);
         assert_eq!(media_exit("verify", None), 1);
     }
 }
