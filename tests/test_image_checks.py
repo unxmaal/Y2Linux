@@ -80,13 +80,6 @@ class Platform(unittest.TestCase):
         self.assertIn('taskset -c 0-5 python3 -m unittest', text)
 
 
-# mogrix's as_root() tests, which hang in a build step.
-USER_RANGE = [
-    'app_runs_as_user_990_and_nothing_more', 'limits_apply_as_user_990',
-    'app_as_user_990_dies_with_the_thread_that_started_it', 'a_full_disk_does_not_stop_the_app',
-    'install_as_root_gives_state_to_user_990', 'state_folder_belongs_to_user_990_when_root']
-
-
 class Reborn(unittest.TestCase):
     def test_format_lint_tests_and_the_share_page(self):
         text = text_of('reborn-test')
@@ -96,9 +89,23 @@ class Reborn(unittest.TestCase):
             self.assertIn(part, text)
         self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
 
-    def test_only_the_tests_that_need_a_user_range_are_left_out(self):
-        # A step has no newuidmap and no subuid range: unshare --map-auto never returns there.
-        self.assertEqual(re.findall(r'--skip (\w+)', text_of('reborn-test')), USER_RANGE)
+    def test_no_test_is_left_out(self):
+        # Those that need a range of users say SKIPPED by themselves; the step may not insist.
+        text = text_of('reborn-test')
+        self.assertNotIn('--skip', text)
+        self.assertNotIn('MOGRIX_NEED_USER_RANGE', text)
+
+    def test_what_the_launchers_tests_start_is_there(self):
+        packages = text_of('test-base').split()
+        self.assertIn('busybox', packages)
+        self.assertIn('openssl', packages)
+
+    def test_temporary_files_are_on_a_disk(self):
+        # One of the launcher's tests depends on the order of a folder on ext4.
+        text = text_of('reborn-test')
+        self.assertIn('TMPDIR=/var/tmp/reborn\n', text)
+        self.assertNotIn('target=/var', text)
+        self.assertIn('rm -rf /var/tmp/reborn\n', text)
 
     def test_ffmpeg_is_the_locked_archive(self):
         text = text_of('ffmpeg-host')
