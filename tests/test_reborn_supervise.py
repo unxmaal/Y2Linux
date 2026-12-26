@@ -535,6 +535,127 @@ class Supervise(unittest.TestCase):
         self.told()
         self.assertEqual(self.exhausted()[1:3], ['The app stopped 5 times.', '(exit 101)'])
 
+    # ---- a refused start: the player's files are not its own ------------------------------------------
+
+    def refuse(self, repair='exit 0'):
+        """S90reborn's mark is there; `repair` is what data-owner does."""
+        self.text_screen()
+        self.stay()
+        (self.root / 'run/y2/player').mkdir(exist_ok=True)
+        self.put('run/y2/player/start-refused', '')
+        self.repairs(repair)
+
+    def repairs(self, then):
+        path = self.root / 'usr/sbin/y2-platform'
+        if not (self.root / 'platform').exists():
+            shutil.copy(path, self.root / 'platform')
+        self.tool('usr/sbin/y2-platform', '[ "$1" = data-owner ] || exec %s "$@"\necho "$*" >> %s\n%s\n'
+                  % (self.root / 'platform', self.root / 'reborn.log', then))
+
+    def change_card(self):
+        path = self.root / 'sys/block/mmcblk1'
+        path.rmdir() if path.exists() else path.mkdir()
+
+    REFUSED = ["Couldn't Start", 'Settings not ready.', 'Nothing was deleted.',
+               'Report: Internal Storage', 'Connect to a computer.']
+    REPAIR = 'data-owner repair player'
+
+    def test_a_refused_start_shows_the_failure_screen_and_starts_no_player(self):
+        self.refuse()
+        self.begin()
+        self.assertEqual(self.saved_screen(), self.REFUSED)
+        self.assertLessEqual(max(map(len, self.REFUSED)), 28)
+        self.assertEqual(self.lines('reborn.log'), [])
+        self.assertEqual(self.lines('killall.log'), ['reborn-splash'])
+        self.assertEqual(self.lines('data/logs/player/supervisor-last.json'), ['{"event":"start_refused"}'])
+        self.assertIsNone(self.process.poll())
+        self.stop()
+        # On battery the player still goes off after the wait.
+        self.script.write_text(self.script.read_text().replace('-eq 100000', '-eq 40'))
+        self.begin()
+        self.wait(lambda: self.shutdowns() == ['shutdown poweroff --reason service'])
+        self.assertEqual(self.lines('reborn.log'), [])
+
+    def test_a_card_change_after_a_refusal_repairs_first_and_then_starts(self):
+        self.refuse()
+        self.begin()
+        self.assertEqual(self.saved_screen(), self.REFUSED)
+        self.reborn_exit(0)
+        self.change_card()
+        self.assertEqual(self.process.wait(timeout=10), 0)
+        self.assertEqual(self.lines('reborn.log'), [self.REPAIR, 'run'])
+        self.assertFalse((self.root / 'run/y2/player/start-refused').exists())
+        # Once the files are right, the player's own failure is named and nothing is repaired again.
+        self.refuse()
+        self.reborn_exit(101)
+        self.begin()
+        self.assertEqual(self.saved_screen(), self.REFUSED)
+        self.change_card()
+        self.wait(lambda: 'The app stopped 5 times.' in self.screen())
+        self.change_card()
+        self.wait(lambda: len(self.lines('reborn.log')) >= 13)
+        self.assertEqual(self.lines('reborn.log'), [self.REPAIR, 'run'] * 2 + ['run'] * 9)
+
+    def test_a_card_change_after_a_refusal_and_a_failed_repair_draws_the_screen_again(self):
+        self.refuse('exit 1')
+        self.begin()
+        self.assertEqual(self.saved_screen(), self.REFUSED)
+        for changes in (1, 2):
+            self.change_card()
+            self.wait(lambda: len(self.lines('ui.log')) == 1 + 2 * changes)
+            time.sleep(.3)
+            self.assertEqual(self.lines('ui.log'), ['start reborn-splash', 'stop'] * changes + ['start reborn-splash'])
+            self.assertEqual(self.saved_screen(), self.REFUSED)
+            self.assertEqual(self.lines('reborn.log'), [self.REPAIR] * changes)
+            self.assertTrue((self.root / 'run/y2/player/start-refused').exists())
+            self.assertIsNone(self.process.poll())
+        self.repairs('exit 0')
+        self.change_card()
+        self.wait(lambda: 'run' in self.lines('reborn.log'))
+
+    def test_a_repair_that_hangs_ends_with_the_screen_or_a_stop(self):
+        self.refuse("trap '' TERM\necho $$ > %s\nwhile :; do sleep 0.1; done" % (self.root / 'hangs'))
+        text = self.script.read_text()
+        for end in ('screen', 'stop'):
+            with self.subTest(end):
+                (self.root / 'hangs').unlink(missing_ok=True)
+                self.script.write_text(text.replace('-lt 25', '-lt 1') if end == 'screen' else text)
+                (self.root / 'ui.log').unlink(missing_ok=True)
+                self.begin()
+                self.saved_screen()
+                self.wait(lambda: len(self.lines('ui.log')) == 1)
+                self.change_card()
+                self.wait(lambda: self.lines('hangs'))
+                if end == 'screen':
+                    self.wait(lambda: len(self.lines('ui.log')) == 3, 5)
+                    self.assertEqual(self.screen(), self.REFUSED)
+                    self.assertIsNone(self.process.poll())
+                    self.stop()
+                else:
+                    self.process.send_signal(signal.SIGTERM)
+                    self.assertEqual(self.process.wait(timeout=4), 0)
+                self.wait(lambda: not Path('/proc', self.lines('hangs')[0]).exists())
+        self.assertNotIn('run', self.lines('reborn.log'))
+
+    def test_an_old_player_that_still_runs_holds_the_repair_back(self):
+        self.refuse()
+        old = self.root / 'usr/bin/reborn'
+        shutil.copy(os.path.realpath('/bin/sh'), old)
+        player = subprocess.Popen([str(old), '-c', 'read line'], stdin=subprocess.PIPE)
+        self.addCleanup(player.communicate)
+        self.begin()
+        self.saved_screen()
+        self.wait(lambda: len(self.lines('ui.log')) == 1)
+        self.change_card()
+        self.wait(lambda: len(self.lines('ui.log')) == 3)
+        self.assertEqual(self.lines('reborn.log'), [])
+        player.communicate()
+        old.unlink()
+        self.reborn_exit(0)
+        self.change_card()
+        self.assertEqual(self.process.wait(timeout=10), 0)
+        self.assertEqual(self.lines('reborn.log'), [self.REPAIR, 'run'])
+
     # ---- S90reborn ------------------------------------------------------------------------------------
 
     def service(self, action='start'):
@@ -543,9 +664,11 @@ class Supervise(unittest.TestCase):
         self.tool('stand/mountpoint', 'exit 0\n')
         self.tool('stand/start-stop-daemon', 'echo "$*" >> %s\n' % (self.root / 'daemon.log'))
         text = S90.read_text()
-        for path in ('/data', '/run', '/usr/libexec'):
+        for path in ('/data', '/run', '/usr/libexec', '/usr/bin/reborn', '/usr/sbin/y2-platform', '/dev/kmsg',
+                     '/etc/y2linux'):
             text = text.replace(path, str(self.root) + path)
-        for name in ('mountpoint', 'start-stop-daemon'):
+        self.tool('stand/chown', 'exit 0\n')
+        for name in ('mountpoint', 'start-stop-daemon', 'chown'):
             text = text.replace(name + ' ', str(self.root / 'stand' / name) + ' ')
         self.put('S90', text)
         return subprocess.run(SH + [str(self.root / 'S90'), action], timeout=10, capture_output=True).returncode
