@@ -240,8 +240,9 @@ class Variant(unittest.TestCase):
         self.assertNotIn(self.OFF, self.configs('third', 'public'))
 
     def test_the_root_keeps_the_commits_job_level_in_its_configuration(self):
-        self.assertIn('BR2_JLEVEL=0', self.configs('full', 'private'))
-        self.assertIn('BR2_JLEVEL=3', self.configs('third', 'private'))
+        for mode, level in (('full', 'BR2_JLEVEL=0'), ('third', 'BR2_JLEVEL=3')):
+            found = [line for line in self.configs(mode, 'private') if 'JLEVEL' in line]
+            self.assertEqual(found, [level], mode)
 
 
 class Inputs(unittest.TestCase):
