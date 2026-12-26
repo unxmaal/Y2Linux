@@ -151,7 +151,7 @@ fn trail(fixture: &Fixture) -> Vec<String> {
 
 /// A Reborn process as `process_identity` reads it, started at tick `start`.
 fn reborn(fixture: &Fixture, start: u32) {
-    fixture.put("/run/reborn/process.pid", "123").put(
+    fixture.put("/run/y2/player/process.pid", "123").put(
         "/proc/123/stat",
         &format!("123 (reborn) S {} {start}", ["0"; 18].join(" ")),
     );

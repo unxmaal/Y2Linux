@@ -62,7 +62,7 @@
     "type": "file"
    },
    "/run/y2-live": {
-    "mode": "0o750",
+    "mode": "0o2750",
     "type": "dir"
    },
    "/run/y2-live/usb.json": {
@@ -165,7 +165,7 @@
      },
      "traffic_counters": {}
     },
-    "mode": "0o600",
+    "mode": "0o640",
     "type": "file"
    },
    "/run/y2/service.lock": {
@@ -264,7 +264,7 @@
      "source": null,
      "tls_ready": false
     },
-    "mode": "0o600",
+    "mode": "0o640",
     "type": "file"
    },
    "/run/y2/time.lock": {
@@ -306,7 +306,7 @@
      "state": "Failed",
      "views": []
     },
-    "mode": "0o600",
+    "mode": "0o640",
     "type": "file"
    }
   },

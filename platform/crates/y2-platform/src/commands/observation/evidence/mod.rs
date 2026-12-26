@@ -359,7 +359,8 @@ fn capture(root: &Root, boot_id: &str, previous_boot_id: Option<&str>) -> Result
                 ));
             }
         }
-        archives.sort_by_key(|(_, mtime)| *mtime);
+        // Equal times go by name, or the disk's order would decide.
+        archives.sort_by(|(a, at), (b, bt)| at.cmp(bt).then_with(|| a.cmp(b)));
         let count = archives.len().saturating_sub(KEEP);
         for (old, _) in archives.into_iter().take(count) {
             if old != destination {

@@ -7,10 +7,11 @@ use super::{
     regular_bytes, rename_between, sha256_hex, stat_at, volume, Failure, FileIdentity, OwnedFd,
     Path, Plan, ResetRecord, Root, Value, DIRECTORY, SCOPES, SETTINGS,
 };
-use crate::commands::reports::ValueExt;
+use crate::commands::reports::{media::chown_open, ValueExt};
 use crate::commands::service::update::JournalState;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
+use std::os::fd::AsFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::OpenOptionsExt;
 
@@ -145,6 +146,26 @@ struct SettingsResult {
     sha256: String,
 }
 
+/// `text` as `name` in an open folder, durably (as `atomic_json`), with the folder's owner.
+fn write_into(folder: &OwnedFd, name: &str, text: &str) -> std::io::Result<()> {
+    let owner = fstat(folder)?;
+    let now = y2p_core::clock::monotonic_ns();
+    let temporary = format!(".{name}.{}.{now}.tmp", std::process::id());
+    let create = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let mut file = std::fs::File::from(open_at(Some(folder), &temporary, create, 0o600)?);
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| chown_open(file.as_fd(), owner.uid, owner.gid))
+        .and_then(|()| file.sync_all())
+        .and_then(|()| rename_between(folder, &temporary, folder, name));
+    if written.is_err() {
+        if let Ok(name) = std::ffi::CString::new(temporary) {
+            let _ = y2p_core::sys::unlinkat(folder.as_fd(), &name, 0);
+        }
+    }
+    written.and_then(|()| y2p_core::sys::fsync(folder.as_fd()))
+}
+
 /// The settings scope's session file: a copy kept in quarantine, then its settings replaced by
 /// Reborn's defaults (the rest of the session kept as read); a resume whose result is already in
 /// place is done before.
@@ -214,6 +235,8 @@ fn reset_settings(
     else {
         return Err(Failure::value("application_defaults_unavailable"));
     };
+    // Asking Reborn took a while: the folder is looked at again before anything is written.
+    let (folder, name) = parent_fd(data, relative)?;
     if target.old.is_none() {
         free(quarantine, raw.len() as u64 * 2)?;
         let fd = open_at(
@@ -244,7 +267,7 @@ fn reset_settings(
         },
         true,
     )?;
-    atomic_json(&root.path(&format!("/data/{relative}")), &model, true)?;
+    write_into(&folder, &name, &result).map_err(|e| os_name(e, &name))?;
     Ok(Moved::Now)
 }
 
@@ -372,3 +395,7 @@ pub(super) fn execute(
     fsync_path(&platform)?;
     Ok(record)
 }
+
+#[cfg(test)]
+#[path = "execute_tests.rs"]
+mod execute_tests;

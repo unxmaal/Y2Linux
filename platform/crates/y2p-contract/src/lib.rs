@@ -11,15 +11,18 @@
 //! `tests/golden` are the Python platform's own output.
 // SPDX-License-Identifier: MIT
 pub mod lenient;
+pub mod live;
 pub mod network;
 pub mod power;
 pub mod radio;
 pub mod radiod;
 pub mod reports;
+pub mod request;
 pub mod sleep;
 pub mod storage;
 pub mod update;
 pub mod usb;
+pub mod wifi;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

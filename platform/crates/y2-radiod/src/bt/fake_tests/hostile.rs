@@ -913,3 +913,125 @@ fn requests_for_devices_nobody_knows_are_refused_and_change_nothing() {
         (before.connects, before.pairs, before.removes)
     );
 }
+
+/// Made-up addresses, none of them the headset's.
+fn made_up(n: usize) -> String {
+    format!("FE:00:00:00:00:{n:02X}")
+}
+
+#[test]
+fn an_address_that_is_none_is_refused() {
+    let _turn = turn();
+    let Some(h) = ready("noaddress", Fake::default()) else {
+        return;
+    };
+    for bad in [
+        "",
+        "nonsense",
+        "12:34:56:78:90",
+        "12-34-56-78-90-AB",
+        "12:34:56:78:90:AG",
+        "12:34:56:78:90:AB\n",
+    ] {
+        let address = || bad.to_owned();
+        let auto = |on| Request::AutoConnect {
+            address: address(),
+            on,
+        };
+        let stream = |open| Request::Stream {
+            address: address(),
+            open,
+        };
+        let disconnect = Request::Disconnect { address: address() };
+        for request in [
+            auto(false),
+            auto(true),
+            stream(true),
+            stream(false),
+            disconnect,
+        ] {
+            let answer = h.ask(request.clone());
+            assert!(answer.contains("address_invalid"), "{request:?}: {answer}");
+        }
+    }
+    // A device nobody knows is one all the same.
+    h.done(Request::Disconnect {
+        address: made_up(1),
+    });
+    assert!(h.fake().connected);
+}
+
+#[test]
+fn the_65th_address_is_too_many() {
+    let _turn = turn();
+    let Some(h) = ready("crowded", Fake::default()) else {
+        return;
+    };
+    let stream = |n, open| Request::Stream {
+        address: made_up(n),
+        open,
+    };
+    let manual = |n, on: bool| Request::AutoConnect {
+        address: made_up(n),
+        on: !on,
+    };
+    let requests: [&dyn Fn(usize, bool) -> Request; 2] = [&stream, &manual];
+    for request in requests {
+        for n in 0..64 {
+            h.done(request(n, true));
+        }
+        let answer = h.ask(request(64, true));
+        assert!(answer.contains("too_many"), "{answer}");
+        // One that is in the list stays usable, and one that leaves makes room.
+        h.done(request(5, true));
+        h.done(request(7, false));
+        h.done(request(64, true));
+        assert!(h.ask(request(7, true)).contains("too_many"));
+    }
+    let kept = Desired::load(&Root::new(&h.dir)).policy.manual;
+    assert_eq!(kept.len(), 64);
+    assert!(kept.contains(&made_up(64)) && !kept.contains(&made_up(7)));
+}
+
+#[test]
+fn disconnect_of_unknown_devices_is_limited() {
+    let _turn = turn();
+    let Some(h) = ready("unknownends", Fake::default()) else {
+        return;
+    };
+    let disconnect = |address: String| Request::Disconnect { address };
+    for n in 0..64 {
+        h.done(disconnect(made_up(n)));
+    }
+    let answer = h.ask(disconnect(made_up(64)));
+    assert!(answer.contains("too_many"), "{answer}");
+    // One held already is no new one, and a known device can always be disconnected.
+    h.done(disconnect(made_up(5)));
+    assert!(h.fake().connected);
+    h.done(disconnect(address()));
+    fake_until(&h, LONG, |f| !f.connected).expect("disconnected");
+    assert!(h.ask(disconnect(made_up(64))).contains("too_many"));
+}
+
+#[test]
+fn a_sleep_under_way_does_not_hold_up_the_next_line_of_its_client() {
+    let _turn = turn();
+    let Some(h) = ready("sleeping", Fake::default()) else {
+        return;
+    };
+    // BlueZ hangs: the adapter is not seen to go down.
+    h.change(|f| f.deaf = true);
+    let (ours, mut helper) = std::os::unix::net::UnixStream::pair().expect("pair");
+    let (asking, taken) = crate::server::Client::for_tests(ours).asking();
+    let quiesce = Request::Quiesce {
+        radio: Radio::Bluetooth,
+    };
+    h.handle.send(quiesce, asking);
+    assert_eq!(
+        taken.recv_timeout(Duration::from_secs(10)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    helper.set_nonblocking(true).expect("nonblocking");
+    let early = std::io::Read::read(&mut helper, &mut [0u8; 64]);
+    assert!(early.is_err(), "answered only when it is done");
+}

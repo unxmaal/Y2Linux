@@ -160,3 +160,67 @@ fn saving_shows_the_save_step_last() {
     );
     progress.close();
 }
+
+const FOLDER: &str = "/media/internal/music/Error Reports";
+const STAMP: &str = "20261019-120000";
+
+/// `write_into` the music folder of a fixture's Internal Storage.
+fn write(fixture: &Fixture) -> io::Result<String> {
+    write_into(&fixture.path("/media/internal"), "music", b"x", STAMP)
+}
+
+#[test]
+fn a_report_is_the_players_before_it_has_its_name() {
+    let fixture = Fixture::new();
+    fixture.mkdir("/media/internal/music");
+    let owners = owners::Owners::watch();
+    let first = write(&fixture).unwrap();
+    owners.has(&fixture, FOLDER);
+    owners.has(&fixture, &format!("{FOLDER}/{first}"));
+    assert_eq!(owners.count(), 2);
+    // The folder is there now, and keeps the owner it has.
+    let second = write(&fixture).unwrap();
+    owners.has(&fixture, &format!("{FOLDER}/{second}"));
+    assert_eq!(owners.count(), 3);
+}
+
+#[test]
+fn a_report_reaches_a_card_that_stores_no_owner() {
+    for error in [libc::EPERM, libc::EINVAL] {
+        let fixture = Fixture::new();
+        fixture.mkdir("/media/internal/music");
+        let owners = owners::Owners::answering(move |_| Some(error));
+        let name = write(&fixture).unwrap();
+        assert_eq!(fixture.read(&format!("{FOLDER}/{name}")), "x");
+        assert_eq!(owners.count(), 2, "no owner is set");
+    }
+}
+
+#[test]
+fn a_report_that_cannot_be_given_leaves_nothing() {
+    let fixture = Fixture::new();
+    fixture.mkdir("/media/internal/music");
+    let folder = owners::Owners::answering(|_| Some(libc::EIO));
+    let error = write(&fixture).expect_err("no owner is set");
+    assert_eq!(error.raw_os_error(), Some(libc::EIO));
+    assert!(!fixture.exists(FOLDER));
+    drop(folder);
+    fixture.mkdir(FOLDER);
+    let _file = owners::Owners::answering(|name| name.ends_with(".part").then_some(libc::EIO));
+    assert!(write(&fixture).is_err());
+    let left = std::fs::read_dir(fixture.path(FOLDER)).unwrap().count();
+    assert_eq!(left, 0);
+}
+
+/// The unfinished name may lead to a file that is somebody else's.
+#[test]
+fn what_an_earlier_report_left_is_replaced_and_not_given() {
+    let fixture = Fixture::new();
+    fixture.put("/media/internal/other", "other").mkdir(FOLDER);
+    let left = fixture.path(&format!("{FOLDER}/.y2linux-report-{STAMP}.tar.gz.part"));
+    std::fs::hard_link(fixture.path("/media/internal/other"), left).unwrap();
+    let owners = owners::Owners::watch();
+    let name = write(&fixture).unwrap();
+    assert_eq!(fixture.read("/media/internal/other"), "other");
+    owners.has(&fixture, &format!("{FOLDER}/{name}"));
+}

@@ -22,7 +22,7 @@
      "schema": 1,
      "state": "Unavailable"
     },
-    "mode": "0o600",
+    "mode": "0o640",
     "type": "file"
    },
    "/run/y2/internal-media.lock": {

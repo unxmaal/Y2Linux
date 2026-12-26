@@ -3,7 +3,7 @@
 //! out and the published state shows how it went. Nothing is refused as busy.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{bus::Kind, links::Trigger, pace, Controller, Discovery, Sleep};
-use crate::server::Client;
+use crate::{desired::valid_address, server::Client};
 use std::time::{Duration, Instant};
 use y2p_contract::radiod::{Ended, Message, Radio, Reply, Request, Scan, NAME_MAX_BYTES};
 
@@ -13,6 +13,8 @@ const SEARCH_END_AGAIN: Duration = Duration::from_secs(5);
 const PAIR_DEADLINE: Duration = Duration::from_secs(70);
 /// How long a pairing this player starts keeps the adapter Pairable.
 const PAIRABLE_FOR: Duration = Duration::from_secs(90);
+/// The most addresses in each list that clients fill.
+const ADDRESSES: usize = 64;
 
 impl Controller {
     pub(super) fn request(&mut self, request: Request, client: Client) {
@@ -127,6 +129,9 @@ impl Controller {
     /// The player opens or closes its stream to a headset: no codec change while one is open. An open
     /// while a codec change is still under way is refused (the headset is still being set up).
     fn stream(&mut self, address: String, open: bool) -> Reply {
+        if !valid_address(&address) {
+            return Reply::refused("address_invalid");
+        }
         if open {
             let selecting =
                 self.in_flight(|k| matches!(k, Kind::Select { address: a, .. } if *a == address));
@@ -136,6 +141,9 @@ impl Controller {
             // One left by a player that ended does not count with the new one's.
             if self.orphans.remove(&address) && !self.world.running(&address) {
                 self.streams.remove(&address);
+            }
+            if !self.streams.contains_key(&address) && self.streams.len() >= ADDRESSES {
+                return Reply::refused("too_many");
             }
             *self.streams.entry(address).or_insert(0) += 1;
             return Reply::done();
@@ -313,6 +321,16 @@ impl Controller {
     }
 
     fn user_disconnect(&mut self, address: &str) -> Reply {
+        if !valid_address(address) {
+            return Reply::refused("address_invalid");
+        }
+        let unknown = |a: &str| !self.world.devices.contains_key(a);
+        if unknown(address)
+            && !self.held.contains(address)
+            && self.held.iter().filter(|a| unknown(a)).count() >= ADDRESSES
+        {
+            return Reply::refused("too_many");
+        }
         self.end_own_pairing(Some(address));
         self.held.insert(address.to_owned());
         if self.asked.as_deref() == Some(address) {
@@ -443,6 +461,13 @@ impl Controller {
     }
 
     fn auto_connect(&mut self, address: &str, on: bool) -> Reply {
+        if !valid_address(address) {
+            return Reply::refused("address_invalid");
+        }
+        let manual = &self.desired.policy.manual;
+        if !on && !manual.contains(address) && manual.len() >= ADDRESSES {
+            return Reply::refused("too_many");
+        }
         let changed = if on {
             self.desired.policy.manual.remove(address)
         } else {
@@ -482,7 +507,8 @@ impl Controller {
     }
 
     /// A sleep: stop scanning, switch the adapter off, answer when it is off.
-    fn quiesce(&mut self, client: Client) {
+    fn quiesce(&mut self, mut client: Client) {
+        client.taken();
         if matches!(self.sleep, Sleep::Awake) {
             self.asleep_alone = Some(self.world.connected_audio().next().is_none());
         }

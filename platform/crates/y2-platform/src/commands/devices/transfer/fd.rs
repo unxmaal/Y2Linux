@@ -129,21 +129,9 @@ pub(super) fn write_some(fd: BorrowedFd<'_>, data: &[u8]) -> Result<usize, Failu
     Ok(y2p_core::sys::write(fd, data)?)
 }
 
-/// One directory component below `parent` (made 0755 first with `create`): never through a symlink,
+/// One directory component below `parent`: never through a symlink,
 /// never onto another filesystem.
-pub(super) fn open_directory(
-    parent: BorrowedFd<'_>,
-    component: &str,
-    create: bool,
-) -> Result<OwnedFd, Failure> {
-    if create {
-        let c = c_name(component)?;
-        match y2p_core::sys::mkdirat(parent, &c, 0o755) {
-            Ok(()) => fsync(parent)?,
-            Err(error) if error.raw_os_error() == Some(libc::EEXIST) => {}
-            Err(error) => return Err(Failure::os(error, Path::new(component))),
-        }
-    }
+pub(super) fn open_directory(parent: BorrowedFd<'_>, component: &str) -> Result<OwnedFd, Failure> {
     let fd = openat(
         parent,
         component,

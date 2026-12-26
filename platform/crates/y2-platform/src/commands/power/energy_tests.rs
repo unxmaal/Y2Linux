@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
 use crate::testing::Fixture;
+use std::os::unix::fs::symlink;
 use std::sync::Arc;
 use y2p_contract::power::Estimate;
 use y2p_core::clock::Manual;
@@ -335,4 +336,152 @@ fn a_charger_ends_a_run_and_its_time_is_not_counted() {
     assert_eq!(runs.len(), 1);
     assert!(!runs[0].open);
     assert!(runs[0].gauge_mah < 3.1);
+}
+
+const COPY: &str = "/run/y2/history/energy.json";
+const PREVIOUS_COPY: &str = "/run/y2/history/energy.previous.json";
+
+/// The names in the history folder.
+fn copies(f: &Fixture) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(f.path(HISTORY))
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn the_history_is_copied_after_each_write() {
+    let (f, clock) = fixture();
+    f.mkdir("/run/y2")
+        .put(RECORD, "{\"schema\":1,\"boot_id\":\"old\"}\n");
+    let mut energy = Energy::new(&f.root, Some("new".into()));
+    for write in 1..=2 {
+        clock.advance(1_000_000_000);
+        energy.observe(&f.root, &battery(1_000_000 / 3, false), &dark());
+        energy.save(&f.root).unwrap();
+        assert_eq!(f.read(COPY), f.read(RECORD), "write {write}");
+        assert_eq!(f.read(PREVIOUS_COPY), f.read(PREVIOUS), "write {write}");
+        assert_eq!(f.json(COPY)["boot_id"], "new");
+        assert_eq!(f.json(PREVIOUS_COPY)["boot_id"], "old");
+        assert_eq!((f.mode(COPY), f.mode(PREVIOUS_COPY)), (0o640, 0o640));
+        assert_eq!(f.mode(HISTORY), 0o710);
+        assert_eq!(copies(&f), ["energy.json", "energy.previous.json"]);
+    }
+}
+
+#[test]
+fn the_copies_are_there_before_the_first_write_of_this_start() {
+    let (f, _clock) = fixture();
+    // As they are: other keys, their order and every digit too.
+    f.mkdir("/run/y2")
+        .put(RECORD, "{\"z\":0.1234567890123456,\"boot_id\":\"old\"}\n")
+        .put(PREVIOUS, "{\"boot_id\":\"older\"}\n");
+    let mut energy = Energy::new(&f.root, Some("new".into()));
+    for _ in 0..2 {
+        assert_eq!(f.read(COPY), f.read(RECORD));
+        assert_eq!(f.read(PREVIOUS_COPY), f.read(PREVIOUS));
+        assert_eq!(f.json(COPY)["boot_id"], "old");
+        energy.save_due(&f.root).unwrap();
+    }
+}
+
+#[test]
+fn a_record_that_is_gone_takes_its_copy_along() {
+    let (f, _clock) = fixture();
+    f.mkdir("/run/y2")
+        .put(RECORD, "{\"boot_id\":\"new\"}")
+        .put(PREVIOUS, "{\"boot_id\":\"old\"}");
+    let mut energy = Energy::new(&f.root, Some("new".into()));
+    assert_eq!(copies(&f), ["energy.json", "energy.previous.json"]);
+    f.remove(PREVIOUS);
+    energy.save(&f.root).unwrap();
+    assert_eq!(copies(&f), ["energy.json"]);
+    // Neither can be read any more, nor written: as with /data gone.
+    fs::remove_dir_all(f.path("/data")).unwrap();
+    energy.save(&f.root).unwrap_err();
+    assert!(copies(&f).is_empty());
+    // A start without any record makes nothing.
+    fs::remove_dir(f.path(HISTORY)).unwrap();
+    Energy::new(&f.root, Some("new".into()));
+    assert!(!f.exists(HISTORY));
+}
+
+#[test]
+fn a_failed_copy_does_not_fail_the_write() {
+    let (f, _clock) = fixture();
+    f.mkdir("/run/y2")
+        .put("/victims/energy.json", "keep")
+        .put("/victims/energy.previous.json", "keep");
+    let mut energy = Energy::new(&f.root, Some("new".into()));
+    let mut save = |previous: bool| {
+        f.remove(RECORD).remove(PREVIOUS);
+        if previous {
+            f.put(PREVIOUS, "{}");
+        }
+        energy.save(&f.root).unwrap();
+        assert_eq!(f.json(RECORD)["boot_id"], "new");
+    };
+    // A link or a file in the folder's place is left alone, also where a copy would go.
+    symlink(f.path("/victims"), f.path(HISTORY)).unwrap();
+    save(true);
+    save(false);
+    for name in ["/victims/energy.json", "/victims/energy.previous.json"] {
+        assert_eq!(f.read(name), "keep");
+    }
+    f.remove(HISTORY).put(HISTORY, "keep");
+    save(true);
+    assert_eq!(f.read(HISTORY), "keep");
+    // A folder in one copy's place: no part of that copy stays, and the other one is made.
+    f.remove(HISTORY)
+        .mkdir("/run/y2/history/energy.previous.json/x");
+    save(true);
+    assert_eq!(copies(&f), ["energy.json", "energy.previous.json"]);
+    assert_eq!(f.read(COPY), f.read(RECORD));
+    // A link in a copy's place is replaced, not followed.
+    f.remove(COPY);
+    symlink(f.path("/victims/energy.json"), f.path(COPY)).unwrap();
+    save(true);
+    assert_eq!(f.read(COPY), f.read(RECORD));
+    assert_eq!(f.read("/victims/energy.json"), "keep");
+}
+
+#[test]
+fn a_copy_that_cannot_be_renewed_goes() {
+    struct Refused;
+    impl Serialize for Refused {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("refused"))
+        }
+    }
+    let f = Fixture::new();
+    f.mkdir("/run/y2");
+    copy_for_player(&f.root, "energy.json", Some(&serde_json::json!({"a": 1})));
+    assert_eq!(copies(&f), ["energy.json"]);
+    copy_for_player(&f.root, "energy.json", Some(&Refused));
+    assert!(copies(&f).is_empty());
+}
+
+/// Only root can give a folder to group 991, so the call itself is looked at.
+#[test]
+fn the_history_folder_is_given_to_the_players_group() {
+    let f = Fixture::new();
+    f.mkdir("/run/y2");
+    let folder = f.path(HISTORY);
+    let error = |code| Err(io::Error::from_raw_os_error(code));
+    for given in [Ok(()), error(libc::EPERM), error(libc::EINVAL)] {
+        let mut asked = Vec::new();
+        history_folder(&folder, |path, group| {
+            asked.push((path.to_owned(), group));
+            given
+        })
+        .unwrap();
+        assert_eq!(asked, [(folder.clone(), 991)]);
+        assert_eq!(f.mode(HISTORY), 0o710);
+    }
+    fs::set_permissions(&folder, Permissions::from_mode(0o700)).unwrap();
+    history_folder(&folder, |_, _| error(libc::EIO)).unwrap_err();
+    assert_eq!(f.mode(HISTORY), 0o700, "not opened to an unknown group");
 }

@@ -8,7 +8,7 @@ use super::super::sys::{exists, lock_within, mkdir, wall_seconds};
 use super::window::{sd_state, PROTECT_OFF};
 use super::{candidates, milliseconds, prefix, Card, SD};
 use crate::commands::storage::records::OnPlayer;
-use crate::reply::{atomic_json, Failure};
+use crate::reply::{atomic_json, At, Failure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Instant;
@@ -267,7 +267,8 @@ pub fn verify(root: &Root) -> Result<MediaRecord, Failure> {
         now.set_read_only(read_only);
     }
     now.filesystem_check = Some(Shaped::Is(check));
-    atomic_json(&root.path(MEDIA_MOUNT), &now, false)?;
+    y2p_core::record::shared_json(&root.path(MEDIA_MOUNT), &now, false)
+        .at(root.path(MEDIA_MOUNT))?;
     atomic_json(&runtime.join("media.json"), &now, false)?;
     state.absorb(now);
     state.action = Some("verify".into());
