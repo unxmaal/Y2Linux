@@ -1,0 +1,42 @@
+"""The checks inside the image build: their stages, their stamps and the root's own check."""
+import re
+import unittest
+
+from tests.test_image_dockerfile import IMAGE, stages, text_of
+
+# Every stage that checks and the stamp it leaves; output and package keep them under these names.
+STAMPS = {
+    'env-check': ('/env-checked', 'environment'),
+    'observer-test': ('/observer-selftest', 'observer-selftest'),
+}
+
+
+def declares_test_run_before_its_run(stage):
+    words = [(word, rest.strip()) for word, rest in stages()[stage][1]]
+    runs = [at for at, (word, _) in enumerate(words) if word == 'RUN']
+    return ('ARG', 'TEST_RUN=') in words[:runs[-1]] if runs else False
+
+
+class Stamps(unittest.TestCase):
+    def test_output_and_package_copy_every_stamp(self):
+        for target in ('output', 'package'):
+            for stage, (path, name) in STAMPS.items():
+                with self.subTest(target=target, stage=stage):
+                    self.assertRegex(text_of(target), re.escape(
+                        f'--from={stage} {path} /checks/{name}') + r'(\n|$)')
+
+    def test_every_check_stage_is_one_of_them(self):
+        found = {name for name in stages() if name.endswith(('-check', '-test'))}
+        self.assertEqual(found, set(STAMPS))
+
+    def test_the_package_takes_no_stamp(self):
+        self.assertNotIn('/checks', (IMAGE / 'helpers/package.sh').read_text())
+
+    def test_every_check_runs_again_when_asked(self):
+        for stage in STAMPS:
+            with self.subTest(stage):
+                self.assertTrue(declares_test_run_before_its_run(stage))
+
+
+if __name__ == '__main__':
+    unittest.main()
