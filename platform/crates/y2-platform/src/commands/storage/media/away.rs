@@ -65,6 +65,14 @@ impl<'a> Away<'a> {
         Ok(())
     }
 
+    /// Leave the card to the service, which gets the media lock once nobody works on it.
+    pub(super) fn leave(mut self) -> Result<(), Failure> {
+        if self.mounted {
+            self.ask()?;
+        }
+        Ok(())
+    }
+
     /// Admit the card after the work (`state` is `Starting`), or as it was before when that failed.
     pub(super) fn back(self, state: &mut MediaRecord) -> Result<(), Failure> {
         let mount = || operation_locked(self.root, &runtime(self.root)?, "mount");

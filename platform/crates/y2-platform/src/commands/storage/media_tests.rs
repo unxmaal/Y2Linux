@@ -11,7 +11,10 @@ use std::{
     cell::Cell,
     fs::{File, FileTimes},
     io::{self, Read},
-    os::unix::fs::symlink,
+    os::{
+        fd::{BorrowedFd, OwnedFd},
+        unix::fs::symlink,
+    },
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard,
@@ -20,8 +23,9 @@ use std::{
     time::UNIX_EPOCH,
     time::{Duration, Instant},
 };
+use y2p_core::clock::{Clock, Manual};
+use y2p_core::command::{Living, Runner, Written};
 use y2p_core::storage_media::{fat_benign_only, fat_findings, fat_other_shapes};
-use y2p_core::{clock::Manual, command::Runner};
 
 // ---- the fixture card --------------------------------------------------------------------------
 
@@ -57,6 +61,10 @@ struct Fake {
     changes: bool,
     /// How a repairer ends (none: not known).
     exit: Option<i32>,
+    /// How long a killed repairer lives on.
+    lives: Option<Duration>,
+    /// The descriptor that repairer was given.
+    held: Option<OwnedFd>,
     special: Option<Special>,
 }
 
@@ -99,7 +107,25 @@ impl Fake {
 /// keeps its output.
 struct Answering {
     fake: Arc<Mutex<Fake>>,
+    clock: Arc<Manual>,
     requests: Mutex<Vec<(Vec<String>, f64, bool)>>,
+}
+
+/// A repairer in the kernel after its kill: it lets go of what it was given when it ends.
+struct Stuck {
+    until: f64,
+    clock: Arc<Manual>,
+    fake: Arc<Mutex<Fake>>,
+}
+
+impl Living for Stuck {
+    fn gone(&mut self) -> bool {
+        let gone = self.clock.monotonic() >= self.until;
+        if gone {
+            self.fake.lock().unwrap().held = None;
+        }
+        gone
+    }
 }
 
 impl Runner for Answering {
@@ -121,6 +147,30 @@ impl Runner for Answering {
     ) -> (Outcome, Option<i32>) {
         let outcome = self.run(argv, timeout, limit, failure_output);
         (outcome, self.fake.lock().unwrap().exit)
+    }
+
+    fn run_writer(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        hold: BorrowedFd<'_>,
+    ) -> Written {
+        if self.fake.lock().unwrap().lives.is_some() {
+            self.fake.lock().unwrap().held = Some(hold.try_clone_to_owned().unwrap());
+        }
+        let (outcome, exit) = self.run_status_with(argv, timeout, limit, true);
+        let clock = Arc::clone(&self.clock);
+        let living = self.fake.lock().unwrap().lives.map(|lives| {
+            let until = clock.monotonic() + lives.as_secs_f64();
+            let fake = Arc::clone(&self.fake);
+            Box::new(Stuck { until, clock, fake }) as Box<dyn Living>
+        });
+        Written {
+            outcome,
+            exit,
+            living,
+        }
     }
 
     fn calls(&self) -> Vec<(Vec<String>, f64)> {
@@ -162,11 +212,14 @@ impl Card {
             filesystem,
             changes: false,
             exit: None,
+            lives: None,
+            held: None,
             special: None,
         }));
         let clock = Arc::new(Manual::at(1_000_000_000_000, 1_000_000_000_000));
         let runner = Arc::new(Answering {
             fake: Arc::clone(&fake),
+            clock: Arc::clone(&clock),
             requests: Mutex::default(),
         });
         let mut fixture = fixture.with_clock(clock.clone());
