@@ -317,9 +317,23 @@ static int claim(Display *d) {
     event("test_claim",0); return 0;
 }
 static int release(Display *d) { (void)d; event("test_release",0); return 0; }
+/* A regular file stands for a card. */
+static int claim_for(Display *d, int card) {
+    (void)d; struct stat s;
+    if (fstat(card,&s) || !S_ISREG(s.st_mode)) return -EINVAL;
+    if (!faccessat(dirfd,"claim-for-busy",F_OK,AT_SYMLINK_NOFOLLOW)) return -EBUSY;
+    event("test_claim_for",0); return 0;
+}
 #else
 static int claim(Display *d) { return d->fd < 0 ? 0 : drmSetMaster(d->fd); }
 static int release(Display *d) { return d->fd < 0 ? 0 : drmDropMaster(d->fd); }
+/* Only root may claim for a card that a root process held when the player opened it. */
+static int claim_for(Display *d, int card) {
+    struct stat own, sent;
+    if (d->fd < 0 || fstat(d->fd,&own) || fstat(card,&sent)) return -1;
+    if (!S_ISCHR(sent.st_mode) || sent.st_rdev != own.st_rdev) return -1;
+    return drmSetMaster(card);
+}
 #endif
 /* The latest milestone a producer reported, or false if there is none. */
 static bool read_phase(char *name, size_t size) {
@@ -335,10 +349,33 @@ static void drain_notifications(int notify) {
     char buffer[512] __attribute__((aligned(__alignof__(struct inotify_event))));
     while (read(notify, buffer, sizeof(buffer)) > 0) {}
 }
+static void drop_card(int *card) {
+    if (*card>=0) close(*card);
+    *card=-1;
+}
+/* recv that keeps at most one passed descriptor in *card and closes every other. */
+static ssize_t receive(int client, void *buffer, size_t size, int *card) {
+    union { struct cmsghdr align; char space[CMSG_SPACE(sizeof(int))]; } control;
+    struct iovec io={.iov_base=buffer,.iov_len=size};
+    struct msghdr m={.msg_iov=&io,.msg_iovlen=1,
+                     .msg_control=control.space,.msg_controllen=sizeof(control.space)};
+    ssize_t n=recvmsg(client,&m,MSG_CMSG_CLOEXEC);
+    if (n<0) return n;
+    /* What did not fit was never installed here: only what is listed needs closing. */
+    if (m.msg_flags&MSG_CTRUNC) event("card_truncated",0);
+    for (struct cmsghdr *c=CMSG_FIRSTHDR(&m); c; c=CMSG_NXTHDR(&m,c)) {
+        if (c->cmsg_level!=SOL_SOCKET || c->cmsg_type!=SCM_RIGHTS) continue;
+        for (size_t at=0; at+sizeof(int)<=c->cmsg_len-CMSG_LEN(0); at+=sizeof(int)) {
+            int fd; memcpy(&fd,CMSG_DATA(c)+at,sizeof(fd));
+            if (*card<0) *card=fd; else close(fd);
+        }
+    }
+    return n;
+}
 static int serve(int listener, int notify, unsigned timeout, bool test) {
     Display d={.fd=-1};
     Progress progress={0};
-    int client=-1;
+    int client=-1, card=-1;
     bool released=false, failure=false, painted=false, client_ready=false;
     size_t used=0; char request[32], reported[48], ignored[48]={0};
     /* The failure timeout is a stall timeout: it counts from the last accepted
@@ -404,11 +441,14 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
             struct ucred cred; socklen_t n=sizeof(cred);
             if (fd>=0) {
                 if (client>=0 || getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&cred,&n) || cred.uid!=geteuid()) close(fd);
-                else { client=fd; used=0; client_ready=false; deadline=now_ms()+HANDOFF_MS; }
+                else {
+                    client=fd; used=0; client_ready=false; drop_card(&card);
+                    deadline=now_ms()+HANDOFF_MS;
+                }
             }
         }
         if (client>=0 && (p[1].revents&(POLLIN|POLLHUP|POLLERR))) {
-            ssize_t n=recv(client,request+used,sizeof(request)-1-used,0);
+            ssize_t n=receive(client,request+used,sizeof(request)-1-used,&card);
             if (n>0) {
                 used+=(size_t)n; request[used]=0;
                 if (strchr(request,'\n')) {
@@ -430,7 +470,10 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
                     if (ready && (released || !release(&d))) {
                         released=true; client_ready=true;
                         state("handoff"); event("released",0);
-                        if (send(client,"RELEASED 1\n",11,MSG_NOSIGNAL)!=11) deadline=0;
+                        bool claimed=card>=0 && !claim_for(&d,card);
+                        drop_card(&card);
+                        const char *reply=claimed ? "RELEASED 2\n" : "RELEASED 1\n";
+                        if (send(client,reply,11,MSG_NOSIGNAL)!=11) deadline=0;
                         else deadline=now_ms()+HANDOFF_MS;
                         used=0;
                     } else if (released && client_ready && !strcmp(request,"PRESENTED 1\n")) {
@@ -439,13 +482,14 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
                         if (done>=0) close(done);
                         /* Reborn has an open DRM fd and its own scanout now. Neither
                          * old CRTC restoration nor last-close fbcon restoration occurs. */
+                        drop_card(&card);
                         close(client); display_close(&d); return 0;
                     } else deadline=0;
                 } else if (used==sizeof(request)-1) deadline=0;
             } else if (!n || (errno!=EAGAIN && errno!=EINTR)) deadline=0;
         }
         if (client>=0 && now_ms()>=deadline) {
-            close(client); client=-1; used=0;
+            close(client); client=-1; used=0; drop_card(&card);
             if (released) event("handoff_aborted",0);
         }
         if (released && client<0 && !claim(&d)) {
@@ -455,6 +499,7 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
         }
     }
     if (client>=0) close(client);
+    drop_card(&card);
     /* Never change KD_GRAPHICS to KD_TEXT, even on a service failure. */
     display_close(&d); state("stopped"); event("stopped",0); return 1;
 }
