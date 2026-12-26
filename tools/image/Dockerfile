@@ -409,6 +409,7 @@ COPY --chown=1000:1000 --parents --from=proj platform tests tools/production/tes
     docs/knowledge/evidence/m5-firmware-inventory.json $PROJECT/
 COPY --chown=1000:1000 --parents --from=reborn docs/ui/previews/v3/boot-layout.json \
     crates/reborn-platform/src/power.rs $REBORN/
+COPY helpers/cargo_test.sh /usr/local/lib/
 USER builder
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
@@ -420,8 +421,7 @@ export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TE
 cd $PROJECT/platform
 cargo fmt --all --check
 cargo clippy --offline --locked --all-targets -j6 -- -D warnings
-timeout -k 10 1200 cargo test --offline --locked -j6 --no-fail-fast ||
-    { [ $? -lt 124 ] || echo 'stopped after 20 minutes: a test hangs'; exit 1; }
+sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast
 cargo build --offline --locked -j6
 cd $PROJECT
 # Six processors: the harness starts two cases for each one it sees.
@@ -459,6 +459,7 @@ SH
 FROM test-base AS reborn-test
 COPY --from=ffmpeg-host /ffmpeg /ffmpeg
 COPY --chown=1000:1000 --from=reborn . $REBORN/
+COPY helpers/cargo_test.sh /usr/local/lib/
 USER builder
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
@@ -476,9 +477,8 @@ cargo clippy --offline --locked --workspace --all-targets -j6 -- -D warnings
 # mogrix's tests that need newuidmap and a range of users, which no step has, say SKIPPED.
 # cargo starts programs in this step with signal 32 ignored, which glibc lets nobody undo. The one
 # test that looks at that is run by the shell instead.
-timeout -k 10 1800 cargo test --offline --locked --workspace --no-fail-fast -j6 -- \
-    --skip no_signal_is_ignored_or_blocked ||
-    { [ $? -lt 124 ] || echo 'stopped after 30 minutes: a test hangs'; exit 1; }
+sh /usr/local/lib/cargo_test.sh 1800 --offline --locked --workspace --no-fail-fast -j6 -- \
+    --skip no_signal_is_ignored_or_blocked
 if [ -e crates/mogrix-apphost/tests/spawn.rs ]; then
     test=$(find target/debug/deps -name 'spawn-*' -type f -perm -u+x)
     said=$(cd crates/mogrix-apphost && "$REBORN/$test" --exact no_signal_is_ignored_or_blocked 2>&1) ||
