@@ -330,7 +330,9 @@ RUN --network=none \
 FROM base AS package
 COPY --from=keys $OUT/buildroot/.config $OUT/buildroot/
 COPY --from=keys $OUT/buildroot/images $OUT/buildroot/images
-COPY --from=keys $OUT/buildroot/target $OUT/buildroot/target
+# The key files are left out: packaging reads only etc/y2linux here, and they are in the images.
+COPY --from=keys --exclude=usr/share/reborn/lastfm-api.json \
+    --exclude=usr/share/y2linux/report-upload.json $OUT/buildroot/target $OUT/buildroot/target
 COPY --from=keys $OUT/buildroot/host/bin $OUT/buildroot/host/bin
 COPY --from=keys $OUT/buildroot/host/sbin $OUT/buildroot/host/sbin
 COPY --from=keys $OUT/buildroot/host/etc $OUT/buildroot/host/etc
