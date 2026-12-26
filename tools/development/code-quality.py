@@ -169,7 +169,7 @@ def measure(roots, base):
         figures['unwrap'][crate] += len(re.findall(r'\.unwrap\(\)|\.expect\(', code))
         figures['panic'][crate] += len(re.findall(r'\b(panic|todo|unimplemented|unreachable)!', code))
         figures['allow'][crate] += len(re.findall(r'#!?\[allow\(', code))
-        figures['json_lookups'][where] += len(re.findall(r'\["[A-Za-z_0-9]+"\]', raw))
+        figures['json_lookups'][where] += len(re.findall(r'(?<!&)\["[A-Za-z_0-9]+"\]', raw))
         figures['long_lines'][where] += sum(1 for line in raw.split('\n')
                                             if len(line) > LINE_COLUMNS and not line.strip().startswith('//'))
         markers = len(re.findall(r'\b(TODO|FIXME|XXX|HACK)\b', raw))
