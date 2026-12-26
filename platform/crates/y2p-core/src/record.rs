@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::{
     fs::{self, File, OpenOptions, Permissions},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{chown, DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::Path,
 };
 
@@ -66,7 +66,8 @@ pub fn atomic_json<T: Serialize + ?Sized>(
 }
 
 /// `boot.private_directory`: create each missing component 0700 (never through a symlink or a
-/// non-directory) and set the directory itself to 0700, also when it already existed.
+/// non-directory) and set the directory itself to 0700, also when it already existed. `run/y2` alone
+/// gets group 991 and 0710: the player opens the locks in it by name, and cannot list it.
 pub fn private_directory(path: &Path) -> io::Result<()> {
     let mut components: Vec<&Path> = path.ancestors().collect();
     components.reverse();
@@ -85,7 +86,17 @@ pub fn private_directory(path: &Path) -> io::Result<()> {
             Err(error) => return Err(error),
         }
     }
-    fs::set_permissions(path, Permissions::from_mode(0o700))
+    if !path.ends_with("run/y2") {
+        return fs::set_permissions(path, Permissions::from_mode(0o700));
+    }
+    match chown(path, None, Some(991)) {
+        // No root, or a user namespace without the group.
+        Err(error) if !matches!(error.raw_os_error(), Some(libc::EPERM | libc::EINVAL)) => {
+            return Err(error)
+        }
+        _ => {}
+    }
+    fs::set_permissions(path, Permissions::from_mode(0o710))
 }
 
 #[cfg(test)]

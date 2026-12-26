@@ -23,6 +23,13 @@ chmod 700 /run/y2/factory /run/y2/leases /run/wpa_supplicant
 mkdir -p /run/y2-live
 chgrp 991 /run/y2-live
 chmod 2750 /run/y2-live
+# The player's group opens the locks by name; an existing lock keeps its content and inode.
+[ ! -L /run/y2/activity.lock ] && [ ! -L /run/y2/suspend.lock ] || exit 1
+[ -e /run/y2/activity.lock ] || : > /run/y2/activity.lock
+[ -e /run/y2/suspend.lock ] || : > /run/y2/suspend.lock
+chgrp 991 /run/y2 /run/y2/activity.lock /run/y2/suspend.lock
+chmod 710 /run/y2
+chmod 640 /run/y2/activity.lock /run/y2/suspend.lock
 for path in /data/network/enabled /data/bluetooth/enabled; do
     [ -e "$path" ] || printf '0\n' > "$path"
     chmod 600 "$path"
