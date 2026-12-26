@@ -249,10 +249,15 @@ static int gpio_irq(struct gpio_chip *gc, unsigned n)
 	struct y2_pins *p = gpiochip_get_data(gc);
 	return mtk_eint_find_irq(&p->eint, n);
 }
+/* PMIC, wheel and the five front buttons: on these stock uses EINT = GPIO number. */
+static bool eint_pin(unsigned long n)
+{
+	return n == 25 || n == 55 || n == 6 || n == 7 || n == 9 || n == 10 || n == 54;
+}
 static int eint_gpio(void *data, unsigned long n, unsigned *gpio, struct gpio_chip **gc)
 {
 	struct y2_pins *p = data;
-	if (n != 25 && n != 55)
+	if (!eint_pin(n))
 		return -EINVAL;
 	*gpio = n;
 	*gc = &p->gpio;
@@ -266,7 +271,7 @@ static int eint_state(void *data, unsigned long n)
 static int eint_set(void *data, unsigned long n)
 {
 	struct y2_pins *p = data;
-	if (n != 25 && n != 55)
+	if (!eint_pin(n))
 		return -EINVAL;
 	return gpio_input(&p->gpio, n);
 }
