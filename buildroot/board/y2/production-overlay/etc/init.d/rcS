@@ -2,7 +2,8 @@
 #
 # Start all init scripts in /etc/init.d in numerical order. Each service that
 # matters to the user is a boot milestone for the early splash, and every script
-# is timed into /run/y2/boot-trace.jsonl (uptime seconds before and after).
+# is timed into /run/y2/boot-trace.jsonl (uptime seconds before and after) with its
+# exit status; a failed one stops nothing, boot.json names it (`boot-stage`).
 #
 trace=/run/y2/boot-trace.jsonl
 for i in /etc/init.d/S??*; do
@@ -40,7 +41,8 @@ for i in /etc/init.d/S??*; do
 			"$i" start
 			;;
 	esac
+	status=$?
 
 	read -r ended _ < /proc/uptime
-	printf '{"script":"%s","start_s":%s,"end_s":%s}\n' "$name" "$began" "$ended" >> "$trace"
+	printf '{"script":"%s","start_s":%s,"end_s":%s,"status":%s}\n' "$name" "$began" "$ended" "$status" >> "$trace"
 done

@@ -2000,6 +2000,7 @@
     "/data/system/platform/boot.json",
     "/proc/sys/kernel/random/boot_id",
     "/etc/y2linux/versions.json",
+    "/run/y2/boot-trace.jsonl (failed_scripts: the first 16 scripts with a status other than 0)",
     "/sys/firmware/y2_pm/reset_status",
     "/run/y2/boot-stages.jsonl (fstat size)",
     "application_ready only: /data/system/platform/power-features.json, /sys/firmware/y2_boot/metadata (panel=), /sys/module/panel/parameters/panel_kind, /data/system/platform/panel.json, /sys/firmware/y2_boot/lcm, readback of each feature parameter"
@@ -2126,6 +2127,7 @@
     "No stage ordering is enforced; any stage may be written any number of times. The service daemon gates application_ready on application-ready.json first_frame and last_stage in platform_start|services_started (service.py:338-342).",
     "Order under the flock: transition -> boot.json durable write -> jsonl append -> pmsg -> (application_ready) power_features.apply; the lock is held during the sysfs writes.",
     "power_features result is NOT part of stdout.",
+    "failed_scripts is in the journal, and in a history row, only when a start script of that boot failed.",
     "boot.json previous record is accepted only if schema==1; otherwise treated as no previous record.",
     "Callers: S03y2-platform (platform_start), reborn-boot-services (services_started), service.py (application_ready), update.py:688 in-process mark(application_ready), power.py (shutdown_pending/complete).",
     "Paths are ctx.path-prefixed including /dev/pmsg0."

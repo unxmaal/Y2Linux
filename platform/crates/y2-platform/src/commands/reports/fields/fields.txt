@@ -226,6 +226,7 @@ exit_latency_us
 expect_refusal
 expected_vector
 experimental
+failed_scripts
 failed_stage
 failure
 failures

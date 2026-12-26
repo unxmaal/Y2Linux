@@ -42,7 +42,7 @@ mod tests {
     #[test]
     fn lists_are_sorted_unique_and_complete() {
         for (list, length) in [
-            (fields(), 652),
+            (fields(), 653),
             (kernel_status_keys(), 14),
             (kernel_fields(), 177),
             (public_words(), 204),

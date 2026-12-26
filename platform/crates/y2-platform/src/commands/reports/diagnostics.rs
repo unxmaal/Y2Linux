@@ -154,6 +154,7 @@ pub fn project(value: &Value, key: &str, depth: usize) -> Value {
             static BOOT: OnceLock<Regex> = OnceLock::new();
             static VERSION: OnceLock<Regex> = OnceLock::new();
             static NUMBER: OnceLock<Regex> = OnceLock::new();
+            static SCRIPT: OnceLock<Regex> = OnceLock::new();
             if IDENTITY_KEYS.contains(&key)
                 && full(&HASH, r"\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z", text)
             {
@@ -166,6 +167,9 @@ pub fn project(value: &Value, key: &str, depth: usize) -> Value {
                     text,
                 )
             {
+                return value.clone();
+            }
+            if key == "failed_scripts" && full(&SCRIPT, r"\AS[0-9]{2}[a-z0-9.-]{1,40}\z", text) {
                 return value.clone();
             }
             if VERSION_KEYS.contains(&key)

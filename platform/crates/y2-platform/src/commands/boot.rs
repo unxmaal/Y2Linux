@@ -24,6 +24,10 @@ use y2p_core::{
 const RESET_STATUS: &str = "/sys/firmware/y2_pm/reset_status";
 /// How many earlier boots the journal keeps.
 const HISTORY: usize = 8;
+/// One line per start script, written by rcS.
+const TRACE: &str = "/run/y2/boot-trace.jsonl";
+/// How many failed start scripts a record names.
+const FAILED: usize = 16;
 
 /// The `key=value` pairs of the reset status (`(\w+)=(\S+)`: in each whitespace-separated token the
 /// first word followed by `=` and at least one more character; a later key wins).
@@ -149,6 +153,9 @@ struct BootRecord {
     orderly_shutdown: bool,
     consecutive_unclean: Counter,
     recovery_recommended: bool,
+    /// The start scripts of this boot that ended with an error, in their order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    failed_scripts: Vec<String>,
     #[serde(flatten)]
     reset: ResetCause,
     /// The last boots before this one, oldest first: boot id, last stage, orderly shutdown, identity.
@@ -170,6 +177,7 @@ struct Previous {
     last_stage: Value,
     orderly_shutdown: Value,
     identity: Value,
+    failed_scripts: Value,
     consecutive_unclean: Counter,
     boot_count: Counter,
     /// The earlier boots' rows as they were written (anything but a list: none).
@@ -222,12 +230,16 @@ fn transition(
             0
         });
         if known {
-            history.push(json!({
+            let mut row = json!({
                 "boot_id": previous.boot_id,
                 "last_stage": previous.last_stage,
                 "orderly_shutdown": previous.orderly_shutdown,
                 "identity": previous.identity,
-            }));
+            });
+            if !previous.failed_scripts.is_null() {
+                row["failed_scripts"] = previous.failed_scripts;
+            }
+            history.push(row);
             history = history.split_off(history.len().saturating_sub(HISTORY));
         }
     }
@@ -245,10 +257,28 @@ fn transition(
         orderly_shutdown: stage == BootStage::ShutdownComplete,
         consecutive_unclean: unclean,
         recovery_recommended: unclean.count() >= 3,
+        failed_scripts: Vec::new(),
         reset,
         history,
         identity,
     }
+}
+
+/// The start scripts rcS saw end with an error; a line without a status tells nothing.
+fn failed_scripts(root: &Root) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Line {
+        script: String,
+        status: i64,
+    }
+    root.read(TRACE)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Line>(line).ok())
+        .filter(|line| line.status != 0)
+        .map(|line| line.script)
+        .take(FAILED)
+        .collect()
 }
 
 /// One line of /run/y2/boot-stages.jsonl, in this key order.
@@ -283,7 +313,7 @@ pub fn mark(root: &Root, stage: &str) -> Outcome {
         .json("/etc/y2linux/versions.json")
         .unwrap_or(Value::Null);
     let reset = reset_cause(root.read(RESET_STATUS).as_deref());
-    let value = transition(
+    let mut value = transition(
         previous,
         &boot_id,
         stage,
@@ -291,6 +321,7 @@ pub fn mark(root: &Root, stage: &str) -> Outcome {
         root.clock().monotonic_ns(),
         reset,
     );
+    value.failed_scripts = failed_scripts(root);
     let written = atomic_json(&directory.join("boot.json"), &value, true);
     crate::reply::mkdir_parents(&root.path("/run/y2"), 0o700)?;
     // While .boot.lock is held, so no older record is copied over a newer one. Also when /data is

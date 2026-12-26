@@ -100,6 +100,39 @@ fn the_boot_history_is_copied_after_each_write() {
 }
 
 #[test]
+fn a_boot_names_the_scripts_that_failed() {
+    const TRACE: &str = "/run/y2/boot-trace.jsonl";
+    let fixture = mounted();
+    mark(&fixture.root, "platform_start").unwrap();
+    assert!(fixture.json(RECORD).get("failed_scripts").is_none());
+    let line = |name: &str, status: &str| format!("{{\"script\":\"{name}\"{status}}}\n");
+    let text = line("S01good", ",\"status\":0")
+        + &line("S02y2-access", ",\"status\":1")
+        + "broken\n"
+        + &line("S03old", "")
+        + &line("S50dropbear", ",\"status\":137");
+    fixture.put(TRACE, &text);
+    let failed = json!(["S02y2-access", "S50dropbear"]);
+    for stage in ["services_started", "application_ready"] {
+        mark(&fixture.root, stage).unwrap();
+        assert_eq!(fixture.json(RECORD)["failed_scripts"], failed);
+    }
+    // The next boot keeps them with the boot they belong to.
+    fixture
+        .put("/proc/sys/kernel/random/boot_id", "boot-b")
+        .remove(TRACE);
+    mark(&fixture.root, "platform_start").unwrap();
+    let record = fixture.json(RECORD);
+    assert!(record.get("failed_scripts").is_none());
+    assert_eq!(record["history"][0]["failed_scripts"], failed);
+    // More than a record should hold: the first ones.
+    fixture.put(TRACE, &line("S99x", ",\"status\":1").repeat(100));
+    mark(&fixture.root, "services_started").unwrap();
+    let kept = fixture.json(RECORD)["failed_scripts"].clone();
+    assert_eq!(kept.as_array().unwrap().len(), 16);
+}
+
+#[test]
 fn a_failed_copy_does_not_fail_the_stage() {
     let fixture = mounted();
     fixture.put("/run/y2/history", "keep");
