@@ -5,8 +5,8 @@ test build 165, 2026-10-28) before it was ported ([plan](../docs/planning/PLATFO
 principle 2: the contract does not change); since 2026-10-29 the Rust crates in this directory are the only
 implementation and the Python platform is deleted (the goldens below were recorded from it).
 
-- **[contract.json](contract.json)** is the machine-readable inventory: `arguments` (39 subcommands, generated
-  from the parser) and `entries` (106, one per subcommand/action, plus the helper scripts and boot scripts that
+- **[contract.json](contract.json)** is the machine-readable inventory: `arguments` (40 subcommands, generated
+  from the parser) and `entries` (107, one per subcommand/action, plus the helper scripts and boot scripts that
   call the platform). Each entry gives handler (file:line), arguments, exit codes, stdout (format, `schema`
   value, keys, enum/reason strings, failure shapes), files read and written (and how), locks, timeouts,
   subprocesses, kmsg/pmsg trail lines, signals, F-numbers on the code path, environment and porting notes;
@@ -51,7 +51,7 @@ reaches the owner as `operation_failed`, e.g. every busy `media.lock`/`internal-
 **stdout.** One line of compact serde JSON (since 2026-10-30, docs/planning/PLATFORM-RUST-IDIOMATIC-PLAN.md P1;
 it was Python's `json.dumps` with `", "`/`": "` and `ensure_ascii=True` before): UTF-8 as it is, serde/ryu float
 spelling. Sorted keys for the generic commands (status, health, capabilities, media, internal-media, space,
-bench-*, boot-stage) and for sleep, boot-evidence, cpu-idle-policy, report, update, firmware, transfer,
+data-owner, bench-*, boot-stage) and for sleep, boot-evidence, cpu-idle-policy, report, update, firmware, transfer,
 network-check, export-*, reset; struct order for the others. `codec-runtime` prints shell tokens (consumed by
 `usr/libexec/y2/connectivity` under `set -e`); `collect` streams lines; daemons print nothing. JSON callers are
 order- and spacing-insensitive; shell callers that grep JSON accept both spacings (`'"state": ?"Online"'`).
@@ -71,6 +71,11 @@ each missing parent 0700, refuses a non-directory and chmods the target 0700 on 
 returns `None` above its limit (128 KiB); `ctx.json` returns the default when the type differs; `ctx.glob` sorts
 and stops at 256 and, unlike most Rust globs, matches dot-files. Journals (`power-journal.jsonl`,
 `sleep-diagnostics.jsonl`, `wifi-journal.jsonl`) are bounded appends with one `.previous` rotation under their lock.
+
+**Owners.** `data-owner repair player|music` gives `/data/reborn`, or `/media/internal/music` and `/data/music`, to
+user and group 991; no path can be given. Each entry is opened `O_PATH|O_NOFOLLOW`, looked at and changed through that
+descriptor. A folder comes after all it holds and only when nothing in it failed. Links, pipes, devices, other mounts
+and files with a name outside the tree are left and named; they do not hold up their folder.
 
 **Subprocesses.** `common.command(argv, timeout=1.0, limit=65536)`: no shell, `stdin` and `stderr` to
 `/dev/null`, own session, `env` exactly `PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C`; on overrun the whole tree is

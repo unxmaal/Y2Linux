@@ -905,6 +905,33 @@
     "help": null
    }
   ],
+  "data-owner": [
+   {
+    "name": "action",
+    "positional": true,
+    "type": "str",
+    "choices": [
+     "repair"
+    ],
+    "default": null,
+    "required": true,
+    "nargs": null,
+    "help": null
+   },
+   {
+    "name": "tree",
+    "positional": true,
+    "type": "str",
+    "choices": [
+     "player",
+     "music"
+    ],
+    "default": null,
+    "required": true,
+    "nargs": null,
+    "help": null
+   }
+  ],
   "bench-library": [
    {
     "name": "--volume",
@@ -2634,6 +2661,101 @@
     "Non-matching names still count toward the 4096-entry scan bound.",
     "Missing directory (FileNotFoundError) is silent; EXDEV submount -> errors entry.",
     "Whole command must finish within the service's 2 s or is SIGKILLed (storage.json then stale)."
+   ]
+  },
+  {
+   "group": "A",
+   "command": "data-owner",
+   "action": "repair",
+   "handler": "storage::owner::run (platform/crates/y2-platform/src/commands/storage/owner.rs)",
+   "arguments": [
+    {
+     "name": "action",
+     "type/choices": [
+      "repair"
+     ],
+     "default": null,
+     "notes": "positional"
+    },
+    {
+     "name": "tree",
+     "type/choices": [
+      "player",
+      "music"
+     ],
+     "default": null,
+     "notes": "positional; player: /data/reborn; music: /media/internal/music and /data/music. No path can be given"
+    }
+   ],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "Ready (also when the tree is missing)"
+    },
+    {
+     "code": 1,
+     "when": "Incomplete"
+    },
+    {
+     "code": 2,
+     "when": "argument error; usage on stderr, no stdout"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": true,
+    "schema_id": "org.y2linux.data-owner/v1",
+    "top_level_keys": [
+     "schema",
+     "state",
+     "seen",
+     "changed",
+     "left"
+    ],
+    "important_fields": {
+     "state": "Ready|Incomplete",
+     "seen": "entries looked at",
+     "changed": "owners changed",
+     "left": "at most 20 {path, reason}, failures first. Failures: open_failed|read_failed|change_failed|moved (each with ': errno N'), busy, limit. Left on purpose, still Ready: link|pipe|socket|device|not_a_folder|other_mount|other_names, and limit in what the player can do without. A byte that is no UTF-8 reads \\udcXX; a path over 512 characters has [...] for its middle"
+    },
+    "failure_shapes": [
+     {
+      "state": "Incomplete"
+     }
+    ]
+   },
+   "reads": [
+    "the names, owners and link counts in the trees; no file's content"
+   ],
+   "writes": [
+    {
+     "path": "/data/reborn/** (player); /media/internal/music/**, /data/music/** (music)",
+     "how": "owner and group 991 through /proc/self/fd of the O_PATH descriptor that was looked at; files before their folder, the top last",
+     "shape": "owner only: no mode, time or name"
+    }
+   ],
+   "locks": [],
+   "timeouts": [
+    {
+     "what": "player: state and library.db*",
+     "seconds": 18
+    },
+    {
+     "what": "player: everything else",
+     "seconds": 14
+    }
+   ],
+   "subprocesses": [],
+   "trail_lines": [
+    "none"
+   ],
+   "signals": "none",
+   "f_numbers": [],
+   "env": [],
+   "notes": [
+    "player: at most 50000 entries, state and library.db* first; a limit counts only there. music: 400000 entries, nice 19 and the idle I/O class.",
+    "A folder is changed only when nothing in it failed and a look through it found nothing new, so a run may be cut off anywhere; the next one also goes into folders that are the player's.",
+    "A file with more than one name: player changes it when all its names are in the tree, music leaves it."
    ]
   },
   {

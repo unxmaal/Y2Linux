@@ -1,0 +1,16 @@
+{
+ "argv": [
+  "data-owner",
+  "repair",
+  "player",
+  "/data/updates"
+ ],
+ "calls": [],
+ "exit": 2,
+ "stdout": [],
+ "tree": {
+  "added": {},
+  "changed": {},
+  "removed": []
+ }
+}

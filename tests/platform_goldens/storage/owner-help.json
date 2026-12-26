@@ -1,0 +1,23 @@
+{
+ "argv": [
+  "data-owner",
+  "--help"
+ ],
+ "calls": [],
+ "exit": 0,
+ "stdout": [
+  "usage: y2-platform data-owner [-h] {repair} {player,music}",
+  "",
+  "positional arguments:",
+  "  {repair}",
+  "  {player,music}",
+  "",
+  "options:",
+  "  -h, --help      show this help message and exit"
+ ],
+ "tree": {
+  "added": {},
+  "changed": {},
+  "removed": []
+ }
+}
