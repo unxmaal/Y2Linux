@@ -9,10 +9,18 @@ use crate::commands::service::update::JournalState;
 use serde::Serialize;
 use std::io::Read;
 
-fn services(scope: &str) -> Vec<String> {
+/// The app launcher is on images with apps only; a full reset deletes what it installs.
+fn has_launcher(root: &Root, scope: &str) -> bool {
+    scope == "full-user" && root.path("/etc/init.d/S89mogrix-appd").exists()
+}
+
+fn services(root: &Root, scope: &str) -> Vec<String> {
     let mut value = vec!["S90reborn", "S42y2-readiness"];
     if matches!(scope, "network" | "bluetooth-bonds" | "full-user") {
         value.extend(["S41y2-connectivity", "S40bluetoothd"]);
+    }
+    if has_launcher(root, scope) {
+        value.push("S89mogrix-appd");
     }
     value.into_iter().map(str::to_owned).collect()
 }
@@ -43,6 +51,9 @@ pub(super) fn busy(root: &Root, scope: &str) -> Result<Vec<u64>, Failure> {
             "bluetoothd",
             "y2-radiod",
         ]);
+    }
+    if has_launcher(root, scope) {
+        needles.push("mogrix-appd");
     }
     let proc = root.path("/proc");
     // pathlib's glob('[0-9]*/cmdline') in scandir order.
@@ -202,7 +213,7 @@ pub(super) fn plan(root: &Root, scope: Option<&str>) -> Result<Planned, Failure>
     }
     let live = busy(root, scope)?;
     let requirements = Requirements {
-        stop_services: services(scope),
+        stop_services: services(root, scope),
         restart: "owner reboot after completion".into(),
         preserved: [
             "SSH identity",
