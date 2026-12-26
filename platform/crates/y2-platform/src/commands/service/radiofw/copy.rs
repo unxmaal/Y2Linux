@@ -9,9 +9,10 @@ use super::{
 use crate::commands::reports::media::{give_player, open_at, player_folder, stat_at};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::MetadataExt;
+use y2p_core::sys::unlinkat;
 
 const DIRECTORY: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
 const NOTE: &str = "README.txt";
@@ -94,7 +95,7 @@ pub(crate) fn inbox(root: &Root) -> Result<PathBuf> {
     let folder = root.path(if player { INTERNAL_INBOX } else { INBOX });
     let parent = folder.parent().unwrap_or(Path::new("/"));
     let opened = if player {
-        open_at(None, &parent.to_string_lossy(), DIRECTORY, 0)
+        open_folder(root, parent)
             .and_then(|music| player_folder(music.as_fd(), FOLDER))
             .map(|(folder, _)| folder)
     } else {
@@ -115,7 +116,7 @@ fn leave_note(folder: &OwnedFd, player: bool) -> io::Result<()> {
     if stat_at(folder, NOTE).is_ok() {
         return Ok(());
     }
-    let unlink = || y2p_core::sys::unlinkat(folder.as_fd(), c".README.txt.part", 0);
+    let unlink = || unlinkat(folder.as_fd(), c".README.txt.part", 0);
     let _ = unlink();
     let new = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     let mut file = fs::File::from(open_at(Some(folder), NEW, new, 0o666)?);
@@ -183,9 +184,13 @@ pub(super) fn remove(root: &Root, source: &Path, copy: Held) {
 /// After the install the Internal Storage Firmware folder goes away again (only its
 /// note; anything the owner put there stays).
 pub(super) fn tidy(root: &Root) {
-    let folder = root.path(INTERNAL_INBOX);
-    if fs::remove_file(folder.join(NOTE)).is_ok() {
-        let _ = fs::remove_dir(&folder);
+    let path = root.path(INTERNAL_INBOX);
+    let Some(Ok(music)) = path.parent().map(|music| open_folder(root, music)) else {
+        return;
+    };
+    let folder = open_at(Some(&music), FOLDER, DIRECTORY, 0);
+    if folder.is_ok_and(|folder| unlinkat(folder.as_fd(), c"README.txt", 0).is_ok()) {
+        let _ = unlinkat(music.as_fd(), c"Firmware", libc::AT_REMOVEDIR);
     }
 }
 
@@ -232,27 +237,56 @@ pub(super) fn seen(meta: &fs::Metadata) -> (Seen, bool) {
     )
 }
 
-/// A copy of the owner's.
+/// A folder, no part of its path below the root a link: the player's user can put one there.
+fn open_folder(root: &Root, path: &Path) -> io::Result<OwnedFd> {
+    let base = root.path("/");
+    let refused = || io::Error::from(io::ErrorKind::InvalidInput);
+    let below = path.strip_prefix(&base).map_err(|_| refused())?;
+    let mut folder = open_at(None, &base.to_string_lossy(), DIRECTORY, 0)?;
+    for part in below {
+        let part = part.to_str().filter(|p| *p != "..").ok_or_else(refused)?;
+        folder = open_at(Some(&folder), part, DIRECTORY, 0)?;
+    }
+    Ok(folder)
+}
+
+/// A copy of the owner's, opened once: what was looked at is what is read and deleted.
 pub(super) struct Held {
-    path: PathBuf,
+    folder: OwnedFd,
+    file: fs::File,
     meta: fs::Metadata,
 }
 
 impl Held {
-    pub(super) fn open(_root: &Root, path: &Path) -> Option<Held> {
-        let meta = path.symlink_metadata().ok();
-        Some(Held {
-            path: path.to_owned(),
-            meta: meta.filter(|m| m.file_type().is_file())?,
-        })
+    /// None for a link, a pipe or a file with a second name (it may be one of root's).
+    pub(super) fn open(root: &Root, path: &Path) -> Option<Held> {
+        let folder = open_folder(root, path.parent()?).ok()?;
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+        let file = fs::File::from(open_at(Some(&folder), SOURCE, flags, 0).ok()?);
+        let meta = file.metadata().ok()?;
+        (meta.is_file() && meta.nlink() == 1).then_some(Held { folder, file, meta })
     }
 
+    /// `read` gets a path that leads to the open file, whatever has its name by now. None when the
+    /// file changed meanwhile.
     pub(super) fn read<T>(&self, read: impl FnOnce(&Path) -> T) -> Option<T> {
-        Some(read(&self.path))
+        let done = read(Path::new(&format!(
+            "/proc/self/fd/{}",
+            self.file.as_raw_fd()
+        )));
+        let now = self.file.metadata().ok()?;
+        (seen(&now).0 == seen(&self.meta).0).then_some(done)
     }
 
+    /// Another file that has the name by now stays. Closed first: with a deleted file still open
+    /// the card would not become read-only again.
     fn delete(self) {
-        let _ = fs::remove_file(self.path);
+        let same = stat_at(&self.folder, SOURCE)
+            .is_ok_and(|now| (now.dev, now.ino) == (self.meta.dev(), self.meta.ino()));
+        drop(self.file);
+        if same {
+            let _ = unlinkat(self.folder.as_fd(), c"system.img", 0);
+        }
     }
 }
 
