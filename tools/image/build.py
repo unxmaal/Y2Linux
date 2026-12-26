@@ -4,8 +4,8 @@
 The kernel is built first and alone, then everything else, so that no more than 6 jobs run.
 Everything the build is given comes from the commits (contexts.py) or from host folders. The
 commits lock the files of downloads and buildroot-dl by hash, and the Rust archives, which are
-fetched here and checked again inside. Of the locked environment only the hash of its lock files
-is compared: its files are not checked.
+fetched here and checked again inside. The files of the locked environment are compared inside
+with a fresh unpack of the locked archives (helpers/env.py says what is left out).
 """
 import argparse
 import hashlib
@@ -83,7 +83,7 @@ def host_folders(linux, linux_commit, reborn, reborn_commit, cache, rust_cache):
     dist = rust_cache / lock['version']
     rust.fetch(lock, dist)
     return {'downloads': cache / 'downloads', 'dl': cache / 'buildroot-dl', 'env': env,
-            'rust-dist': dist}
+            'apks': cache / 'apks', 'rust-dist': dist}
 
 
 def key_arguments(lastfm, report, label):

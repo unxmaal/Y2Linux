@@ -3,6 +3,7 @@
 # The Y2 system image from committed sources. tools/image/build.py makes the contexts and passes
 # every argument; nothing here asks git, and only the apt step has a network.
 #   locked-env -> linux-source -> kernel-source -> kernel
+#   env-unpack -> env-base -> env-check (compares the env folder) -> output
 #   base -> rust (mounted into platform and reborn-build)
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> keys -> images -> output
@@ -42,6 +43,31 @@ RUN --network=none install -d -o builder -g builder "$WORK"
 FROM scratch AS locked-env
 COPY --from=env / /
 ENV PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+# The same userspace made again from the locked archives, as tools/build/prepare.py makes it.
+# Its files are what the env folder's must be; the folder is what the stages above are given.
+FROM base AS env-unpack
+COPY --parents --from=proj tools/build/prepare.py tools/build/inputs.lock.json \
+    tools/build/connectivity-host.lock.json /project/
+COPY helpers/env.py /usr/local/lib/
+RUN --network=none --mount=type=bind,from=downloads,target=/downloads \
+    --mount=type=bind,from=apks,target=/apks PYTHONPATH=/project \
+    python3 /usr/local/lib/env.py unpack /project/tools/build /downloads /apks /rootfs /packages
+
+FROM scratch AS env-base
+COPY --from=env-unpack /rootfs/ /
+RUN --network=none --mount=type=bind,from=env-unpack,source=/packages,target=/packages <<SH
+set -eu
+repo='--force-non-repository --repositories-file /dev/null'
+/sbin/apk add --no-network $repo /packages/base/*.apk
+/sbin/apk add --no-network $repo /packages/extra/*.apk
+SH
+
+FROM base AS env-check
+COPY helpers/env.py /usr/local/lib/
+RUN --network=none --mount=type=bind,from=env,target=/env \
+    --mount=type=bind,from=env-base,target=/fresh \
+    python3 /usr/local/lib/env.py compare /env /fresh /env-checked
 
 # The kernel. /src, /build and /project are the paths tools/build/run.py gives it.
 FROM locked-env AS linux-source
@@ -371,6 +397,8 @@ COPY --chown=1000:1000 --from=images /out/ $OUT/
 # The old output folder, file for file.
 FROM scratch AS output
 ARG WORK NAME
+# The checks' stamps: without a copy BuildKit would skip their stages.
+COPY --link --from=env-check /env-checked /checks/environment
 COPY --link --from=images /out/ /
 COPY --link --from=kernel /out/ /kernel/
 COPY --link --from=programs /tmp/prog/ /
