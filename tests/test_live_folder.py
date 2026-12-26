@@ -1,5 +1,6 @@
 """The state folder is made at boot, before the player that watches it starts."""
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 import unittest
@@ -16,10 +17,10 @@ MISSING = 'S02y2-data has no /run/y2-live'
 class LiveFolder(unittest.TestCase):
     def test_the_folder_is_made_for_its_group(self):
         lines = [line for line in SCRIPT.read_text().splitlines() if LIVE in line]
-        self.assertEqual(len(lines), 2, MISSING)
+        self.assertEqual(len(lines), 3, MISSING)
         for line in lines:
             # Nothing but these forms is ever run, so the real /run cannot be touched.
-            self.assertRegex(line, r'\A(mkdir -p|chmod [0-7]{3,4}) /run/y2-live\Z')
+            self.assertRegex(line, r'\A(mkdir -p|chgrp 991|chmod [0-7]{3,4}) /run/y2-live\Z')
         for before in (None, 0o700):
             with self.subTest(before=before), tempfile.TemporaryDirectory() as temp:
                 self.assertRegex(temp, r'\A[\w./-]+\Z')
@@ -27,9 +28,15 @@ class LiveFolder(unittest.TestCase):
                 if before is not None:
                     folder.mkdir()
                     folder.chmod(before)
+                log = Path(temp) / 'chgrp.log'
+                fake = Path(temp) / 'chgrp'
+                fake.write_text('#!/bin/sh\necho "$*" >> ' + str(log) + '\n')
+                fake.chmod(0o755)
+                env = dict(os.environ, PATH=temp + os.pathsep + os.environ['PATH'])
                 script = '\n'.join(['set -eu', 'umask 077', *lines]).replace('/run/', temp + '/')
-                subprocess.run(['sh', '-c', script], check=True, timeout=30)
-                self.assertEqual(folder.stat().st_mode & 0o7777, 0o750)
+                subprocess.run(['sh', '-c', script], env=env, check=True, timeout=30)
+                self.assertEqual(log.read_text(), f'991 {folder}\n')
+                self.assertEqual(folder.stat().st_mode & 0o7777, 0o2750)
 
     def test_the_folder_is_made_before_the_player_starts(self):
         files = [path for folder in (INIT, PACKAGE) for path in folder.iterdir() if path.is_file()]
@@ -41,7 +48,8 @@ class LiveFolder(unittest.TestCase):
     def test_the_lines_follow_the_other_folders(self):
         lines = SCRIPT.read_text().splitlines()
         after = lines.index(BEFORE) + 1
-        self.assertEqual(lines[after:after + 2], ['mkdir -p ' + LIVE, 'chmod 750 ' + LIVE], MISSING)
+        made = ['mkdir -p ' + LIVE, 'chgrp 991 ' + LIVE, 'chmod 2750 ' + LIVE]
+        self.assertEqual(lines[after:after + 3], made, MISSING)
 
 
 if __name__ == '__main__':
