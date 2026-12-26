@@ -375,3 +375,51 @@ fn symlink_never_escapes_purge_and_source_reset_refuses_symlink() {
 fn plan_full(root: &Root) -> Result<Value, Failure> {
     plan(root, Some("full-user"))
 }
+
+const LAUNCHER: &str = "/etc/init.d/S89mogrix-appd";
+const STOPPED: [&str; 4] = [
+    "S90reborn",
+    "S42y2-readiness",
+    "S41y2-connectivity",
+    "S40bluetoothd",
+];
+
+#[test]
+fn a_full_reset_names_the_launcher_when_it_is_installed() {
+    let fixture = fixture(&session());
+    let root = &fixture.root;
+    fixture.put(LAUNCHER, "#!/bin/sh\n");
+    let mut expected = STOPPED.to_vec();
+    expected.push("S89mogrix-appd");
+    assert_eq!(plan_full(root).unwrap()["stop_services"], json!(expected));
+    fixture.put("/proc/999/cmdline", "/usr/sbin/mogrix-appd\0");
+    let busy = plan_full(root).unwrap();
+    assert_eq!(text(&busy, "state"), "NeedsQuiescence");
+    assert_eq!(busy["pids"], json!([999]));
+}
+
+#[test]
+fn other_resets_do_not() {
+    let fixture = fixture(&session());
+    let root = &fixture.root;
+    fixture.put(LAUNCHER, "#!/bin/sh\n");
+    fixture.put("/proc/999/cmdline", "/usr/sbin/mogrix-appd\0");
+    for scope in SCOPES.iter().filter(|s| **s != "full-user") {
+        let plan = plan(root, Some(scope)).unwrap();
+        assert_eq!(text(&plan, "state"), "Planned", "{scope}");
+        assert!(
+            !plan["stop_services"].to_string().contains("mogrix"),
+            "{scope}"
+        );
+    }
+}
+
+#[test]
+fn without_a_launcher_the_plan_is_as_before() {
+    let fixture = fixture(&session());
+    let root = &fixture.root;
+    fixture.put("/proc/999/cmdline", "/usr/sbin/mogrix-appd\0");
+    let plan = plan_full(root).unwrap();
+    assert_eq!(text(&plan, "state"), "Planned");
+    assert_eq!(plan["stop_services"], json!(STOPPED));
+}
