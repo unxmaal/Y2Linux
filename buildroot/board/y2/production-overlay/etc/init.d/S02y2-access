@@ -1,0 +1,4 @@
+#!/bin/sh
+[ "$1" = start ] || exit 0
+/usr/libexec/y2/device-access
+exit 0

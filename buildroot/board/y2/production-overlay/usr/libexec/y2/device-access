@@ -1,0 +1,24 @@
+#!/bin/sh
+# Hands the devices and settings the player needs to its groups. Usage: device-access [ROOT]
+# Numbers only, group before mode: no other group gets access in between. The owner stays root.
+root=${1:-}
+
+give() { # group mode path
+    # A pattern without a match stays as its own text; a link is never followed.
+    [ -e "$3" ] && [ ! -L "$3" ] && [ ! -d "$3" ] || return 0
+    chgrp "$1" "$3" && chmod "$2" "$3" ||
+        printf '%s\n' "device-access: failed $3" >> "$root/dev/kmsg"
+}
+
+for path in "$root"/dev/dri/card* "$root"/dev/y2-vdec; do give 28 0660 "$path"; done
+for path in "$root"/dev/dri/renderD*; do give 993 0660 "$path"; done
+# Writable: the motor is driven through its event device.
+for path in "$root"/dev/input/event*; do give 992 0660 "$path"; done
+for path in "$root"/dev/snd/*; do give 29 0660 "$path"; done
+give 991 0620 "$root/dev/y2-workload"
+# The folders under sys are the kernel's links and are gone through.
+for path in "$root"/sys/class/backlight/*/bl_power "$root"/sys/class/backlight/*/brightness \
+    "$root"/sys/bus/i2c/devices/*-0030/y2_hp/hold; do
+    give 991 0664 "$path"
+done
+exit 0
