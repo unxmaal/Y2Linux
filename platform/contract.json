@@ -9901,6 +9901,16 @@
      "path": "/run/y2/usb-transfer.json, umtprd config/gadget configfs",
      "how": "USBService.tick (usb.py:401, other group)",
      "shape": "org.y2linux.usb-transfer/v1"
+    },
+    {
+     "path": "/run/y2/wifi.sock",
+     "how": "unlink stale socket (only if a socket), bind AF_UNIX SOCK_STREAM, group 991, mode 0660; a thread of its own accepts, one more for each connection (service/wifi.rs)",
+     "shape": "unix socket: y2p_contract::wifi, JSON lines"
+    },
+    {
+     "path": "/run/y2/wpa-PID-N",
+     "how": "one datagram socket (mode 0600) for each connection that asks the supplicant, connected to /run/wpa_supplicant/<interface>, or to global for ping; removed at its end, leftovers at the start",
+     "shape": "unix socket"
     }
    ],
    "locks": [
@@ -9975,6 +9985,10 @@
     {
      "what": "ctx.command timeouts: S43y2-time 1, space --cleanup 2, update health-ack 8, boot-stage application_ready 2",
      "seconds": "1/2/8/2"
+    },
+    {
+     "what": "wifi.sock: supplicant's answer to ping and status / to any other command; the next request of a connection; writing an answer; a watch without events looks whether the supplicant's socket is the same",
+     "seconds": "3 / 2; 10; 2; 5"
     }
    ],
    "subprocesses": [

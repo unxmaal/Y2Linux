@@ -114,6 +114,24 @@ for sleep admission, Wi-Fi events).
 
 Most are `LOCK_EX|LOCK_NB` with a named refusal (`*_in_progress`, `busy`); the blocking ones are marked.
 
+## The player's Wi-Fi requests (`/run/y2/wifi.sock`)
+
+The supplicant's own sockets are root's: whoever may write to them can make a root process open files of its
+choice. The player names what it wants (`y2p_contract::wifi::Request`), and `service-daemon` writes the command.
+
+- JSON lines, at most 4,096 bytes for a request, one request after the other; 8 connections (the ninth: `busy`);
+  root and 991 only. A connection without a whole request for 10 s is closed.
+- `{"op": …}` with `ping`, `status`, `scan`, `scan_results`, `list_networks`, `add_network`, `enable_all`,
+  `disconnect`, `save`, `watch`; with `id`: `network_name`, `set_hidden`, `set_open`, `select`, `remove`,
+  `set_name` (and `name`, an array of 1 to 32 bytes) and `set_password` (and `password`, 8 to 63 bytes without
+  control characters).
+- `{"ok":true,"text":…}` has the supplicant's text unchanged. `{"ok":false,"reason":…}`: `invalid_request`,
+  `busy`, `no_interface`, `rejected`, `too_many_networks` (128), and `unavailable` or `timeout`, after which a
+  connection that had reached the supplicant is closed.
+- After `watch` the connection carries only `{"event":…}`. It ends when the client closes it or sends anything,
+  and at most 5 s after the last event when the supplicant's socket is gone or another one.
+- `ping` goes to `/run/wpa_supplicant/global`, also while Wi-Fi is off; everything else to the interface's socket.
+
 ## Callers (who must notice nothing)
 
 - **Reborn** (`client.rs`, one worker thread, fixed argv): `status --reborn --pss` (25 s) + `capabilities` (10 s)

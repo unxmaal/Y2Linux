@@ -4,15 +4,15 @@
 //! USB service and the Wi-Fi power policy, and starts the slow work in its own processes: `media
 //! reconcile` and `media verify` (SD admission, F49), `firmware scan`, and on maintenance passes `space
 //! --cleanup`, the hourly time floor (#53), the daily `update auto-check`, `report work`, `update
-//! health-ack` and `boot-stage application_ready`. A thread of its own answers the player's
-//! requests (requests.rs); the loop does not know of it.
+//! health-ack` and `boot-stage application_ready`. Threads of their own answer the player's
+//! requests (requests.rs) and its Wi-Fi requests (wifi.rs); the loop does not know of them.
 //!
 //! Below a fixture root the loop does not wait and ends after `Y2_DAEMON_TICKS` passes, and the
 //! children are recorded, never started (process.rs; tests/platform_cases/service.py
 //! `daemon_ticks`).
 // SPDX-License-Identifier: GPL-2.0-only
 use super::process::{self, Child, Start};
-use super::{radiofw, requests, update, usb::UsbService};
+use super::{radiofw, requests, update, usb::UsbService, wifi as wifi_requests};
 use crate::commands::connectivity::published::{self, Record};
 use crate::commands::connectivity::{
     observe_wifi::wifi,
@@ -293,6 +293,7 @@ pub fn serve(root: &Root) -> Outcome {
     // Only now: service.lock is held, so an old socket is nobody's.
     if ticks.is_none() {
         requests::start(root, requests::Limits::default());
+        wifi_requests::start(root, wifi_requests::Limits::default());
     }
     let mut result = service.serve(ticks);
     // finally: the USB service stops first; its error replaces the loop's.
