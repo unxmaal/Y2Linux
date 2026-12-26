@@ -12,6 +12,21 @@ chmod 755 /data || note '/data keeps its mode'
     note 'the schema file keeps its mode'
 # The 5% ext4 keeps for root: settings are still saved on a full player.
 mount -o remount,resgid=991 /data || note 'the reserve stays with root'
+# Every user may open the ports from 80 up, for sharing files; the ones below stay root's.
+{ echo 80 >/proc/sys/net/ipv4/ip_unprivileged_port_start; } 2>/dev/null ||
+    note 'port 80 stays with root'
+# The player sees that the radio firmware is there; it cannot list or read it.
+firmware() {
+    for dir in /data/firmware /data/firmware/mt6582; do
+        [ -e "$dir" ] || [ -L "$dir" ] || return 0
+        [ -d "$dir" ] && [ ! -L "$dir" ] && ! grep -qs "^[^ ]* $dir " /proc/mounts || return 1
+        [ "$dir" = /data/firmware ] || for file in "$dir/"*; do
+            [ ! -f "$file" ] || [ -L "$file" ] || chmod 600 "$file" || return 1
+        done
+        chgrp 991 "$dir" && chmod 710 "$dir" || return 1
+    done
+}
+firmware 2>/dev/null || note 'the firmware folders keep their modes'
 for dir in settings apps y2player logs cache ssh/authorized_keys.d ssh/host-keys updates music; do
     mkdir -p "/data/$dir"
 done

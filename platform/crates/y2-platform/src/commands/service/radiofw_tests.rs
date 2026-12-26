@@ -337,7 +337,7 @@ fn owner_copy_is_taken_once_complete_then_deleted_and_radios_start() {
         .collect();
     names.sort();
     assert_eq!(names, firmware.names());
-    assert_eq!(firmware.fixture.mode(TARGET), 0o700);
+    assert_eq!(firmware.fixture.mode(TARGET), 0o710);
     assert!(installed(root, reviewed) && present(root));
     assert_eq!(state(root), json!({"state": "Ready"}));
 }
@@ -630,4 +630,59 @@ fn a_note_or_folder_that_cannot_be_given_is_not_left() {
     let _owners = Owners::answering(|name| (name != "Firmware").then_some(libc::EIO));
     assert!(inbox(&fixture.root).is_err());
     assert!(listed(&fixture.path(INTERNAL_INBOX)).is_empty());
+}
+
+/// The seven files as `install` takes them.
+fn seven(firmware: &Firmware) -> Files {
+    let mut files = firmware.files.clone();
+    files.extend(defaults(&firmware.custom).unwrap());
+    files
+}
+
+#[test]
+fn an_installed_firmware_folder_can_be_passed_through() {
+    use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
+    let parent = "/data/firmware";
+    for before in [None, Some(0o700), Some(0o755)] {
+        let firmware = Firmware::new();
+        let (fixture, root) = (&firmware.fixture, firmware.root());
+        if let Some(mode) = before {
+            fixture.mkdir(TARGET).mkdir(INBOX);
+            for name in [parent, TARGET, INBOX] {
+                let mode = if name == INBOX { 0o700 } else { mode };
+                fs::set_permissions(fixture.path(name), fs::Permissions::from_mode(mode)).unwrap();
+            }
+        }
+        install(root, &firmware.reviewed, seven(&firmware)).unwrap();
+        // Root alone (outside a user namespace without 991) can give a folder to group 991.
+        fixture.mkdir("/probe");
+        let may = chown(fixture.path("/probe"), None, Some(991)).is_ok();
+        if !may {
+            eprintln!("cannot give a folder to group 991: the group is not checked");
+        }
+        for name in [parent, TARGET] {
+            assert_eq!(fixture.mode(name), 0o710, "{name}, {before:?} before");
+            let gid = fs::metadata(fixture.path(name)).unwrap().gid();
+            assert!(!may || gid == 991, "{name} has group {gid}");
+        }
+        for name in firmware.names() {
+            let meta = fs::metadata(fixture.path(TARGET).join(&name)).unwrap();
+            assert_eq!(meta.mode() & 0o7777, 0o600, "{name}");
+            assert_ne!(meta.gid(), 991, "{name}");
+        }
+        assert!(before.is_none() || fixture.mode(INBOX) == 0o700);
+    }
+}
+
+#[test]
+fn a_link_in_place_of_the_firmware_folder_keeps_its_targets_mode() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let firmware = Firmware::new();
+    let (fixture, root) = (&firmware.fixture, firmware.root());
+    fixture.mkdir("/outside");
+    let outside = fixture.path("/outside");
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o750)).unwrap();
+    symlink(&outside, fixture.path("/data/firmware")).unwrap();
+    install(root, &firmware.reviewed, seven(&firmware)).unwrap();
+    assert_eq!(fixture.mode("/outside"), 0o750);
 }

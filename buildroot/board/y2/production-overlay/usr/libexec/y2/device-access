@@ -21,4 +21,8 @@ for path in "$root"/sys/class/backlight/*/bl_power "$root"/sys/class/backlight/*
     "$root"/sys/bus/i2c/devices/*-0030/y2_hp/hold; do
     give 991 0664 "$path"
 done
+# Not seek: the player finds stations with scan.
+fm=$root/sys/devices/platform/18070000.connectivity/fm
+for name in power frequency scan; do give 991 0660 "$fm/$name"; done
+for name in signal state; do give 991 0440 "$fm/$name"; done
 exit 0
