@@ -2,6 +2,7 @@
 instead of a stale lit framebuffer (#49), a new budget on an SD card change and a
 power-off on battery, and an error report saved where USB reaches it. The script
 runs for real against a fake file tree."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -23,7 +24,7 @@ class Supervise(unittest.TestCase):
         self.root = Path(self.temp.name)
         for directory in ('data/reborn/logs', 'data/updates', 'run/reborn', 'run/y2', 'usr/bin', 'usr/sbin',
                           'usr/libexec', 'sys/block', 'sys/class/backlight/y2-backlight',
-                          'sys/class/power_supply/BAT0'):
+                          'sys/class/power_supply/BAT0', 'stand'):
             (self.root / directory).mkdir(parents=True)
         self.put('sys/class/power_supply/BAT0/status', 'Discharging\n')
         self.put('sys/class/backlight/y2-backlight/bl_power', '0\n')
@@ -37,11 +38,14 @@ class Supervise(unittest.TestCase):
                   '[ "$1" = report ] || exit 0\n'
                   '[ "$4" = "$(cat %s)" ] && echo \'{"saved": true}\' || echo \'{"reason": "not_mounted", "saved": false}\'\n'
                   % (self.root / 'platform.log', self.root / 'saves-on'))
+        self.tool('stand/killall', 'echo "$*" >> %s\n' % (self.root / 'killall.log'))
         text = SUPERVISE.read_text()
         for path in ('/data', '/run', '/usr/bin/reborn', '/usr/libexec/reborn-splash', '/usr/sbin/y2-platform',
-                     '/sys/block', '/sys/class'):
+                     '/usr/libexec/y2-recovery-ui', '/sys/block', '/sys/class'):
             text = text.replace(path, str(self.root) + path)
         text = text.replace('sleep $((attempt * 2))', 'sleep 0').replace('nap 5', 'nap 0.05')
+        # BusyBox sh runs its own killall whatever PATH says, so the name is rewritten too.
+        text = text.replace('killall', str(self.root / 'stand/killall'))
         self.script = self.root / 'supervise'
         self.script.write_text(text.replace('-eq 600', '-eq 40'))
         self.process = None
@@ -77,7 +81,9 @@ class Supervise(unittest.TestCase):
         return [line for line in self.lines('platform.log') if line.startswith('report')]
 
     def start(self):
-        self.process = subprocess.Popen(SH + [str(self.script)], start_new_session=True)
+        path = '%s:%s' % (self.root / 'stand', os.environ['PATH'])
+        self.process = subprocess.Popen(SH + [str(self.script)], start_new_session=True,
+                                        env=dict(os.environ, PATH=path))
 
     def wait(self, predicate, seconds=10):
         end = time.monotonic() + seconds
@@ -147,6 +153,191 @@ class Supervise(unittest.TestCase):
         self.process.send_signal(signal.SIGTERM)         # S90reborn stop signals the supervisor only
         self.assertEqual(self.process.wait(timeout=3), 0)
         self.wait(lambda: self.lines('splash.log') == ['start --failed', 'stop'], seconds=3)
+
+    def begin(self):
+        self.start()
+        # Each started script, also one that a failed subtest left behind.
+        self.addCleanup(self.end, self.process)
+
+    def end(self, process):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=5)
+
+    def stay(self):
+        # The screen is not given up while a test reads it.
+        self.script.write_text(self.script.read_text().replace('-eq 40', '-eq 100000'))
+
+    def text_screen(self, then='while :; do sleep 0.02; done'):
+        # Lights the panel and leaves it lit when stopped, as y2-recovery-ui does.
+        log = self.root / 'ui.log'
+        self.tool('usr/libexec/y2-recovery-ui',
+                  'trap \'echo stop >> %s; exit 0\' TERM\necho 0 > %s\n'
+                  'echo "start $(head -n 1 %s 2>/dev/null)" >> %s\n%s\n'
+                  % (log, self.root / 'sys/class/backlight/y2-backlight/bl_power',
+                     self.root / 'killall.log', log, then))
+
+    def reborn_says(self, *records, end='exit 101'):
+        self.put('says', ''.join(record + '\n' for record in records))
+        self.tool('usr/bin/reborn', 'echo run >> %s\ncat %s >&2\n%s\n'
+                  % (self.root / 'reborn.log', self.root / 'says', end))
+
+    def fatal(self, message, reason='screen'):
+        record = {'event': 'fatal', 'level': 'ERROR', 'message': message}
+        if reason:
+            record['reason'] = reason
+        record['subsystem'] = 'startup'
+        return json.dumps(record, separators=(',', ':'))
+
+    def screen(self):
+        path = self.root / 'run/y2/recovery-screen'
+        end = time.monotonic() + 10
+        while not path.exists():
+            if time.monotonic() > end:
+                self.fail('/run/y2/recovery-screen is not written')
+            time.sleep(.02)
+        return path.read_text().splitlines()
+
+    def saved_screen(self):
+        self.screen()
+        self.wait(lambda: self.screen()[4] != 'Saving a report...')
+        return self.screen()
+
+    def stop(self):
+        self.process.send_signal(signal.SIGTERM)
+        self.assertEqual(self.process.wait(timeout=3), 0)
+
+    def shown(self, **says):
+        self.reborn_says(*says.pop('records'), **says)
+        self.begin()
+        lines = self.saved_screen()
+        self.stop()
+        return lines
+
+    def test_the_screen_names_the_reason(self):
+        self.text_screen()
+        self.stay()
+        for reason, words in (('screen', 'The screen did not open.'),
+                              ('audio', 'The app stopped by itself.'),
+                              (None, 'The app stopped by itself.')):
+            with self.subTest(reason=reason):
+                records = ['{"event":"boot"}', self.fatal('no panel', reason)]
+                self.assertEqual(self.shown(records=records),
+                                 ["Couldn't Start", words, '(no panel)', 'Tried 5 times.',
+                                  'Report: Internal Storage', 'Connect to a computer.'])
+
+    def test_an_unknown_end_names_the_signal_or_status(self):
+        self.text_screen()
+        self.stay()
+        for end, error in (('exit 101', '(exit 101)'),
+                           ('ulimit -c 0; kill -SEGV $$', '(signal 11)')):
+            with self.subTest(end=end):
+                # Only the last line counts.
+                records = [self.fatal('old'), 'thread main panicked']
+                self.assertEqual(self.shown(records=records, end=end)[1:3],
+                                 ['The app stopped by itself.', error])
+
+    def test_a_quote_in_the_error_is_shown(self):
+        self.text_screen()
+        self.stay()
+        message = 'x "q" \\ y \\"z"\\\\ \\n'
+        self.assertEqual(self.shown(records=[self.fatal(message)])[2], '(%s)' % message)
+
+    def test_the_screen_says_where_the_report_is(self):
+        self.text_screen()
+        self.stay()
+        for saves, line in (('internal', 'Report: Internal Storage'), ('sd', 'Report: SD card'),
+                            ('nowhere', 'No report could be saved.')):
+            with self.subTest(saves=saves):
+                (self.root / 'run/reborn/report-saved').unlink(missing_ok=True)
+                self.put('saves-on', saves + '\n')
+                self.assertEqual(self.shown(records=[])[4], line)
+        # While it is saved, then again later in the same boot.
+        (self.root / 'run/reborn/report-saved').unlink()
+        self.tool('usr/sbin/y2-platform', 'echo "$*" >> %s\n'
+                  'while [ ! -e %s ]; do sleep 0.02; done\necho \'{"saved": true}\'\n'
+                  % (self.root / 'platform.log', self.root / 'go'))
+        self.begin()
+        self.assertEqual(self.screen()[4], 'Saving a report...')
+        (self.root / 'sys/block/mmcblk1').mkdir()       # a new budget while still saving
+        self.wait(lambda: len(self.lines('reborn.log')) >= 10)
+        self.wait(lambda: self.lines('ui.log')[-1] == 'start reborn-splash')
+        self.wait(lambda: len([l for l in self.lines('ui.log') if l != 'stop']) >= 5)
+        self.assertEqual(self.screen()[4], 'Saving a report...')
+        self.put('go', '')
+        self.assertEqual(self.saved_screen()[4], 'Report: Internal Storage')
+        self.stop()
+        self.begin()
+        self.assertEqual(self.screen()[4], 'Report: Internal Storage')
+
+    def test_no_line_is_wider_than_the_screen(self):
+        self.text_screen()
+        self.stay()
+        self.put('saves-on', 'nowhere\n')
+        lines = self.shown(records=[self.fatal('failed to open /dev/dri/card0: ' * 4)])
+        self.assertEqual(len(lines), 6)
+        self.assertEqual(lines[2], '(failed to open /dev/dri/ca)')
+        self.assertEqual([line for line in lines if len(line) > 28], [])
+
+    def test_without_the_text_screen_the_old_one_shows(self):
+        self.stay()
+        for name, then in (('missing', None), ('ends', 'sleep 0.3; exit 1')):
+            with self.subTest(name):
+                (self.root / 'splash.log').unlink(missing_ok=True)
+                if then:
+                    self.text_screen(then)
+                self.begin()
+                self.screen()
+                self.wait(lambda: self.lines('splash.log') == ['start --failed'])
+                time.sleep(.3)
+                self.assertEqual(self.lines('splash.log'), ['start --failed'])
+                self.stop()
+        self.assertEqual(len(self.lines('ui.log')), 1)
+
+    def test_the_boot_screen_goes_first(self):
+        self.stay()
+        self.tool('usr/libexec/reborn-splash', 'echo "start $(head -n 1 %s)" >> %s\n'
+                  'while :; do sleep 0.02; done\n'
+                  % (self.root / 'killall.log', self.root / 'splash.log'))
+        self.begin()
+        self.screen()
+        self.wait(lambda: self.lines('splash.log') == ['start reborn-splash'])
+        self.stop()
+        (self.root / 'killall.log').unlink()
+        self.text_screen()
+        self.begin()
+        self.screen()
+        self.wait(lambda: self.lines('ui.log') == ['start reborn-splash'])
+
+    def test_a_card_change_while_the_screen_starts_counts(self):
+        self.stay()
+        self.text_screen()
+        self.tool('stand/killall', 'mkdir %s\n' % (self.root / 'sys/block/mmcblk1'))
+        self.begin()
+        self.wait(lambda: len(self.lines('reborn.log')) == 10)
+
+    def test_the_light_goes_out_with_the_text_screen(self):
+        light = 'sys/class/backlight/y2-backlight/bl_power'
+        self.text_screen()
+        self.stay()
+        for end in ('card', 'stop'):
+            with self.subTest(end):
+                (self.root / 'ui.log').unlink(missing_ok=True)
+                self.reborn_exit(101)
+                self.begin()
+                self.screen()
+                self.wait(lambda: len(self.lines('ui.log')) == 1)
+                self.assertEqual(self.lines(light), ['0'])
+                if end == 'card':
+                    self.reborn_exit(0)      # nothing after the screen touches the light
+                    (self.root / 'sys/block/mmcblk1').mkdir()
+                    self.assertEqual(self.process.wait(timeout=10), 0)
+                else:
+                    self.stop()
+                self.assertEqual(self.lines(light), ['4'])
+                self.assertFalse((self.root / 'run/y2/recovery-screen').exists())
 
 
 if __name__ == '__main__':
