@@ -150,7 +150,7 @@ fn every_user_can_read_the_file_etc_resolv_conf_points_to() {
             assert_eq!(mode(folder) & 0o777, 0o755, "{folder}");
         }
     }
-    assert_eq!(mode("/run/y2") & 0o777, 0o700);
+    assert_eq!(mode("/run/y2") & 0o777, 0o710);
 }
 
 #[test]
