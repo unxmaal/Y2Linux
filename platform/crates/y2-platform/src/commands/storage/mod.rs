@@ -1,5 +1,6 @@
-//! The storage commands: `media` (the SD card), `internal-media` (Y2Media) and `space` (Y2DATA's
-//! budget), each printing its record as sorted JSON with its own exit-code rule.
+//! The storage commands: `media` (the SD card), `internal-media` (Y2Media), `space` (Y2DATA's
+//! budget) and `data-owner` (the player's files and the music to the player's user), each printing
+//! its record as sorted JSON with its own exit-code rule.
 //! `/usr/sbin/y2-media` is the overlay's shell wrapper (`exec y2-platform media "$@"`).
 //!
 //! `route` receives the canonical form of the parsed command line (cli.rs): the positional action,
@@ -9,6 +10,7 @@
 pub(crate) mod internal;
 pub(crate) mod media;
 pub(crate) mod observe;
+mod owner;
 pub(crate) mod records;
 mod space;
 pub(crate) use space::policy as space_policy;
@@ -161,6 +163,13 @@ pub fn route(args: &[&str]) -> Option<Command> {
             Some(Box::new(move |root| {
                 Reply::sorted(&space::policy(root, cleanup)?, 0)
             }))
+        }
+        "data-owner" => {
+            let ["repair", tree] = rest else {
+                return None;
+            };
+            let tree = owner::Tree::named(tree)?;
+            Some(Box::new(move |root| owner::run(root, tree)))
         }
         _ => None,
     }

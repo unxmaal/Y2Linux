@@ -14,7 +14,7 @@ SHUTDOWN = '/run/y2/shutdown.json'
 METADATA = '/sys/firmware/y2_boot/metadata'
 REBORN_PID = 4242
 # A Reborn process as process_identity reads it (/usr/bin/reborn links to this exe: fixture()).
-REBORN = {'/run/reborn/process.pid': '%d\n' % REBORN_PID, '/proc/%d/exe' % REBORN_PID: '',
+REBORN = {'/run/y2/player/process.pid': '%d\n' % REBORN_PID, '/proc/%d/exe' % REBORN_PID: '',
           '/proc/%d/stat' % REBORN_PID: '%d (reborn) S 1 %d %d 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 3 0 4242 1000 50\n'
           % (REBORN_PID, REBORN_PID, REBORN_PID)}
 

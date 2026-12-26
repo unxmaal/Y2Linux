@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -14,6 +15,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPERVISE = ROOT / 'buildroot/package/reborn/reborn-supervise'
+S90 = ROOT / 'buildroot/package/reborn/S90reborn'
 SH = shutil.which('busybox') and ['busybox', 'sh'] or ['sh']
 
 
@@ -22,7 +24,7 @@ class Supervise(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='rs-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for directory in ('data/reborn/logs', 'data/updates', 'run/reborn', 'run/y2', 'usr/bin', 'usr/sbin',
+        for directory in ('data/reborn/logs', 'data/logs', 'data/updates', 'run/reborn', 'run/y2', 'usr/bin', 'usr/sbin',
                           'usr/libexec', 'sys/block', 'sys/class/backlight/y2-backlight',
                           'sys/class/power_supply/BAT0', 'stand'):
             (self.root / directory).mkdir(parents=True)
@@ -107,7 +109,7 @@ class Supervise(unittest.TestCase):
         self.wait(lambda: self.lines('splash.log') == ['start --failed'])
         self.assertEqual(len(self.lines('reborn.log')), 5)
         self.assertEqual(self.lines('sys/class/backlight/y2-backlight/bl_power'), ['4'])
-        self.assertIn('restart_budget_exhausted', self.lines('data/reborn/logs/supervisor-last.json')[0])
+        self.assertIn('restart_budget_exhausted', self.lines('data/logs/player/supervisor-last.json')[0])
         (self.root / 'sys/block/mmcblk1').mkdir()               # the user inserts or removes the card
         self.wait(lambda: len(self.lines('splash.log')) == 3)
         self.assertEqual(self.lines('splash.log'), ['start --failed', 'stop', 'start --failed'])
@@ -123,7 +125,7 @@ class Supervise(unittest.TestCase):
         self.start()
         self.wait(lambda: self.shutdowns() == ['shutdown poweroff --reason service'])
         self.assertEqual(self.lines('splash.log'), ['start --failed', 'stop'])
-        self.assertIn('poweroff', self.lines('data/reborn/logs/supervisor-last.json')[0])
+        self.assertIn('poweroff', self.lines('data/logs/player/supervisor-last.json')[0])
 
     def test_on_the_charger_only_the_light_goes_out(self):
         self.put('sys/class/power_supply/BAT0/status', 'Charging\n')
@@ -252,11 +254,11 @@ class Supervise(unittest.TestCase):
         for saves, line in (('internal', 'Report: Internal Storage'), ('sd', 'Report: SD card'),
                             ('nowhere', 'No report could be saved.')):
             with self.subTest(saves=saves):
-                (self.root / 'run/reborn/report-saved').unlink(missing_ok=True)
+                (self.root / 'run/y2/player/report-saved').unlink(missing_ok=True)
                 self.put('saves-on', saves + '\n')
                 self.assertEqual(self.shown(records=[])[-2], line)
         # While it is saved, then again later in the same boot.
-        (self.root / 'run/reborn/report-saved').unlink()
+        (self.root / 'run/y2/player/report-saved').unlink()
         self.tool('usr/sbin/y2-platform', 'echo "$*" >> %s\n'
                   'while [ ! -e %s ]; do sleep 0.02; done\necho \'{"saved": true}\'\n'
                   % (self.root / 'platform.log', self.root / 'go'))
@@ -330,7 +332,8 @@ class Supervise(unittest.TestCase):
     def test_a_stop_before_the_screen_starts_leaves_no_text(self):
         self.text_screen()
         self.stay()
-        self.put('run/reborn/report-saved', 'internal\n')
+        (self.root / 'run/y2/player').mkdir()
+        self.put('run/y2/player/report-saved', 'internal\n')
         path = self.root / 'run/y2/recovery-screen'
         self.begin()
         end = time.monotonic() + 10
@@ -359,6 +362,350 @@ class Supervise(unittest.TestCase):
                     self.stop()
                 self.assertEqual(self.lines(light), ['4'])
                 self.assertFalse((self.root / 'run/y2/recovery-screen').exists())
+
+    # ---- where root writes ----------------------------------------------------------------------------
+
+    def told(self, end='exit 101'):
+        """Reborn says one fatal line and notes the pid it is, the log it got and what is in it before."""
+        self.put('says', self.fatal('no panel') + '\n')
+        self.tool('usr/bin/reborn', 'echo "$$ $(readlink /proc/$$/fd/2)" >> %s\ncat %s >&2\n%s\n'
+                  % (self.root / 'reborn.log', self.root / 'says', end))
+
+    def logs(self):
+        """The error output of each start, below the root."""
+        return [line.split(' ', 1)[1].replace(str(self.root.resolve()) + '/', '') for line in self.lines('reborn.log')]
+
+    def exhausted(self):
+        self.text_screen()
+        self.stay()
+        self.begin()
+        return self.saved_screen()
+
+    def outside(self):
+        """Every path under the player's own folders."""
+        return [str(p) for name in ('data/reborn', 'run/reborn') for p in (self.root / name).rglob('*')]
+
+    def test_root_writes_only_into_its_own_folders(self):
+        before = self.outside()
+        self.told()
+        self.assertEqual(self.exhausted()[2], '(no panel)')
+        run, logs = self.root / 'run/y2/player', self.root / 'data/logs/player'
+        self.assertEqual(self.logs(), ['data/logs/player/startup-last.jsonl'] * 5)
+        self.assertEqual((logs / 'startup-last.jsonl').read_text(), self.fatal('no panel') + '\n')
+        self.assertIn('restart_budget_exhausted', (logs / 'supervisor-last.json').read_text())
+        self.assertEqual((run / 'process.pid').read_text().strip(), self.lines('reborn.log')[-1].split()[0])
+        self.assertEqual((run / 'report-saved').read_text(), 'internal\n')
+        for path, mode in ((run, 0o700), (logs, 0o700), (logs / 'startup-last.jsonl', 0o600),
+                           (run / 'process.pid', 0o600)):
+            self.assertEqual(path.stat().st_mode & 0o7777, mode, path)
+        self.assertEqual(self.outside(), before)
+        self.put('run/y2/player/supervisor.pid', '1\n')
+        self.stop()
+        self.assertEqual([p.name for p in run.iterdir()], ['report-saved'])
+
+    def test_the_folders_are_made_again_before_every_attempt(self):
+        self.told()
+        # Each attempt takes both folders away, as an update or a reset may.
+        self.tool('usr/bin/reborn', self.root.joinpath('usr/bin/reborn').read_text().split('\n', 1)[1]
+                  .replace('exit 101', 'sleep 0.1\nrm -r %s %s\nexit 101'
+                           % (self.root / 'data/logs', self.root / 'run/y2/player')))
+        self.exhausted()
+        self.assertEqual(self.logs(), ['data/logs/player/startup-last.jsonl'] * 5)
+        self.assertIn('restart_budget_exhausted', self.lines('data/logs/player/supervisor-last.json')[0])
+        self.assertEqual(self.lines('run/y2/player/report-saved'), ['internal'])
+
+    def test_the_player_starts_when_its_log_cannot_be_opened(self):
+        logs = self.root / 'data/logs'
+        player = logs / 'player'
+
+        def blocked():
+            (player / 'startup-last.jsonl' / 'x').mkdir(parents=True)
+            (player / 'supervisor-last.json' / 'x').mkdir(parents=True)
+        for name, make in (('no logs folder can be made', lambda: logs.write_text('keep')),
+                           ('no player folder can be made', lambda: (logs.mkdir(), player.write_text('keep'))),
+                           ('the logs are folders', blocked)):
+            with self.subTest(name):
+                shutil.rmtree(logs) if logs.is_dir() else logs.unlink()
+                (self.root / 'reborn.log').unlink(missing_ok=True)
+                make()
+                self.told()
+                self.assertEqual(self.exhausted()[2], '(exit 101)')
+                self.assertEqual(self.logs(), ['/dev/null'] * 5)
+                for path in (logs, player):
+                    if path.is_file():
+                        self.assertEqual(path.read_text(), 'keep')
+                self.stop()
+
+    def test_the_screen_and_report_come_without_the_run_folder(self):
+        self.put('run/y2/player', 'keep')
+        self.told()
+        self.exhausted()
+        self.assertEqual(self.logs(), ['data/logs/player/startup-last.jsonl'] * 5)
+        self.assertEqual(self.reports()[0], 'report save --to internal --topic crash')
+        self.assertEqual((self.root / 'run/y2/player').read_text(), 'keep')
+
+    @unittest.skipUnless(shutil.which('unshare') and
+                         subprocess.run(['unshare', '-rm', 'true'], capture_output=True).returncode == 0,
+                         'no user namespace to mount in (unshare -rm)')
+    def test_the_player_starts_on_a_full_or_read_only_or_late_data(self):
+        self.text_screen()
+        self.stay()
+        data = self.root / 'data'
+        self.put('old', self.fatal('old') + '\n')
+        fill = 'mkdir -p %s/logs/player; cp %s/old %s/logs/player/startup-last.jsonl; ' % (data, self.root, data)
+        written = 'data/logs/player/startup-last.jsonl'
+        for name, mount, logs in (
+                ('full, no folder', 'mount -t tmpfs -o nr_inodes=2 t %s; mkdir %s/logs' % (data, data), '/dev/null'),
+                ('full, with the folder', 'mount -t tmpfs -o size=8k t %s; %s'
+                 'cat /dev/zero > %s/fill 2>/dev/null || :' % (data, fill, data), written),
+                ('read-only, no folder',
+                 'mount -t tmpfs t %s; mkdir %s/logs; mount -o remount,bind,ro %s' % ((data,) * 3), '/dev/null'),
+                ('read-only, with the folder',
+                 'mount -t tmpfs t %s; %smount -o remount,bind,ro %s' % (data, fill, data), '/dev/null'),
+                ('late', '', None)):
+            with self.subTest(name):
+                (self.root / 'reborn.log').unlink(missing_ok=True)
+                self.told(end='[ -e %s/late ] || { mount -t tmpfs t %s; : > %s/late; }\nexit 101' % ((data,) * 3)
+                          if name == 'late' else 'exit 101')
+                path = '%s:%s' % (self.root / 'stand', os.environ['PATH'])
+                self.process = subprocess.Popen(
+                    ['unshare', '-rm', 'sh', '-ec', mount + '\nexec "$@"', 'sh', *SH, str(self.script)],
+                    start_new_session=True, env=dict(os.environ, PATH=path))
+                self.addCleanup(self.end, self.process)
+                shown = self.saved_screen()
+                self.assertEqual(self.logs(), [logs or written] * 5)
+                if logs == '/dev/null':         # an earlier start's log says nothing about this one
+                    self.assertEqual(shown[2], '(exit 101)')
+                self.stop()
+
+    def test_no_link_or_file_in_the_way_is_followed_or_emptied(self):
+        victim = self.root / 'victim'
+        folder = self.root / 'victims'
+        names = ('data/logs/player/startup-last.jsonl', 'data/logs/player/supervisor-last.json',
+                 'run/y2/player/process.pid', 'run/y2/player/report-saved')
+
+        def start():
+            (self.root / 'reborn.log').unlink(missing_ok=True)
+            self.told()
+            self.exhausted()
+            self.stop()
+            self.assertEqual(len(self.lines('reborn.log')), 5)
+            self.assertEqual(victim.read_text(), 'keep')
+        victim.write_text('keep')
+        for link in (Path.symlink_to, Path.hardlink_to):
+            for name in names:
+                path = self.root / name
+                path.parent.mkdir(exist_ok=True)
+                path.unlink(missing_ok=True)
+                if name != names[3]:            # one that is there means: saved in this boot
+                    link(path, victim)
+            start()
+            for name in names[:2]:
+                info = (self.root / name).lstat()
+                self.assertTrue(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, name)
+        # Reading a pipe of that name would hang the start.
+        (self.root / names[0]).unlink()
+        os.mkfifo(self.root / names[0])
+        start()
+        folder.mkdir()
+        for name in names:
+            (folder / name.rsplit('/', 1)[1]).write_text('keep')
+        for parent in ('data/logs/player', 'data/logs', 'run/y2/player'):
+            with self.subTest(parent):
+                path = self.root / parent
+                shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
+                path.symlink_to(folder)
+                start()
+                self.assertEqual({p.name: p.read_text() for p in folder.iterdir()},
+                                 {name.rsplit('/', 1)[1]: 'keep' for name in names})
+                path.unlink()
+
+    def test_a_dangling_link_is_no_saved_report(self):
+        (self.root / 'run/y2/player').mkdir()
+        (self.root / 'run/y2/player/report-saved').symlink_to(self.root / 'made')
+        self.assertEqual(self.exhausted()[-2], 'Report: Internal Storage')
+        self.assertFalse((self.root / 'made').exists())
+        self.assertFalse((self.root / 'run/y2/player/report-saved').is_symlink())
+
+    def test_an_old_log_is_not_the_reason_when_none_is_written(self):
+        player = self.root / 'data/logs/player'
+        (player / 'startup-last.jsonl').mkdir(parents=True)
+        (player / 'startup-last.jsonl/x').write_text('')
+        self.put('data/reborn/logs/startup-last.jsonl', self.fatal('old') + '\n')
+        self.told()
+        self.assertEqual(self.exhausted()[1:3], ['The app stopped 5 times.', '(exit 101)'])
+
+    # ---- a refused start: the player's files are not its own ------------------------------------------
+
+    def refuse(self, repair='exit 0'):
+        """S90reborn's mark is there; `repair` is what data-owner does."""
+        self.text_screen()
+        self.stay()
+        (self.root / 'run/y2/player').mkdir(exist_ok=True)
+        self.put('run/y2/player/start-refused', '')
+        self.repairs(repair)
+
+    def repairs(self, then):
+        path = self.root / 'usr/sbin/y2-platform'
+        if not (self.root / 'platform').exists():
+            shutil.copy(path, self.root / 'platform')
+        self.tool('usr/sbin/y2-platform', '[ "$1" = data-owner ] || exec %s "$@"\necho "$*" >> %s\n%s\n'
+                  % (self.root / 'platform', self.root / 'reborn.log', then))
+
+    def change_card(self):
+        path = self.root / 'sys/block/mmcblk1'
+        path.rmdir() if path.exists() else path.mkdir()
+
+    REFUSED = ["Couldn't Start", 'Settings not ready.', 'Nothing was deleted.',
+               'Report: Internal Storage', 'Connect to a computer.']
+    REPAIR = 'data-owner repair player'
+
+    def test_a_refused_start_shows_the_failure_screen_and_starts_no_player(self):
+        self.refuse()
+        self.begin()
+        self.assertEqual(self.saved_screen(), self.REFUSED)
+        self.assertLessEqual(max(map(len, self.REFUSED)), 28)
+        self.assertEqual(self.lines('reborn.log'), [])
+        self.assertEqual(self.lines('killall.log'), ['reborn-splash'])
+        self.assertEqual(self.lines('data/logs/player/supervisor-last.json'), ['{"event":"start_refused"}'])
+        self.assertIsNone(self.process.poll())
+        self.stop()
+        # On battery the player still goes off after the wait.
+        self.script.write_text(self.script.read_text().replace('-eq 100000', '-eq 40'))
+        self.begin()
+        self.wait(lambda: self.shutdowns() == ['shutdown poweroff --reason service'])
+        self.assertEqual(self.lines('reborn.log'), [])
+
+    def test_a_card_change_after_a_refusal_repairs_first_and_then_starts(self):
+        self.refuse()
+        self.begin()
+        self.assertEqual(self.saved_screen(), self.REFUSED)
+        self.reborn_exit(0)
+        self.change_card()
+        self.assertEqual(self.process.wait(timeout=10), 0)
+        self.assertEqual(self.lines('reborn.log'), [self.REPAIR, 'run'])
+        self.assertFalse((self.root / 'run/y2/player/start-refused').exists())
+        # Once the files are right, the player's own failure is named and nothing is repaired again.
+        self.refuse()
+        self.reborn_exit(101)
+        self.begin()
+        self.assertEqual(self.saved_screen(), self.REFUSED)
+        self.change_card()
+        self.wait(lambda: 'The app stopped 5 times.' in self.screen())
+        self.change_card()
+        self.wait(lambda: len(self.lines('reborn.log')) >= 13)
+        self.assertEqual(self.lines('reborn.log'), [self.REPAIR, 'run'] * 2 + ['run'] * 9)
+
+    def test_a_card_change_after_a_refusal_and_a_failed_repair_draws_the_screen_again(self):
+        self.refuse('exit 1')
+        self.begin()
+        self.assertEqual(self.saved_screen(), self.REFUSED)
+        for changes in (1, 2):
+            self.change_card()
+            self.wait(lambda: len(self.lines('ui.log')) == 1 + 2 * changes)
+            time.sleep(.3)
+            self.assertEqual(self.lines('ui.log'), ['start reborn-splash', 'stop'] * changes + ['start reborn-splash'])
+            self.assertEqual(self.saved_screen(), self.REFUSED)
+            self.assertEqual(self.lines('reborn.log'), [self.REPAIR] * changes)
+            self.assertTrue((self.root / 'run/y2/player/start-refused').exists())
+            self.assertIsNone(self.process.poll())
+        self.repairs('exit 0')
+        self.change_card()
+        self.wait(lambda: 'run' in self.lines('reborn.log'))
+
+    def test_a_repair_that_hangs_ends_with_the_screen_or_a_stop(self):
+        self.refuse("trap '' TERM\necho $$ > %s\nwhile :; do sleep 0.1; done" % (self.root / 'hangs'))
+        text = self.script.read_text()
+        for end in ('screen', 'stop'):
+            with self.subTest(end):
+                (self.root / 'hangs').unlink(missing_ok=True)
+                self.script.write_text(text.replace('-lt 25', '-lt 1') if end == 'screen' else text)
+                (self.root / 'ui.log').unlink(missing_ok=True)
+                self.begin()
+                self.saved_screen()
+                self.wait(lambda: len(self.lines('ui.log')) == 1)
+                self.change_card()
+                self.wait(lambda: self.lines('hangs'))
+                if end == 'screen':
+                    self.wait(lambda: len(self.lines('ui.log')) == 3, 5)
+                    self.assertEqual(self.screen(), self.REFUSED)
+                    self.assertIsNone(self.process.poll())
+                    self.stop()
+                else:
+                    self.process.send_signal(signal.SIGTERM)
+                    self.assertEqual(self.process.wait(timeout=4), 0)
+                self.wait(lambda: not Path('/proc', self.lines('hangs')[0]).exists())
+        self.assertNotIn('run', self.lines('reborn.log'))
+
+    def test_an_old_player_that_still_runs_holds_the_repair_back(self):
+        self.refuse()
+        old = self.root / 'usr/bin/reborn'
+        shutil.copy(os.path.realpath('/bin/sh'), old)
+        player = subprocess.Popen([str(old), '-c', 'read line'], stdin=subprocess.PIPE)
+        self.addCleanup(player.communicate)
+        self.begin()
+        self.saved_screen()
+        self.wait(lambda: len(self.lines('ui.log')) == 1)
+        self.change_card()
+        self.wait(lambda: len(self.lines('ui.log')) == 3)
+        self.assertEqual(self.lines('reborn.log'), [])
+        player.communicate()
+        old.unlink()
+        self.reborn_exit(0)
+        self.change_card()
+        self.assertEqual(self.process.wait(timeout=10), 0)
+        self.assertEqual(self.lines('reborn.log'), [self.REPAIR, 'run'])
+
+    # ---- S90reborn ------------------------------------------------------------------------------------
+
+    def service(self, action='start'):
+        """S90reborn below the root; the exit status."""
+        self.put('data/.y2data-schema', '1\n')
+        self.tool('stand/mountpoint', 'exit 0\n')
+        self.tool('stand/start-stop-daemon', 'echo "$*" >> %s\n' % (self.root / 'daemon.log'))
+        text = S90.read_text()
+        for path in ('/data', '/run', '/usr/libexec', '/usr/bin/reborn', '/usr/sbin/y2-platform', '/dev/kmsg',
+                     '/etc/y2linux'):
+            text = text.replace(path, str(self.root) + path)
+        self.tool('stand/chown', 'exit 0\n')
+        for name in ('mountpoint', 'start-stop-daemon', 'chown'):
+            text = text.replace(name + ' ', str(self.root / 'stand' / name) + ' ')
+        self.put('S90', text)
+        return subprocess.run(SH + [str(self.root / 'S90'), action], timeout=10, capture_output=True).returncode
+
+    def test_the_service_makes_the_folders_and_names_the_supervisor(self):
+        self.assertEqual(self.service(), 0)
+        self.assertEqual(self.service('stop'), 0)
+        pid = '-p %s/run/y2/player/supervisor.pid' % self.root
+        started, stopped = self.lines('daemon.log')
+        self.assertIn(pid, started)
+        self.assertIn(pid, stopped)
+        for name in ('run/y2/player', 'data/logs/player'):
+            self.assertEqual((self.root / name).stat().st_mode & 0o7777, 0o700, name)
+        self.assertEqual(os.listdir(self.root / 'run/reborn'), [])
+
+    def test_the_service_starts_without_the_log_folder(self):
+        logs, elsewhere = self.root / 'data/logs', self.root / 'elsewhere'
+        elsewhere.mkdir()
+        elsewhere.chmod(0o755)
+        for name, make in (('file', lambda: (logs / 'player').write_text('keep')),
+                           ('link', lambda: (logs / 'player').symlink_to(elsewhere)),
+                           ('logs link', lambda: (shutil.rmtree(logs), logs.symlink_to(elsewhere)))):
+            with self.subTest(name):
+                make()
+                self.assertEqual(self.service(), 0)
+                self.assertIn('run/y2/player/supervisor.pid', self.lines('daemon.log')[-1])
+                self.assertEqual(os.listdir(elsewhere), [])
+                self.assertEqual(elsewhere.stat().st_mode & 0o7777, 0o755)
+                if name != 'logs link':
+                    (logs / 'player').unlink()
+
+    def test_the_service_never_uses_a_linked_run_folder(self):
+        elsewhere = self.root / 'elsewhere'
+        elsewhere.mkdir()
+        (self.root / 'run/y2/player').symlink_to(elsewhere)
+        self.assertEqual(self.service(), 1)
+        self.assertEqual(self.lines('daemon.log'), [])
 
 
 if __name__ == '__main__':

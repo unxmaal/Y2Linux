@@ -1,5 +1,5 @@
 """Golden cases of port group `storage` (see tests/platform_cases/__init__.py): `media` (every action),
-`internal-media` (every action) and `space`.
+`internal-media` (every action), `space` and `data-owner`.
 
 The shared fixture gets one SD card (mmcblk1 with partition p1 on the removable-card controller, inserted, not
 mounted) and the internal Y2Media partition (mmcblk0p8 at the stock geometry). A case mounts them by replacing
@@ -417,7 +417,17 @@ SPACE = [
     ('space-extra', ['space', 'now'], {}),
 ]
 
-CASES = MEDIA + INTERNAL_CASES + SPACE
+# Without the trees: who may change an owner differs from host to host (the walk itself: owner_tests.rs).
+OWNER = [
+    ('owner-player-missing', ['data-owner', 'repair', 'player'], {}),
+    ('owner-music-missing', ['data-owner', 'repair', 'music'], {}),
+    ('owner-path', ['data-owner', 'repair', '/data/updates'], {'files': {'/data/updates/state.json': '{}'}}),
+    ('owner-extra', ['data-owner', 'repair', 'player', '/data/updates'], {}),
+    ('owner-no-tree', ['data-owner', 'repair'], {}),
+    ('owner-help', ['data-owner', '--help'], {}),
+]
+
+CASES = MEDIA + INTERNAL_CASES + SPACE + OWNER
 
 
 def fixture(root):

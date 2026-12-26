@@ -14,7 +14,7 @@ fn player() -> (Fixture, Coordinator) {
     let fixture = Fixture::new();
     fixture
         .put("/proc/sys/kernel/random/boot_id", "one")
-        .put("/run/reborn/process.pid", "123")
+        .put("/run/y2/player/process.pid", "123")
         .put(
             "/proc/123/stat",
             &format!("123 (reborn) S {} 900", ["0"; 18].join(" ")),
