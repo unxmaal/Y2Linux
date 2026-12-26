@@ -2,6 +2,7 @@
 //! golden cases (tests/platform_cases/devices.py) mount them; `blkid` answers their UUIDs.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
+use crate::commands::reports::media::owners::Owners;
 use crate::testing::{ok, Fixture, Outcome};
 
 /// The actions as JSON (the tests read their answers by key).
@@ -489,4 +490,84 @@ fn a_file_over_four_gigabytes_is_refused_and_never_wraps() {
             "{size}"
         );
     }
+}
+
+// ---- the owner of what is new -----------------------------------------------------------------------
+
+/// The payload uploaded and committed as `Album/track.flac`.
+fn upload(fixture: &Fixture) -> Result<Value, Failure> {
+    let (id, path) = start(fixture, "Album/track.flac");
+    fs::write(&path, payload()).unwrap();
+    locked(|| commit(&fixture.root, &id))
+}
+
+#[test]
+fn a_linked_song_and_its_new_folders_are_the_players() {
+    let fixture = fixture();
+    let owners = Owners::watch();
+    assert_eq!(upload(&fixture).unwrap()["state"], "Committed");
+    for new in ["", "/Album", "/Album/track.flac"] {
+        owners.has(&fixture, &format!("/data/music{new}"));
+    }
+    assert_eq!(owners.count(), 3);
+    assert_eq!(fixture.mode("/data/music/Album/track.flac"), 0o644);
+    assert_eq!(fixture.mode("/data/music/Album"), 0o755);
+}
+
+#[test]
+fn a_copied_song_is_the_players_and_folders_that_were_there_stay() {
+    let fixture = fixture();
+    let Some(elsewhere) = Elsewhere::new(&fixture) else {
+        eprintln!("skipped: no second filesystem on this host");
+        return;
+    };
+    use_internal_media(&fixture, Some(&elsewhere.0));
+    fixture.mkdir("/media/internal/music/Album");
+    let owners = Owners::watch();
+    assert_eq!(upload(&fixture).unwrap()["state"], "Committed");
+    owners.has(&fixture, TRACK);
+    // The copy on Internal Storage and the sealed one it was made from.
+    assert_eq!(owners.count(), 2);
+}
+
+#[test]
+fn a_song_arrives_where_no_owner_is_stored() {
+    let fixture = fixture();
+    let owners = Owners::answering(|_| Some(libc::EPERM));
+    assert_eq!(upload(&fixture).unwrap()["state"], "Committed");
+    assert_eq!(owners.count(), 3, "no owner is set");
+}
+
+#[test]
+fn a_song_or_folder_that_cannot_be_given_is_not_published() {
+    for name in ["sealed.part", "music", "Album"] {
+        let fixture = fixture();
+        let _owners = Owners::answering(move |n| (n == name).then_some(libc::EIO));
+        let error = message(upload(&fixture));
+        assert!(error.contains("[Errno 5]"), "{name}: {error}");
+        assert!(!fixture.exists("/data/music/Album"), "{name}");
+        assert_eq!(fixture.exists("/data/music"), name == "Album");
+    }
+    let fixture = fixture();
+    let Some(elsewhere) = Elsewhere::new(&fixture) else {
+        eprintln!("skipped: no second filesystem on this host");
+        return;
+    };
+    use_internal_media(&fixture, Some(&elsewhere.0));
+    fixture.mkdir("/media/internal/music/Album");
+    let _owners = Owners::answering(|n| n.ends_with(".y2part").then_some(libc::EIO));
+    assert!(message(upload(&fixture)).contains("[Errno 5]"));
+    assert!(names(&fixture, "/media/internal/music/Album").is_empty());
+}
+
+#[test]
+fn a_link_in_place_of_an_album_is_neither_followed_nor_given() {
+    let fixture = fixture();
+    fixture.mkdir("/data/music").mkdir("/outside");
+    let link = fixture.path("/data/music/Album");
+    std::os::unix::fs::symlink(fixture.path("/outside"), &link).unwrap();
+    let owners = Owners::watch();
+    assert!(upload(&fixture).is_err());
+    assert_eq!(owners.count(), 1, "no owner is set"); // the sealed copy, still in the staging folder
+    assert!(names(&fixture, "/outside").is_empty());
 }

@@ -224,5 +224,9 @@ pub fn save_to(
 }
 
 #[cfg(test)]
+#[path = "media_owners.rs"]
+pub(crate) mod owners;
+
+#[cfg(test)]
 #[path = "media_tests.rs"]
 mod media_tests;

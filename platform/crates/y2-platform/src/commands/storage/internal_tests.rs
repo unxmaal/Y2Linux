@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{provision::*, setup::*, *};
 use crate::commands::observation::snapshot;
+use crate::commands::reports::media::owners::Owners;
 use crate::commands::storage::{observe::setup_status, sys::statvfs};
 use crate::testing::{Fixture, FsckEnds, Outcome};
 use serde_json::{json, Value};
@@ -1305,4 +1306,124 @@ fn a_damaged_setup_record_never_formats_an_unreadable_partition() {
         let text = String::from_utf8_lossy(record);
         assert!(!player.ran("mkfs.ext4"), "{text}: {:?}", result.ok());
     }
+}
+
+// ---- the owner of what is new --------------------------------------------------------------------
+
+#[test]
+fn a_moved_library_is_the_players_before_it_has_its_names() {
+    let player = Player::new();
+    player.music(&[("a.flac", b"A"), ("album/disc/b.mp3", b"B")]);
+    let owners = Owners::watch();
+    assert_eq!(player.provision(Some(STOCK_SERIAL))["state"], "Ready");
+    let new = ["", "/a.flac", "/album", "/album/disc", "/album/disc/b.mp3"];
+    for name in new {
+        owners.has(&player.fixture, &format!("{MUSIC}{name}"));
+    }
+    assert_eq!(owners.count(), new.len());
+    assert_eq!(player.fixture.mode(&format!("{MUSIC}/album")), 0o755);
+    // What is there already keeps the owner it has.
+    player.music(&[("album/c.mp3", b"C")]);
+    player.put_bytes("/data/music/a.flac", b"A");
+    assert_eq!(player.provision(None)["migration"]["copied"], 1);
+    owners.has(&player.fixture, &format!("{MUSIC}/album/c.mp3"));
+    assert_eq!(owners.count(), new.len() + 1);
+}
+
+#[test]
+fn kept_files_are_the_players_on_the_media_and_not_before() {
+    let player = Player::on_battery();
+    player.old(&[("Themes/skin.json", b"{}")]);
+    let owners = Owners::watch();
+    assert_eq!(player.automatic()["state"], "Done");
+    let new = ["", "/Themes", "/Themes/skin.json"].map(|n| format!("{MUSIC}/{KEPT}{n}"));
+    owners.has(&player.fixture, MUSIC);
+    for name in &new {
+        owners.has(&player.fixture, name);
+    }
+    // The copies kept on Y2DATA meanwhile stay with root.
+    assert_eq!(owners.count(), new.len() + 1);
+}
+
+#[test]
+fn a_library_moves_where_no_owner_can_be_set() {
+    for error in [libc::EPERM, libc::EINVAL] {
+        let player = Player::new();
+        player.music(&[("album/a.flac", b"A")]);
+        let owners = Owners::answering(move |_| Some(error));
+        let result = player.provision(Some(STOCK_SERIAL));
+        assert_eq!(result["migration"]["removed"], 1, "{result}");
+        assert_eq!(owners.count(), 3, "no owner is set");
+    }
+}
+
+#[test]
+fn a_song_or_folder_that_cannot_be_given_keeps_the_original_and_leaves_nothing() {
+    for name in ["a.flac.part", "album"] {
+        let player = Player::new();
+        player.music(&[("album/a.flac", b"A")]);
+        let _owners = Owners::answering(move |n| (n == name).then_some(libc::EIO));
+        let result = player.provision(Some(STOCK_SERIAL));
+        assert_eq!(result["state"], "Degraded", "no owner is set: {result}");
+        assert!(player.fixture.exists("/data/music/album/a.flac"));
+        let album = player.path(&format!("{MUSIC}/album"));
+        assert_eq!(album.exists(), name != "album");
+        assert!(!album.exists() || fs::read_dir(album).unwrap().count() == 0);
+    }
+}
+
+#[test]
+fn a_library_is_not_moved_through_a_link() {
+    let player = Player::new();
+    player.provisioned();
+    player.music(&[("album/a.flac", b"A")]);
+    player.fixture.mkdir(MUSIC).mkdir("/outside");
+    let (outside, album) = (player.path("/outside"), format!("{MUSIC}/album"));
+    symlink(&outside, player.path(&album)).unwrap();
+    let result = player.provision(None);
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{result}");
+    assert_eq!(result["state"], "Degraded");
+    // Neither does the unfinished name lead anywhere else.
+    fs::remove_file(player.path(&album)).unwrap();
+    player.fixture.mkdir(&album).put("/outside/other", "other");
+    let part = player.path(&format!("{album}/a.flac.part"));
+    fs::hard_link(outside.join("other"), part).unwrap();
+    assert_eq!(player.provision(None)["migration"]["copied"], 1);
+    assert_eq!(player.fixture.read("/outside/other"), "other");
+}
+
+/// S02y2-media with its paths below the fixture, and commands that only write down their arguments.
+fn run_boot_script(fixture: &Fixture) -> String {
+    let script = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../buildroot/board/y2/production-overlay/etc/init.d/S02y2-media"
+    ));
+    let media = fixture.path("/media");
+    let script = script
+        .replace("/usr/sbin/y2-platform", ":")
+        .replace("/media", media.to_str().unwrap());
+    let log = fixture.path("/log");
+    let commands = "mountpoint() { :; }\nchown() { echo \"$*\" >> \"$LOG\"; }\n";
+    let status = Command::new("sh")
+        .args(["-c", &format!("{commands}{script}"), "S02y2-media", "start"])
+        .env("LOG", &log)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    fs::read_to_string(log).unwrap_or_default()
+}
+
+#[test]
+fn the_start_gives_a_new_music_folder_only() {
+    let fixture = Fixture::new();
+    fixture.mkdir(PATH);
+    let given = run_boot_script(&fixture);
+    let music = fixture.path(MUSIC);
+    assert!(music.is_dir());
+    let expected = format!("-h 991:991 {}\n", music.display());
+    assert_eq!(given, expected, "no owner is set");
+    assert_eq!(run_boot_script(&fixture), expected, "given twice");
+    fs::remove_dir(&music).unwrap();
+    symlink(fixture.path("/nowhere"), &music).unwrap();
+    assert_eq!(run_boot_script(&fixture), expected, "a link was given");
 }
