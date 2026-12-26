@@ -76,6 +76,8 @@ and stops at 256 and, unlike most Rust globs, matches dot-files. Journals (`powe
 user and group 991; no path can be given. Each entry is opened `O_PATH|O_NOFOLLOW`, looked at and changed through that
 descriptor. A folder comes after all it holds and only when nothing in it failed. Links, pipes, devices, other mounts
 and files with a name outside the tree are left and named; they do not hold up their folder.
+In `/data/reborn` only an error in `state`, `library.db*` or the folder itself makes it `Incomplete`; one anywhere else
+is named, holds up its folders below the top, and is `Ready`.
 
 **Subprocesses.** `common.command(argv, timeout=1.0, limit=65536)`: no shell, `stdin` and `stderr` to
 `/dev/null`, own session, `env` exactly `PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C`; on overrun the whole tree is
