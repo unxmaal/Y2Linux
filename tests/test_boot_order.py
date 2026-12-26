@@ -151,6 +151,16 @@ class BootOrder(unittest.TestCase):
                          [('S01good', 0), ('S02bad', 3), ('S03bad.sh', 4), ('S04killed', 137), ('S05last', 0)])
         self.assertEqual(self.tree.path('run/last').read_text(), 'start\n')
 
+    def test_a_script_held_back_by_maintenance_is_marked(self):
+        script = self.tree.path('etc/init.d') / 'S42held'
+        script.write_text('#!/bin/sh\nexit 1\n')
+        script.chmod(0o755)
+        self.tree.put('data/system/platform/maintenance-pending', '')
+        rcs = self.tree.script(RCS, 'etc/init.d/rcS')
+        subprocess.run([*SH, str(rcs)], check=True, timeout=30)
+        trace = json.loads(self.tree.path('run/y2/boot-trace.jsonl').read_text())
+        self.assertEqual((trace['status'], trace['maintenance']), (1, True))
+
     # ---- saved data ----------------------------------------------------------------------------------
 
     def wifi_settings(self, before):

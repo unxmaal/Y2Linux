@@ -42,7 +42,10 @@ for i in /etc/init.d/S??*; do
 			;;
 	esac
 	status=$?
+	# Some scripts end with 1 on purpose while maintenance is pending.
+	held=
+	[ "$status" -eq 0 ] || [ ! -e /data/system/platform/maintenance-pending ] || held=',"maintenance":true'
 
 	read -r ended _ < /proc/uptime
-	printf '{"script":"%s","start_s":%s,"end_s":%s,"status":%s}\n' "$name" "$began" "$ended" "$status" >> "$trace"
+	printf '{"script":"%s","start_s":%s,"end_s":%s,"status":%s%s}\n' "$name" "$began" "$ended" "$status" "$held" >> "$trace"
 done

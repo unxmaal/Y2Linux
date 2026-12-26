@@ -2000,7 +2000,7 @@
     "/data/system/platform/boot.json",
     "/proc/sys/kernel/random/boot_id",
     "/etc/y2linux/versions.json",
-    "/run/y2/boot-trace.jsonl (failed_scripts: the first 16 scripts with a status other than 0)",
+    "/run/y2/boot-trace.jsonl (failed_scripts: the first 16 scripts with a status other than 0 and no maintenance pending)",
     "/sys/firmware/y2_pm/reset_status",
     "/run/y2/boot-stages.jsonl (fstat size)",
     "application_ready only: /data/system/platform/power-features.json, /sys/firmware/y2_boot/metadata (panel=), /sys/module/panel/parameters/panel_kind, /data/system/platform/panel.json, /sys/firmware/y2_boot/lcm, readback of each feature parameter"

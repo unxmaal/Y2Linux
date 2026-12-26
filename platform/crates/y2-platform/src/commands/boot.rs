@@ -264,18 +264,21 @@ fn transition(
     }
 }
 
-/// The start scripts rcS saw end with an error; a line without a status tells nothing.
+/// The start scripts rcS saw end with an error; a line without a status tells nothing, and one held
+/// back by maintenance did not fail.
 fn failed_scripts(root: &Root) -> Vec<String> {
     #[derive(Deserialize)]
     struct Line {
         script: String,
         status: i64,
+        #[serde(default)]
+        maintenance: bool,
     }
     root.read(TRACE)
         .unwrap_or_default()
         .lines()
         .filter_map(|line| serde_json::from_str::<Line>(line).ok())
-        .filter(|line| line.status != 0)
+        .filter(|line| line.status != 0 && !line.maintenance)
         .map(|line| line.script)
         .take(FAILED)
         .collect()

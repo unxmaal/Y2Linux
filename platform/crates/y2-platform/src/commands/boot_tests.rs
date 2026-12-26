@@ -110,6 +110,7 @@ fn a_boot_names_the_scripts_that_failed() {
         + &line("S02y2-access", ",\"status\":1")
         + "broken\n"
         + &line("S03old", "")
+        + &line("S42y2-readiness", ",\"status\":1,\"maintenance\":true")
         + &line("S50dropbear", ",\"status\":137");
     fixture.put(TRACE, &text);
     let failed = json!(["S02y2-access", "S50dropbear"]);
