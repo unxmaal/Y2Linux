@@ -932,6 +932,7 @@
     "help": null
    }
   ],
+  "player-start": [],
   "bench-library": [
    {
     "name": "--volume",
@@ -2761,6 +2762,67 @@
     "player: at most 50000 entries, state and library.db* first; a limit counts only there. music: 400000 entries, nice 19 and the idle I/O class.",
     "A folder is changed only when nothing in it failed and a look through it found nothing new, so a run may be cut off anywhere; the next one also goes into folders that are the player's.",
     "A file with more than one name: player changes it when all its names are in the tree, music leaves it."
+   ]
+  },
+  {
+   "group": "D",
+   "command": "player-start",
+   "action": null,
+   "handler": "service::player::run (platform/crates/y2-platform/src/commands/service/player.rs)",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": "the player's",
+     "when": "it started: the command became the player (exec, same pid)"
+    },
+    {
+     "code": 125,
+     "when": "it did not start; one fatal record on stderr"
+    },
+    {
+     "code": 2,
+     "when": "argument error; usage on stderr, no stdout"
+    }
+   ],
+   "stdout": {
+    "format": "none",
+    "sort_keys": false,
+    "schema_id": null,
+    "top_level_keys": [],
+    "important_fields": {},
+    "failure_shapes": [
+     {
+      "stderr": "{\"details\":{\"error\":\"errno N\",\"step\":\"<step>\"},\"event\":\"fatal\",\"level\":\"ERROR\",\"message\":\"The app has the wrong rights.\" (\"The app cannot be started.\" for the step program),\"reason\":\"other\",\"subsystem\":\"startup\"}: the player's own form. reborn-supervise shows the message and does not try again after 125"
+     }
+    ]
+   },
+   "reads": [
+    "/etc/y2linux/player-user (lstat: only whether the name is there)",
+    "/proc/thread-self/status"
+   ],
+   "writes": [],
+   "locks": [],
+   "timeouts": [],
+   "subprocesses": [
+    {
+     "argv": [
+      "/usr/bin/reborn"
+     ],
+     "notes": "exec, no child"
+    }
+   ],
+   "trail_lines": [
+    "none"
+   ],
+   "signals": "SIGPIPE back to its default and an empty mask before exec; other ignored signals stay",
+   "f_numbers": [],
+   "env": [
+    "with the mark the player gets exactly HOME=/data/reborn, LOGNAME, PATH, USER; without it everything"
+   ],
+   "notes": [
+    "Without the mark: exec at once, as root. ENOENT alone means no mark; any other error of the lstat ends the start.",
+    "With it, in this order: descriptors from 3 on close on exec, RLIMIT_RTPRIO 1, bounding set emptied, groups 28 29 991 992 993, group 991, user 991, no new privileges, look back (setuid(0) refused, then ids, groups, the five capability sets and NoNewPrivs), exec in /. The first step that fails is the last.",
+    "Umask, stderr, nice and scheduling policy are inherited."
    ]
   },
   {

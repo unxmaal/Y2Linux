@@ -5,8 +5,8 @@ test build 165, 2026-10-28) before it was ported ([plan](../docs/planning/PLATFO
 principle 2: the contract does not change); since 2026-10-29 the Rust crates in this directory are the only
 implementation and the Python platform is deleted (the goldens below were recorded from it).
 
-- **[contract.json](contract.json)** is the machine-readable inventory: `arguments` (40 subcommands, generated
-  from the parser) and `entries` (107, one per subcommand/action, plus the helper scripts and boot scripts that
+- **[contract.json](contract.json)** is the machine-readable inventory: `arguments` (41 subcommands, generated
+  from the parser) and `entries` (108, one per subcommand/action, plus the helper scripts and boot scripts that
   call the platform). Each entry gives handler (file:line), arguments, exit codes, stdout (format, `schema`
   value, keys, enum/reason strings, failure shapes), files read and written (and how), locks, timeouts,
   subprocesses, kmsg/pmsg trail lines, signals, F-numbers on the code path, environment and porting notes;
@@ -78,6 +78,12 @@ descriptor. A folder comes after all it holds and only when nothing in it failed
 and files with a name outside the tree are left and named; they do not hold up their folder.
 In `/data/reborn` only an error in `state`, `library.db*` or the folder itself makes it `Incomplete`; one anywhere else
 is named, holds up its folders below the top, and is `Ready`.
+
+**Player start.** `player-start` becomes `/usr/bin/reborn` (`exec`, the same pid). Without `/etc/y2linux/player-user`
+nothing else happens. With anything of that name, a dangling link too, the player is user and group 991 with groups 28,
+29, 992 and 993, no capability in any set, no new privileges, real-time priority 1 at most and an environment of its
+own. The first step that fails ends the start with 125 and one fatal record on stderr whose `details` name the step;
+`reborn-supervise` does not try again then.
 
 **Subprocesses.** `common.command(argv, timeout=1.0, limit=65536)`: no shell, `stdin` and `stderr` to
 `/dev/null`, own session, `env` exactly `PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C`; on overrun the whole tree is

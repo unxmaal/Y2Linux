@@ -50,8 +50,9 @@ REMOVED_CHOICES = ['xq', 'xq+']
 # What came after the recording, word for word as today's help says it, by the command that shows it
 # (None: the list of all commands).
 ADDED = {
-    None: ['usb-sd-disk,', 'data-owner,',
-           "data-owner the player's files, or the music, belong to the player's user"],
+    None: ['usb-sd-disk,', 'data-owner,', 'player-start,',
+           "data-owner the player's files, or the music, belong to the player's user",
+           'player-start replaces itself with the player, as its own user where the image has one'],
     'update': ['[--sequence SEQUENCE]', '--sequence SEQUENCE stage only: download only the release with this '
                'sequence (the approved one)'],
 }

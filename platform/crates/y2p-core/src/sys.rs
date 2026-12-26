@@ -435,6 +435,62 @@ pub fn give_way() -> io::Result<()> {
     Err(io::Error::last_os_error())
 }
 
+/// One change of what this process is or may do ([`change_process`]).
+#[derive(Clone, Copy, Debug)]
+pub enum ProcessChange<'a> {
+    /// Every descriptor from this number on closes at exec.
+    CloseOnExec(u32),
+    /// `RLIMIT_RTPRIO`, soft and hard.
+    RealtimeLimit(u8),
+    /// A capability out of the bounding set; `EINVAL` for a number the kernel does not know.
+    DropCapability(u32),
+    /// The supplementary groups: these and no other.
+    Groups(&'a [u32]),
+    /// The real, effective and saved group.
+    Group(u32),
+    /// The real, effective and saved user.
+    User(u32),
+    /// No program started from here on gets more rights than it is started with.
+    NoNewPrivileges,
+    /// `setuid(0)`, for a process that must not be able to.
+    BackToRoot,
+}
+
+/// One system call that changes this process; what failed is the caller's to judge.
+pub fn change_process(change: ProcessChange<'_>) -> io::Result<()> {
+    const NONE: libc::c_ulong = 0;
+    // SAFETY: plain values; the limit and the list of groups are only read, for their own length.
+    check(unsafe {
+        match change {
+            ProcessChange::CloseOnExec(from) => libc::syscall(
+                libc::SYS_close_range,
+                from,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            ) as libc::c_int,
+            ProcessChange::RealtimeLimit(most) => {
+                let limit = libc::rlimit {
+                    rlim_cur: most.into(),
+                    rlim_max: most.into(),
+                };
+                libc::setrlimit(libc::RLIMIT_RTPRIO, &limit)
+            }
+            ProcessChange::DropCapability(number) => {
+                let number = number as libc::c_ulong;
+                libc::prctl(libc::PR_CAPBSET_DROP, number, NONE, NONE, NONE)
+            }
+            ProcessChange::Groups(groups) => libc::setgroups(groups.len(), groups.as_ptr()),
+            ProcessChange::Group(group) => libc::setresgid(group, group, group),
+            ProcessChange::User(user) => libc::setresuid(user, user, user),
+            ProcessChange::NoNewPrivileges => {
+                let yes: libc::c_ulong = 1;
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, yes, NONE, NONE, NONE)
+            }
+            ProcessChange::BackToRoot => libc::setuid(0),
+        }
+    })
+}
+
 /// `kill(pid, signal)`.
 pub fn kill(pid: libc::pid_t, signal: libc::c_int) -> io::Result<()> {
     // SAFETY: a plain signal; a pid that is gone answers ESRCH.
