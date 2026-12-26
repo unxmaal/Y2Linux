@@ -500,6 +500,12 @@ int main(int argc,char **argv) {
         self.assertTrue((self.root / 'done').exists())
         self.assertFalse(self.sock.exists(), 'no stale control socket survives the hand-off')
 
+    def test_a_stop_just_before_it_waits_is_not_lost(self):
+        self.wait(lambda: self.state_is('timeout'))  # nothing else wakes it now
+        (self.root / 'stop-before-wait').touch()
+        self.assertEqual(self.process.wait(timeout=2), 1)
+        self.assertTrue(self.state_is('stopped'))
+
     def test_timeout_counts_from_the_last_milestone_not_from_the_start(self):
         # The test daemon times out 250 ms after its last milestone.
         end = time.monotonic() + 1.0
