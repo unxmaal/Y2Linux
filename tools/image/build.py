@@ -9,9 +9,11 @@ with a fresh unpack of the locked archives (helpers/env.py says what is left out
 
 The owner's keys are variables, never files: Y2_LASTFM_API_KEY with Y2_LASTFM_SHARED_SECRET, and
 Y2_REPORT_UPLOAD_KEY. BuildKit is not given them: the root leaves it without keys, and the
-packaging container of --package renders them into it (helpers/keyroot.py).
+packaging container of --package reads them from stdin and renders them into it
+(helpers/keyroot.py).
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -114,10 +116,17 @@ def free(path):
     return shutil.disk_usage(path).free
 
 
-def watch(line, disk, floor, env=None):
-    """Run line; stop it (it alone) when the free space falls under floor or we are stopped."""
-    process = subprocess.Popen(line, env=env)
+def watch(line, disk, floor, data=None):
+    """Run line; stop it (it alone) when the free space falls under floor or we are stopped.
+    data, if given, is written to its stdin, which is then closed."""
+    process = subprocess.Popen(line, stdin=None if data is None else subprocess.PIPE)
     try:
+        if data is not None:
+            # A program that ended without reading: its exit status says what happened.
+            with contextlib.suppress(BrokenPipeError):
+                process.stdin.write(data)
+            with contextlib.suppress(BrokenPipeError):
+                process.stdin.close()
         while process.poll() is None:
             if free(disk) < floor:
                 raise SystemExit(f'stopped: under {floor // GIB} GB free')
@@ -144,11 +153,11 @@ def empty(folder):
 
 
 def packaged(a, image, keys, stop):
-    """Run the packaging container. It alone gets the keys, as variables: they can be seen with
-    docker inspect while it exists, so it has a name and is removed however the run ends. After
-    a run that failed, the package folder (empty before) is emptied again."""
+    """Run the packaging container. It alone gets the keys, as one JSON object on its stdin. It
+    has a name and is removed however the run ends. After a run that failed, the package folder
+    (empty before) is emptied again."""
     name = f'y2-package-{image.rsplit(":", 1)[-1]}-{os.getpid()}'
-    line = package.command(image, a.stock, a.package, a.public_key, a.public, name, list(keys))
+    line = package.command(image, a.stock, a.package, a.public_key, a.public, name)
 
     def stopped(number, frame):
         raise SystemExit(128 + number)
@@ -157,7 +166,7 @@ def packaged(a, image, keys, stop):
               for number in (signal.SIGTERM, signal.SIGHUP)}
     done = False
     try:
-        watch(line, a.contexts, stop, env={**os.environ, **keys})
+        watch(line, a.contexts, stop, data=json.dumps(keys).encode())
         done = True
     finally:
         quiet(['docker', '--context', 'rootless', 'rm', '--force', name])

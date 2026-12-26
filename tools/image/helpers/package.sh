@@ -5,10 +5,10 @@ set -eu
 umask 022
 cd $PROJECT
 build=out/${OUT##*/}
-# The owner's keys, given to this container as variables, go into the root's tar and ext4 before
-# anything reads them. No program after that has them.
+# The owner's keys, on this container's stdin, go into the root's tar and ext4 before anything
+# reads them. No program after that has a stdin to read them from.
 python3 /usr/local/lib/keyroot.py $build
-unset Y2_LASTFM_API_KEY Y2_LASTFM_SHARED_SECRET Y2_REPORT_UPLOAD_KEY
+exec </dev/null
 export Y2_GIT_COMMIT=$(cat $build/kernel-source-commit)
 python3 tools/production/package.py --build $build --output $build-install "$@"
 python3 tools/production/validate.py $build-install --build $build

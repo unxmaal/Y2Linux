@@ -1,5 +1,8 @@
 """keyroot.py <build folder>: in the packaging container, put the key files into the root.
 
+The values come as one JSON object on stdin, read once; they are put into no program's
+environment or arguments. Nothing on stdin, or no stdin, means no keys.
+
 The root left BuildKit without keys. Here its tar is unpacked under Buildroot's fakeroot, the
 files are rendered into it, and the tar and the ext4 are made again with Buildroot's commands,
 settings and time (fs/common.mk, fs/tar/tar.mk, fs/ext2/ext2.mk). First they are made with
@@ -97,18 +100,33 @@ def check(old, new, rendered):
         raise SystemExit('keys: the remade root is wrong; ' + '; '.join(sorted(wrong)))
 
 
+def read_values(stream):
+    """{variable: value} from the JSON object on stream. A refusal repeats nothing of it."""
+    data = stream.read() if stream else ''
+    if not data.strip():
+        return {}
+    try:
+        values = json.loads(data)
+    except ValueError:
+        values = None
+    if (not isinstance(values, dict) or not values.keys() <= set(key_files.VARIABLES)
+            or not all(isinstance(value, str) for value in values.values())):
+        raise SystemExit('keys: stdin is not the JSON object of key variables')
+    return values
+
+
 def same(one, other):
     return subprocess.run(['cmp', '-s', str(one), str(other)]).returncode == 0
 
 
-def session(work, images, epoch, config):
+def session(work, images, epoch, config, values):
     """Under fakeroot: unpack, make both images unchanged, add the files, make both again."""
+    rendered = key_files.render(values)
     tree = work / 'tree'
     tree.mkdir()
     subprocess.run(['tar', '-xpf', str(images / 'rootfs.tar'), '-C', str(tree),
                     '--numeric-owner', '--same-owner', '--xattrs', '--xattrs-include=*'],
                    check=True)
-    rendered = key_files.render(os.environ)
     for step in ('same', 'keys'):
         if step == 'keys':
             add(tree, rendered)
@@ -125,8 +143,8 @@ def session(work, images, epoch, config):
                                      'not the one Buildroot made; no key was added')
 
 
-def remake(build, environ):
-    rendered = key_files.render(environ)
+def remake(build, values):
+    rendered = key_files.render(values)
     key_files.say(rendered)
     if not rendered:
         return
@@ -135,13 +153,14 @@ def remake(build, environ):
     project = build.parents[1]
     epoch = str(json.loads((project / 'buildroot/inputs.lock.json').read_text())
                 ['source_date_epoch'])
-    env = dict(environ, PATH=f'{host}/bin:{host}/sbin:' + environ.get('PATH', os.defpath),
+    env = dict(os.environ, PATH=f'{host}/bin:{host}/sbin:' + os.environ.get('PATH', os.defpath),
                SOURCE_DATE_EPOCH=epoch, E2FSPROGS_FAKE_TIME=epoch, FAKEROOTDONTTRYCHOWN='1',
                LC_ALL='C', TZ='UTC')
     work = Path(tempfile.mkdtemp(prefix='keys-', dir=build))
     try:
         subprocess.run([str(host / 'bin/fakeroot'), '--', sys.executable, __file__, '--session',
-                        str(work), str(build), epoch], env=env, check=True)
+                        str(work), str(build), epoch], env=env, check=True,
+                       input=json.dumps(values).encode())
         check(images / 'rootfs.tar', work / 'keys.tar', rendered)
         for target in rendered:
             said = subprocess.run(['debugfs', '-R', f'stat /{target}', str(work / 'keys.ext2')],
@@ -157,10 +176,12 @@ def remake(build, environ):
 
 
 if __name__ == '__main__':
+    # First, before any program is started that could read it.
+    given = read_values(sys.stdin)
     if sys.argv[1] == '--session':
         work, build, epoch = sys.argv[2:]
         build = Path(build)
         session(Path(work), build / 'buildroot/images', epoch,
-                (build / 'buildroot/.config').read_text())
+                (build / 'buildroot/.config').read_text(), given)
     else:
-        remake(sys.argv[1], os.environ)
+        remake(sys.argv[1], given)
