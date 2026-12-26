@@ -163,18 +163,18 @@ pub fn candidates(root: &Root) -> Vec<PathBuf> {
 
 /// Delete the used system.img; on the SD card inside a write window of its own (the
 /// card is read-only between writes, storage::media).
-fn remove(root: &Root, source: &Path) {
+pub(super) fn remove(root: &Root, source: &Path, copy: Held) {
     let on_sd = source
         .to_string_lossy()
         .starts_with(&*root.path(SD_INBOX).to_string_lossy());
     if !on_sd {
-        let _ = fs::remove_file(source);
+        copy.delete();
         return;
     }
     let Ok(answer) = media::write_window(root, "radiofw", 30, false) else {
         return;
     };
-    let _ = fs::remove_file(source);
+    copy.delete();
     if answer.holders.is_some_and(|holders| !holders.is_empty()) {
         let _ = media::write_window(root, "radiofw", 30, true);
     }
@@ -182,7 +182,7 @@ fn remove(root: &Root, source: &Path) {
 
 /// After the install the Internal Storage Firmware folder goes away again (only its
 /// note; anything the owner put there stays).
-fn tidy(root: &Root) {
+pub(super) fn tidy(root: &Root) {
     let folder = root.path(INTERNAL_INBOX);
     if fs::remove_file(folder.join(NOTE)).is_ok() {
         let _ = fs::remove_dir(&folder);
@@ -232,10 +232,28 @@ pub(super) fn seen(meta: &fs::Metadata) -> (Seen, bool) {
     )
 }
 
-fn regular(path: &Path) -> Option<fs::Metadata> {
-    path.symlink_metadata()
-        .ok()
-        .filter(|m| m.file_type().is_file())
+/// A copy of the owner's.
+pub(super) struct Held {
+    path: PathBuf,
+    meta: fs::Metadata,
+}
+
+impl Held {
+    pub(super) fn open(_root: &Root, path: &Path) -> Option<Held> {
+        let meta = path.symlink_metadata().ok();
+        Some(Held {
+            path: path.to_owned(),
+            meta: meta.filter(|m| m.file_type().is_file())?,
+        })
+    }
+
+    pub(super) fn read<T>(&self, read: impl FnOnce(&Path) -> T) -> Option<T> {
+        Some(read(&self.path))
+    }
+
+    fn delete(self) {
+        let _ = fs::remove_file(self.path);
+    }
 }
 
 /// One pass of the owner flow: make the Firmware folder visible, then take a finished
@@ -247,20 +265,20 @@ pub(super) fn scan(root: &Root, reviewed: &Reviewed) -> Result<Status> {
     let previous = Record::read(root);
     let _ = inbox(root);
     for source in candidates(root) {
-        let Some(info) = regular(&source) else {
+        let Some(copy) = Held::open(root, &source) else {
             continue;
         };
-        let (seen, arriving) = seen(&info);
+        let (seen, arriving) = seen(&copy.meta);
+        let unfinished = || {
+            let state = Record {
+                seen: Some(seen),
+                ..Record::new("Missing")
+            };
+            record_state(root, &state).map(|()| Status::of("Missing", None))
+        };
         // A copy still arriving over USB changes size or time between passes.
         if previous.seen != Some(seen) || arriving {
-            record_state(
-                root,
-                &Record {
-                    seen: Some(seen),
-                    ..Record::new("Missing")
-                },
-            )?;
-            return Ok(Status::of("Missing", None));
+            return unfinished();
         }
         if previous.failed() {
             return Ok(Status::of("Failed", previous.reason));
@@ -272,9 +290,10 @@ pub(super) fn scan(root: &Root, reviewed: &Reviewed) -> Result<Status> {
                 ..Record::new("Installing")
             },
         )?;
-        if let Err(error) =
-            from_system_image(reviewed, &source).and_then(|files| install(root, reviewed, files))
-        {
+        let Some(files) = copy.read(|image| from_system_image(reviewed, image)) else {
+            return unfinished();
+        };
+        if let Err(error) = files.and_then(|files| install(root, reviewed, files)) {
             let reason: String = error.text().chars().take(80).collect();
             record_state(
                 root,
@@ -287,8 +306,8 @@ pub(super) fn scan(root: &Root, reviewed: &Reviewed) -> Result<Status> {
             return Ok(Status::of("Failed", Some(reason)));
         }
         // The same image holds the FM tuner's two files (optional).
-        super::fm::take(root, &source);
-        remove(root, &source);
+        copy.read(|image| super::fm::take(root, image));
+        remove(root, &source, copy);
         tidy(root);
         record_state(
             root,
@@ -318,10 +337,10 @@ pub(super) fn leftover(root: &Root, reviewed: &Reviewed) -> Result<Status> {
         ..Record::new("Ready")
     };
     for source in candidates(root) {
-        let Some(info) = regular(&source) else {
+        let Some(copy) = Held::open(root, &source) else {
             continue;
         };
-        let (seen, arriving) = seen(&info);
+        let (seen, arriving) = seen(&copy.meta);
         if Some(seen) == previous.kept {
             continue;
         }
@@ -330,13 +349,20 @@ pub(super) fn leftover(root: &Root, reviewed: &Reviewed) -> Result<Status> {
             value.leftover = Some(seen);
             break;
         }
-        if from_system_image(reviewed, &source).is_err() {
-            value.kept = Some(seen);
-            break;
+        match copy.read(|image| from_system_image(reviewed, image)) {
+            None => {
+                value.leftover = Some(seen);
+                break;
+            }
+            Some(Err(_)) => {
+                value.kept = Some(seen);
+                break;
+            }
+            Some(Ok(_)) => {}
         }
         // A player that has its radio firmware gets the FM tuner's files from this later copy.
-        super::fm::take(root, &source);
-        remove(root, &source);
+        copy.read(|image| super::fm::take(root, image));
+        remove(root, &source, copy);
         tidy(root);
     }
     if value != previous {
@@ -350,5 +376,5 @@ pub fn leftover_waiting(root: &Root) -> bool {
     let kept = Record::read(root).kept;
     candidates(root)
         .iter()
-        .any(|source| regular(source).is_some_and(|info| Some(seen(&info).0) != kept))
+        .any(|source| Held::open(root, source).is_some_and(|c| Some(seen(&c.meta).0) != kept))
 }
