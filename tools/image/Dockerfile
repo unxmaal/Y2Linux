@@ -369,7 +369,7 @@ set -eu
 apt-get update
 apt-get install -y --no-install-recommends libdbus-1-dev dbus libsqlite3-dev libasound2-dev \
     libdrm-dev libgbm-dev libegl-dev libgles-dev libblkid-dev libmount-dev uuid-dev zlib1g-dev \
-    python3-pil dosfstools nodejs busybox openssl curl
+    python3-pil dosfstools mtools e2fsprogs nodejs busybox openssl curl zbar-tools
 rm -rf /var/lib/apt/lists/*
 install -d -o builder -g builder /stamp
 SH
@@ -400,17 +400,22 @@ SH
 
 # y2-platform: format, clippy, its tests, and the recorded cases run by its host build. The
 # recorded cases read the size of the file system they run on: they need a small one.
+# Y2_ALL_TESTS and Y2_ROOT_TESTS make a test that lacks something fail instead of passing without
+# a word. Left out, by name, for what no step has:
+#   the_real_stock_system_image: the stock firmware
+#   test_daemon_and_clients_match_the_golden: a user namespace (unshare -r)
+#   the real-time priority in the_started_program_is_991_without_capabilities; the rest of it runs
 FROM test-base AS platform-test
 # The crates' tests read files all over the repository, and two of Reborn's.
 COPY --chown=1000:1000 --parents --from=proj platform tests tools/production/tests.sh \
     tools/development/platform-contract.py tools/development/platform-goldens.py \
+    tools/development/platform-gate.sh tools/development/script-tests.py \
     tools/update tools/connectivity tools/reports/worker/src/index.js initramfs \
     buildroot/board/y2 buildroot/package/y2-mtp \
     docs/knowledge/evidence/m5-firmware-inventory.json $PROJECT/
 COPY --chown=1000:1000 --parents --from=reborn docs/ui/previews/v3/boot-layout.json \
     crates/reborn-platform/src/power.rs $REBORN/
 COPY helpers/cargo_test.sh /usr/local/lib/
-USER builder
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
     --mount=type=tmpfs,target=/tmp,size=1g \
@@ -418,18 +423,34 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rus
 set -eu
 umask 022
 export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=6
+export Y2_ALL_TESTS=1
+user() { HOME=/home/builder setpriv --reuid=1000 --regid=1000 --clear-groups "$@"; }
 cd $PROJECT/platform
-cargo fmt --all --check
-cargo clippy --offline --locked --all-targets -j6 -- -D warnings
-sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast
-cargo build --offline --locked -j6
+user cargo fmt --all --check
+user cargo clippy --offline --locked --all-targets -j6 -- -D warnings
+user sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast -- \
+    --skip the_real_stock_system_image
+user cargo build --offline --locked -j6
 cd $PROJECT
 # Six processors: the harness starts two cases for each one it sees.
-Y2_PLATFORM_RUST=$PROJECT/platform/target/debug/y2-platform PYTHONPATH=.:tests \
-    taskset -c 0-5 python3 -m unittest tests.test_platform_differential \
+export Y2_PLATFORM_RUST=$PROJECT/platform/target/debug/y2-platform PYTHONPATH=.:tests
+user taskset -c 0-5 python3 -m unittest -v tests.test_platform_differential \
     tests.test_platform_argparse tests.test_platform_devices tests.test_platform_observation \
     tests.test_platform_power_rpc tests.test_platform_reports tests.test_platform_suspend \
-    tests.test_runner_inventory
+    tests.test_runner_inventory tests.test_platform_gate >/tmp/cases.log 2>&1 ||
+    { cat /tmp/cases.log; exit 1; }
+tail -n 4 /tmp/cases.log
+if grep -E '\.\.\. skipped' /tmp/cases.log | grep -v 'no user namespace'; then
+    echo 'recorded cases that did not run, not left out by name'; exit 1
+fi
+# Again as root, which this step is: what gives root's rights up proves nothing without them.
+cd $PROJECT/platform
+Y2_ROOT_TESTS=1 sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast -p y2-platform \
+    -p y2p-core -- --skip the_real_stock_system_image \
+    --skip the_started_program_is_991_without_capabilities
+sh /usr/local/lib/cargo_test.sh 600 --offline --locked -j6 -p y2-platform the_started_program_is_991_without_capabilities \
+    >/tmp/started.log || { cat /tmp/started.log; exit 1; }
+grep -q '^test result: ok. 1 passed' /tmp/started.log || { echo 'it did not run'; exit 1; }
 echo passed > /stamp/platform-test
 SH
 
@@ -454,11 +475,15 @@ make install >/dev/null
 rm -rf /ffmpeg/share
 SH
 
-# Reborn: format, clippy, its tests and the Wi-Fi Share page's. No step can mount a card: the
-# tests that want one say "not run" and are left out.
+# Reborn: format, clippy, its tests and the Wi-Fi Share page's. REBORN_ALL_TESTS makes a test that
+# lacks something fail instead of passing without a word. Left out by name, with --skip below: three
+# that want a mounted card, and mogrix's seven that need newuidmap and a range of users.
 FROM test-base AS reborn-test
 COPY --from=ffmpeg-host /ffmpeg /ffmpeg
 COPY --chown=1000:1000 --from=reborn . $REBORN/
+# The image's fallback fonts, checked against their packages' hashes.
+COPY --parents --from=dl y2-font-noto-* /fonts/
+COPY --parents --from=proj tools/development/test-fonts.py buildroot/package/y2-font-* $PROJECT/
 COPY helpers/cargo_test.sh /usr/local/lib/
 USER builder
 ARG TEST_RUN=
@@ -470,14 +495,26 @@ export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TE
 export PKG_CONFIG_PATH=/ffmpeg/lib/pkgconfig LD_LIBRARY_PATH=/ffmpeg/lib
 # On the layer's disk, as on a host: one test reads a folder in the order ext4 gives.
 export CARGO_INCREMENTAL=0 TMPDIR=/var/tmp/reborn
-mkdir $TMPDIR
+mkdir $TMPDIR /tmp/fonts
+for font in /fonts/y2-font-noto-*/*.[ot]tf; do
+    ln -s "$font" "/tmp/fonts/$(basename "$font" | sed 's/%5B/[/;s/%5D/]/')"
+done
+python3 $PROJECT/tools/development/test-fonts.py /tmp/fonts > /tmp/fonts.env
+while read -r font; do export "$font"; done < /tmp/fonts.env
+export REBORN_ALL_TESTS=1
 cd $REBORN
 cargo fmt --all --check
 cargo clippy --offline --locked --workspace --all-targets -j6 -- -D warnings
-# mogrix's tests that need newuidmap and a range of users, which no step has, say SKIPPED.
 # cargo starts programs in this step with signal 32 ignored, which glibc lets nobody undo. The one
 # test that looks at that is run by the shell instead.
 sh /usr/local/lib/cargo_test.sh 1800 --offline --locked --workspace --no-fail-fast -j6 -- \
+    --skip a_case_only_rename_is_not_a_taken_name --skip a_card_that_fills_up_is_told_at_once \
+    --skip a_full_card_takes_the_copies_before_a_save_fails \
+    --skip install_as_root_gives_state_to_user_990 \
+    --skip state_folder_belongs_to_user_990_when_root --skip a_full_disk_does_not_stop_the_app \
+    --skip app_runs_as_user_990_and_nothing_more --skip limits_apply_as_user_990 \
+    --skip app_as_user_990_dies_with_the_thread_that_started_it \
+    --skip a_file_can_be_given_to_user_990 \
     --skip no_signal_is_ignored_or_blocked
 if [ -e crates/mogrix-apphost/tests/spawn.rs ]; then
     test=$(find target/debug/deps -name 'spawn-*' -type f -perm -u+x)

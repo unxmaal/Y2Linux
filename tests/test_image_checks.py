@@ -135,7 +135,8 @@ class Platform(unittest.TestCase):
         self.assertLessEqual({'mtools', 'e2fsprogs', 'dosfstools'}, set(text_of('test-base').split()))
         # Of the recorded cases only the ones that need a user namespace may say skipped.
         self.assertIn("grep -v 'no user namespace'", text)
-        self.assertIn('test_daemon_and_clients_match_the_golden', text)
+        self.assertIn('test_daemon_and_clients_match_the_golden',
+                      (IMAGE / 'Dockerfile').read_text())
 
     def test_the_tests_for_root_run_as_root(self):
         text = text_of('platform-test')

@@ -84,6 +84,9 @@ PROJECT = (
     ('tools/reports/worker/src/index.js', 'platform-test'),
     ('tools/development/platform-contract.py', 'platform-test'),
     ('tools/development/platform-goldens.py', 'platform-test'),
+    ('tools/development/platform-gate.sh', 'platform-test'),
+    ('tools/development/script-tests.py', 'platform-test'),
+    ('tools/development/test-fonts.py', 'reborn-test'),
     ('tools/development/code-quality.py', 'quality-test'),
     ('tools/development/code-quality-baseline.json', 'quality-test'),
 )
