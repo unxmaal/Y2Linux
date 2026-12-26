@@ -317,6 +317,10 @@ static int claim(Display *d) {
     event("test_claim",0); return 0;
 }
 static int release(Display *d) { (void)d; event("test_release",0); return 0; }
+/* The worst moment for a stop: after the loop looked for one, before it waits. */
+static void before_wait(void) {
+    if (!faccessat(dirfd,"stop-before-wait",F_OK,AT_SYMLINK_NOFOLLOW)) raise(SIGTERM);
+}
 /* A regular file stands for a card. */
 static int claim_for(Display *d, int card) {
     (void)d; struct stat s;
@@ -327,6 +331,7 @@ static int claim_for(Display *d, int card) {
 #else
 static int claim(Display *d) { return d->fd < 0 ? 0 : drmSetMaster(d->fd); }
 static int release(Display *d) { return d->fd < 0 ? 0 : drmDropMaster(d->fd); }
+static void before_wait(void) {}
 /* Only root may claim for a card that a root process held when the player opened it. */
 static int claim_for(Display *d, int card) {
     struct stat own, sent;
@@ -433,6 +438,7 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
         if (notify<0) { if (wait<0||wait>100) wait=100; check_phase=true; }
 #undef SOONER
         struct pollfd p[3]={{.fd=listener,.events=POLLIN},{.fd=client,.events=POLLIN},{.fd=notify,.events=POLLIN}};
+        before_wait();
         int result=poll(p,3,wait>INT32_MAX?INT32_MAX:(int)wait);
         if (result<0 && errno!=EINTR) break;
         if (p[2].revents&POLLIN) { drain_notifications(notify); check_phase=true; }
