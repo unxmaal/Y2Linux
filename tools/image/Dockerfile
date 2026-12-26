@@ -374,6 +374,8 @@ COPY --from=rootfs $OUT/buildroot/host/lib/libfakeroot* $OUT/buildroot/host/lib/
 COPY --from=rootfs $OUT/versions.json $OUT/kernel-source-commit $OUT/
 COPY --from=br-source $BRSRC/COPYING $BRSRC/
 COPY --from=dl wireless-regdb $PROJECT/.cache/buildroot-dl/wireless-regdb/
+# The source notice asks git in both source folders; Reborn's is not needed otherwise.
+RUN --network=none install -d $REBORN
 COPY helpers/package-git /usr/local/bin/git
 COPY helpers/package-ssh-keygen /usr/local/bin/ssh-keygen
 COPY helpers/package.sh helpers/keyroot.py helpers/key_files.py /usr/local/lib/
@@ -381,7 +383,8 @@ COPY helpers/templates /usr/local/lib/templates
 COPY --chown=1000:1000 --parents --from=proj tools/production/package.py \
     tools/production/validate.py tools/production/layout.py tools/production/owner_data.py \
     tools/production/privacy.py tools/production/system_update.py tools/production/composition.py \
-    tools/production/boot_update.py tools/production/application.py tools/validation \
+    tools/production/boot_update.py tools/production/application.py \
+    tools/production/source_notice.py tools/validation \
     tools/connectivity \
     tools/build/bootimage.py tools/build/check_config.py tools/build/dev_initramfs.py \
     tools/build/regulatory.py tools/build/inputs.lock.json docs/INSTALL.md docs/RECOVERY-AND-UPDATES.md docs/architecture \

@@ -28,6 +28,7 @@ import tomllib
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.image import contexts, package  # noqa: E402
 from tools.image.helpers import key_files, rust  # noqa: E402
+from tools.production import source_notice  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
@@ -152,12 +153,18 @@ def empty(folder):
             path.unlink()
 
 
+def pages(linux, reborn):
+    """The GitHub page of each checkout's origin, None if it is elsewhere."""
+    return {'Y2Linux': source_notice.address(linux), 'Y2Reborn': source_notice.address(reborn)}
+
+
 def packaged(a, image, keys, stop):
     """Run the packaging container. It alone gets the keys, as one JSON object on its stdin. It
     has a name and is removed however the run ends. After a run that failed, the package folder
     (empty before) is emptied again."""
     name = f'y2-package-{image.rsplit(":", 1)[-1]}-{os.getpid()}'
-    line = package.command(image, a.stock, a.package, a.public_key, a.public, name)
+    line = package.command(image, a.stock, a.package, a.public_key, a.public, name,
+                           pages(a.linux, a.reborn))
 
     def stopped(number, frame):
         raise SystemExit(128 + number)
@@ -221,6 +228,9 @@ def main(argv=None):
         package.check_key(a.public_key, a.public)
         if a.package.exists() and any(a.package.iterdir()):
             raise SystemExit(f'{a.package}: not empty')
+        if a.public and None in pages(a.linux, a.reborn).values():
+            raise SystemExit('a public package names its source: origin of --linux and --reborn '
+                             'must be on GitHub')
         key_files.say(key_files.render(keys))
     elif keys:
         print(f'{", ".join(keys)}: set, but without --package nothing gets them', flush=True)
