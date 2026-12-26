@@ -18,6 +18,7 @@ typedef long long sqlite3_int64;
 #define SQLITE_OPEN_READONLY 0x00000001
 #define SQLITE_OPEN_URI 0x00000040
 #define SQLITE_OPEN_NOMUTEX 0x00008000
+#define SQLITE_OPEN_NOFOLLOW 0x01000000
 #define SQLITE_STATIC ((void (*)(void *))0)
 
 int sqlite3_open_v2(const char *filename, sqlite3 **db, int flags, const char *vfs);
