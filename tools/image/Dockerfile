@@ -66,6 +66,7 @@ repo='--force-non-repository --repositories-file /dev/null'
 SH
 
 FROM base AS env-check
+ARG TEST_RUN=
 COPY helpers/env.py /usr/local/lib/
 RUN --network=none --mount=type=bind,from=env,target=/env \
     --mount=type=bind,from=env-base,target=/fresh \
@@ -224,6 +225,7 @@ RUN --network=none clang --target=arm-linux-gnueabi -mcpu=cortex-a7 -marm -mfloa
 # Its self-test, as tools/build runs it: qemu-arm, one line, gone before it opens any device. It is
 # the one built program the build starts.
 FROM observer AS observer-test
+ARG TEST_RUN=
 RUN --network=none <<SH
 set -eu
 said=$(timeout 60 qemu-arm -cpu cortex-a7 /y2-observer --selftest)
@@ -361,6 +363,9 @@ RUN --network=none \
 # Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
 # firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
 FROM base AS package
+# The same stamps as output's, outside everything package.sh takes into the package.
+COPY --link --from=env-check /env-checked /checks/environment
+COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
 COPY --from=rootfs $OUT/buildroot/.config $OUT/buildroot/
 COPY --from=rootfs $OUT/buildroot/images $OUT/buildroot/images
 COPY --from=rootfs $OUT/buildroot/target $OUT/buildroot/target
