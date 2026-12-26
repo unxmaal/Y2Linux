@@ -17,7 +17,8 @@ fi
 run dirclean libfreeaptx-dirclean bluez-alsa-dirclean
 rm -rf $B/per-package/libfreeaptx $B/per-package/bluez-alsa
 run bluez-alsa bluez-alsa
-if find $B/per-package $B/build -name '*freeaptx*' | grep .; then
+# Kconfig leaves a record of every option it knows (buildroot-config), set or not.
+if find $B/per-package $B/build -name '*freeaptx*' ! -path '*/buildroot-config/*' | grep .; then
     echo 'public build: libfreeaptx is still there'; exit 1
 fi
 [ ! -e /tmp/git-unknown ] ||
