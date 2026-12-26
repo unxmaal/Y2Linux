@@ -15,7 +15,7 @@ use std::{
 
 /// A name, and the device and inode it had.
 type Given = (PathBuf, (u64, u64));
-type Answer = Box<dyn FnMut(&Path) -> io::Result<()>>;
+type Answer = Box<dyn FnMut(&Path, (u32, u32)) -> io::Result<()>>;
 
 thread_local! {
     static WATCHED: RefCell<Option<Answer>> = const { RefCell::new(None) };
@@ -26,13 +26,13 @@ pub(crate) fn chown_open(fd: BorrowedFd<'_>, uid: u32, gid: u32) -> io::Result<(
     WATCHED.with_borrow_mut(|watched| match watched {
         None => y2p_core::sys::chown_open(fd, uid, gid),
         Some(answer) => {
-            assert_eq!((uid, gid), (PLAYER, PLAYER));
-            answer(&fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd())).unwrap())
+            let path = fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd())).unwrap();
+            answer(&path, (uid, gid))
         }
     })
 }
 
-/// Everything this thread gave to the player, in order: the name it had then, and which file it is.
+/// Everything this thread gave to the one owner, in order: its name then, and which file it is.
 pub(crate) struct Owners {
     given: Rc<RefCell<Vec<Given>>>,
 }
@@ -48,10 +48,19 @@ impl Owners {
     }
 
     /// The change fails with the error number that `answer` has for a name.
-    pub(crate) fn answering(mut answer: impl FnMut(&str) -> Option<i32> + 'static) -> Owners {
+    pub(crate) fn answering(answer: impl FnMut(&str) -> Option<i32> + 'static) -> Owners {
+        Owners::expecting((PLAYER, PLAYER), answer)
+    }
+
+    /// As `answering`, for another owner than the player.
+    pub(crate) fn expecting(
+        owner: (u32, u32),
+        mut answer: impl FnMut(&str) -> Option<i32> + 'static,
+    ) -> Owners {
         let given = Rc::new(RefCell::new(Vec::new()));
         let log = Rc::clone(&given);
-        WATCHED.set(Some(Box::new(move |path| {
+        WATCHED.set(Some(Box::new(move |path, given_to| {
+            assert_eq!(given_to, owner);
             log.borrow_mut().push((path.to_owned(), identity(path)));
             match answer(&path.file_name().unwrap().to_string_lossy()) {
                 Some(number) => Err(io::Error::from_raw_os_error(number)),

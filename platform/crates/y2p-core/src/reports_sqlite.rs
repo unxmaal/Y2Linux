@@ -94,6 +94,8 @@ const DONE: c_int = 101;
 const OPEN_READWRITE: c_int = 0x2;
 const OPEN_CREATE: c_int = 0x4;
 const OPEN_URI: c_int = 0x40;
+/// SQLite 3.31 and later (Buildroot 2026.08 has 3.53.4); an older one ignores it.
+const OPEN_NOFOLLOW: c_int = 0x0100_0000;
 
 /// An SQLite failure as Python's sqlite3 raises it, or the module missing.
 #[derive(Debug, Clone, PartialEq)]
@@ -142,6 +144,15 @@ impl Database {
     /// `sqlite3.connect(name, uri=True, timeout=busy_ms / 1000)` (Python opens read-write-create; a
     /// `mode=ro` URI narrows it).
     pub fn open(name: &str, busy_ms: i32) -> Result<Database, Error> {
+        Database::open_with(name, busy_ms, 0)
+    }
+
+    /// `open` for a database another user may have replaced: no part of its path may be a link.
+    pub fn open_nofollow(name: &str, busy_ms: i32) -> Result<Database, Error> {
+        Database::open_with(name, busy_ms, OPEN_NOFOLLOW)
+    }
+
+    fn open_with(name: &str, busy_ms: i32, flags: c_int) -> Result<Database, Error> {
         let api = api().ok_or(Error::Unavailable)?;
         let c = CString::new(name).map_err(|_| Error::Code(21))?;
         let mut db: Db = std::ptr::null_mut();
@@ -150,7 +161,7 @@ impl Database {
             (api.open_v2)(
                 c.as_ptr(),
                 &mut db,
-                OPEN_READWRITE | OPEN_CREATE | OPEN_URI,
+                OPEN_READWRITE | OPEN_CREATE | OPEN_URI | flags,
                 std::ptr::null(),
             )
         };
@@ -344,3 +355,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "reports_sqlite_tests.rs"]
+mod reports_sqlite_tests;

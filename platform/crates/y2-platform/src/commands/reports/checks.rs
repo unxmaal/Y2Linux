@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
     build::{rel, Progress},
-    json_dict,
+    json_dict, open,
     pyre::{self, lazy, S},
     sha256_hex,
     state::Reports,
@@ -285,8 +285,7 @@ struct Installed {
 
 /// A new Reborn panic of this release.
 fn reborn_crash(root: &Root, value: &mut Reports) -> Result<Fired, Failure> {
-    let panic_path = root.path("/data/reborn/logs/panic-last.json");
-    if panic_path.is_file() {
+    if let Ok(panic) = open(root, "/data/reborn/logs/panic-last.json") {
         // One report per crash, not per rewrite: a crash at every start (playlists.rs:223, #49)
         // rewrote the file each restart, every boot.
         let record: PanicRecord = read_as(json_dict(root, "/data/reborn/logs/panic-last.json"));
@@ -302,9 +301,7 @@ fn reborn_crash(root: &Root, value: &mut Reports) -> Result<Fired, Failure> {
             sha256_hex(text.as_bytes())[..16].to_owned()
         } else {
             use std::os::unix::fs::MetadataExt;
-            std::fs::metadata(&panic_path)
-                .map_or(0, |m| m.mtime())
-                .to_string()
+            panic.metadata().map_or(0, |m| m.mtime()).to_string()
         };
         // A panic of an earlier release is not news on this one: a player that updated past 8.12
         // resent its old #49 panic once (19a41489, d48362a7). Its hash is still recorded and the

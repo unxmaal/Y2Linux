@@ -16,11 +16,11 @@ use std::{ffi::CString, io, os::fd::OwnedFd, path::Path};
 use y2p_contract::reports::ReportPhase;
 pub use y2p_core::mounts::mountinfo;
 #[cfg(not(test))]
-use y2p_core::sys::chown_open;
+pub(super) use y2p_core::sys::chown_open;
 use y2p_core::Root;
 
 #[cfg(test)]
-use owners::chown_open;
+pub(super) use owners::chown_open;
 
 /// `media.can_write`: True when the SD takes writes now or on a window (not for a damaged card).
 pub use crate::commands::storage::media::can_write;

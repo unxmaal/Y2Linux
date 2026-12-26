@@ -185,7 +185,7 @@ fn files_without_a_size_are_read_through() {
     if !std::path::Path::new("/proc/version").is_file() {
         return; // needs procfs
     }
-    let (data, cut) = read_bytes(&Root::new("/"), "/proc/version").unwrap();
+    let (data, cut) = read_bytes(File::open("/proc/version").unwrap()).unwrap();
     assert!(data.starts_with(b"Linux version"));
     assert!(!cut);
     assert!(FILES.contains(&"/sys/kernel/debug/regmap/*-0030/registers"));
