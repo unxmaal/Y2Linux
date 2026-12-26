@@ -92,8 +92,11 @@ class Reborn(unittest.TestCase):
     def test_no_test_is_left_out(self):
         # Those that need a range of users say SKIPPED by themselves; the step may not insist.
         text = text_of('reborn-test')
-        self.assertNotIn('--skip', text)
         self.assertNotIn('MOGRIX_NEED_USER_RANGE', text)
+        # The one cargo cannot start as it needs is run by itself, and must have run.
+        self.assertEqual(re.findall(r'--skip (\w+)', text), ['no_signal_is_ignored_or_blocked'])
+        self.assertIn('--exact no_signal_is_ignored_or_blocked', text)
+        self.assertIn("grep -q '1 passed'", text)
 
     def test_what_the_launchers_tests_start_is_there(self):
         packages = text_of('test-base').split()
@@ -110,6 +113,15 @@ class Reborn(unittest.TestCase):
     def test_ffmpeg_is_the_locked_archive(self):
         text = text_of('ffmpeg-host')
         self.assertIn('ARCHIVE_SHA256', text)
+
+    def test_ffmpeg_can_decode_png(self):
+        # configure leaves the decoder out without a word where zlib's headers are missing.
+        self.assertEqual(stages()['ffmpeg-host'][0], 'test-base')
+        self.assertIn('zlib1g-dev', text_of('test-base'))
+        self.assertIn('CONFIG_PNG_DECODER 1', text_of('ffmpeg-host'))
+
+    def test_ffmpeg_is_checked_before_it_is_unpacked(self):
+        text = text_of('ffmpeg-host')
         self.assertIn('sha256sum -c', text)
 
 
