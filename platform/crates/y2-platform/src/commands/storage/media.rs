@@ -212,14 +212,6 @@ fn cards_in_slot(root: &Root) -> Vec<(Option<String>, Option<String>)> {
     cards
 }
 
-/// Admit the card again after an owner operation unmounted it and then stopped (`mounted`: it was
-/// mounted before).
-fn readmit(root: &Root, mounted: bool) {
-    if mounted && mounts_at(root, SD).is_empty() {
-        let _ = operation(root, "mount");
-    }
-}
-
 /// media-lifecycle.json: what reconcile last did.
 pub(crate) fn lifecycle(root: &Root) -> MediaRecord {
     y2p_core::lenient::read(root.json_object("/run/y2/media-lifecycle.json"))

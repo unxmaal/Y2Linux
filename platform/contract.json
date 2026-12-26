@@ -11466,7 +11466,7 @@
    "writes": [
     {
      "path": "/dev/<sd disk>",
-     "how": "os.open O_RDWR|O_SYNC; pwrite 512 zero bytes to sectors 1..2047 and last 64 sectors, then MBR at 0 (one type 0x83 partition from 2048, size min(sectors-2048, 0xFFFFFFFF), CHS fe ff ff), fsync, ioctl BLKRRPART 0x125F",
+     "how": "os.open O_RDWR|O_SYNC; pwrite 512 zero bytes to sectors 1..2111 (the old filesystem's head is in 2048..2111) and last 64 sectors, then MBR at 0 (one type 0x83 partition from 2048, size min(sectors-2048, 0xFFFFFFFF), CHS fe ff ff), fsync, ioctl BLKRRPART 0x125F",
      "shape": "raw"
     },
     {
@@ -11478,12 +11478,17 @@
      "path": "/run/y2/media.json",
      "how": "atomic_json when apply_change ended not 'Starting'; else via operation",
      "shape": "record"
+    },
+    {
+     "path": "/run/y2/media-lifecycle.json",
+     "how": "retry set right before mkfs.ext4 until the card is back, if it had been mounted, then as before: after a killed command the service looks at the card once the tool is gone; a half-made filesystem has no superblock and is refused",
+     "shape": "record"
     }
    ],
    "locks": [
     {
      "path": "/run/y2/media.lock",
-     "mode": "EX|NB in apply_change, released, then EX|NB again in operation('mount')",
+     "mode": "EX|NB until the card is mounted again; the tools inherit it, so it lasts until a killed one is gone too",
      "on_busy": "exception -> main.py error JSON"
     }
    ],
@@ -11503,6 +11508,10 @@
     {
      "what": "release_sd explicit",
      "seconds": 2
+    },
+    {
+     "what": "end of a killed tool, only after one was killed",
+     "seconds": 30
     }
    ],
    "subprocesses": [
@@ -11610,12 +11619,17 @@
      "path": "/run/y2/media.json",
      "how": "atomic_json",
      "shape": "record"
+    },
+    {
+     "path": "/run/y2/media-lifecycle.json",
+     "how": "retry set from before the unmount until the card is back, if it had been mounted, then as before",
+     "shape": "record"
     }
    ],
    "locks": [
     {
      "path": "/run/y2/media.lock",
-     "mode": "EX|NB twice (change, then mount)",
+     "mode": "EX|NB until the card is mounted again; the tools inherit it, so it lasts until a killed one is gone too",
      "on_busy": "exception"
     }
    ],
@@ -11631,6 +11645,10 @@
     {
      "what": "umount",
      "seconds": 10
+    },
+    {
+     "what": "end of a killed tool, only after one was killed",
+     "seconds": 30
     }
    ],
    "subprocesses": [
@@ -12276,7 +12294,7 @@
    "locks": [
     {
      "path": "/run/y2/internal-media.lock",
-     "mode": "flock EX|NB",
+     "mode": "flock EX|NB; e2fsck inherits it, so it lasts until a killed one is gone too",
      "on_busy": "exception -> main.py error JSON"
     }
    ],
@@ -12521,7 +12539,7 @@
    "locks": [
     {
      "path": "/run/y2/internal-media.lock",
-     "mode": "EX|NB for the format step, released, then again in mount()",
+     "mode": "EX|NB for the format step, released, then again in mount(); there e2fsck inherits it",
      "on_busy": "exception"
     }
    ],
@@ -12697,7 +12715,7 @@
    "locks": [
     {
      "path": "/run/y2/internal-media.lock",
-     "mode": "EX|NB for the whole setup",
+     "mode": "EX|NB for the whole setup; e2fsck inherits it, so it lasts until a killed one is gone too",
      "on_busy": "exception -> main.py error JSON"
     }
    ],

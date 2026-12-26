@@ -81,6 +81,11 @@ impl<'a> Away<'a> {
         } else if self.mounted && mounts_at(self.root, SD).is_empty() && mount().is_err() {
             return Ok(()); // the failure of the work is the answer
         }
+        self.restore()
+    }
+
+    /// The card stays as it is: nothing is left to do for the service.
+    pub(super) fn restore(&self) -> Result<(), Failure> {
         match &self.before {
             Some(before) => atomic_json(&self.root.path(LIFECYCLE), before, false),
             None => Ok(()),

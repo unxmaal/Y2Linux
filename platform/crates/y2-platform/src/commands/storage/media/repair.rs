@@ -228,9 +228,9 @@ pub(super) fn repair_with(root: &Root, tell: &mut dyn FnMut(&str)) -> Result<Med
     Ok(state)
 }
 
-/// Whether a killed repairer ended in time. `fsck.fat` does not hold the card exclusively: a mount
+/// Whether a killed program ended in time. `fsck.fat` does not hold the card exclusively: a mount
 /// would succeed beside its last write.
-fn ends(root: &Root, mut living: Box<dyn command::Living>) -> bool {
+pub(super) fn ends(root: &Root, mut living: Box<dyn command::Living>) -> bool {
     for _ in 0..ENDS_SECONDS * 10 {
         if living.gone() {
             return true;
