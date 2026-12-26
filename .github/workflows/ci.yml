@@ -185,7 +185,12 @@ jobs:
       # the /data record compatibility and Reborn's contract test; prints GATE OK or GATE FAIL <stage>.
       - name: Platform gate
         working-directory: Y2Linux
-        run: tools/development/platform-gate.sh
+        env:
+          Y2_ALL_TESTS: '1'
+        run: |
+          # The power daemon's cases need a user namespace, which Ubuntu 24.04 refuses by default.
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          tools/development/platform-gate.sh
       # The gate prints only "GATE FAIL Reborn contract" when that last stage fails; this shows why.
       - name: Reborn contract test, in full
         if: failure()
