@@ -25,6 +25,20 @@ fn string(value: &str) -> Value {
 }
 
 #[test]
+fn a_report_names_the_start_scripts_that_failed() {
+    let record = projected(
+        r#"{"failed_scripts":["S50dropbear","S02y2-data","S1x","S50Home Wi-Fi"],"last_stage":"S50dropbear"}"#,
+    );
+    assert_eq!(
+        record,
+        loads_text(
+            r#"{"failed_scripts":["S50dropbear","S02y2-data","[redacted]","[redacted]"],"last_stage":"[redacted]"}"#
+        )
+        .unwrap()
+    );
+}
+
+#[test]
 fn projection_and_event_excerpts_never_include_private_free_text() {
     let secret = "unique-personal-secret";
     let raw = format!(

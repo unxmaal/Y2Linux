@@ -133,8 +133,6 @@ run() {
 }
 # `report save` answers saved:false (exit 0) when that storage is not mounted.
 save_report() {
-    [ ! -e "$RUN/report-saved" ] || return 0
-    record "$RUN/report-saved" ''
     for to in internal sd; do
         if /usr/sbin/y2-platform report save --to "$to" --topic crash 2>/dev/null |
                 grep -Eq '"saved": ?true'; then
@@ -166,8 +164,10 @@ explain() {
     [ "$error" = "$folded" ] ||
         error="$(printf '%s\n' "$error" | sed '2s/^\(.\{27\}\).*/\1/'))"
 }
+# BusyBox takes no number for its own group, which is always there.
+saving() { [ -n "$saver" ] && kill -0 "$saver" 2>/dev/null; }
 report_line() {
-    if [ -n "$saver" ] && kill -0 "$saver" 2>/dev/null; then
+    if saving; then
         echo 'Saving a report...'
         return
     fi
@@ -200,7 +200,7 @@ while :; do
     record "$LOG" '{%s}\n' "$event"
     explain
     report='Saving a report...'
-    [ ! -e "$RUN/report-saved" ] || report=$(report_line)
+    [ ! -s "$RUN/report-saved" ] || report=$(report_line)
     # A progress file would draw a bar.
     rm -f /run/y2/recovery-progress
     write_screen
@@ -211,8 +211,9 @@ while :; do
     else
         old_screen
     fi
-    # In the background: the screen shows at once and a stop is not held up.
-    if [ ! -e "$RUN/report-saved" ]; then
+    # In the background: the screen shows at once and a stop is not held up. Again after a change
+    # of the card while no storage has taken the report.
+    if [ ! -s "$RUN/report-saved" ] && ! saving; then
         save_report >/dev/null 2>&1 &
         saver=$!
     fi
