@@ -113,12 +113,13 @@ impl Arbiter {
     fn event(&mut self, event: Event) {
         match event {
             Event::Request(request, client) => self.request(request, client),
-            Event::Gone(id, _) => {
+            Event::Gone(id, place) => {
                 let before = self.subscribers.len();
                 self.subscribers.retain(|c| c.id != id);
                 if self.subscribers.len() < before {
                     self.bt.gone(id, self.subscribers.is_empty());
                 }
+                drop(place);
             }
             Event::Bluetooth(state) => {
                 self.bluetooth = *state;
@@ -128,11 +129,26 @@ impl Arbiter {
         }
     }
 
-    fn request(&mut self, request: Request, client: Client) {
+    fn request(&mut self, request: Request, mut client: Client) {
+        // The sleep helper's and `y2-radio`'s.
+        let kept = matches!(
+            request,
+            Request::Quiesce { .. }
+                | Request::Restore { .. }
+                | Request::RestartBluetooth
+                | Request::ReloadCodecs
+        );
+        if kept && client.uid == server::PLAYER {
+            client.reply(Reply::refused("not_allowed"));
+            return;
+        }
         match request {
             Request::Subscribe => {
                 client.send(&Message::State(Box::new(self.state())));
-                self.subscribers.push(client);
+                client.taken();
+                if !self.subscribers.iter().any(|c| c.id == client.id) {
+                    self.subscribers.push(client);
+                }
             }
             Request::State => {
                 client.send(&Message::State(Box::new(self.state())));
