@@ -7,7 +7,8 @@ from pathlib import Path
 def command(image, stock, export, public_key, public, name=None):
     """The docker command that packages; export must be empty, a private package needs a key.
     The container reads the owner's keys from stdin (helpers/keyroot.py): nothing about them is
-    in its specification, which Docker keeps on disk even after the container is removed."""
+    in its specification, which Docker keeps on disk even after the container is removed.
+    --init: as process 1 the shell would ignore the signal that stops a run."""
     stock, export = Path(stock).resolve(), Path(export).resolve()
     if export.exists() and any(export.iterdir()):
         raise SystemExit(f'{export}: not empty')
@@ -18,7 +19,7 @@ def command(image, stock, export, public_key, public, name=None):
     if not public:
         mounts.append(f'{Path(public_key).resolve()}:/owner.pub:ro')
     line = ['docker', '--context', 'rootless', 'run', '--rm', '--network=none', '--user', '0:0',
-            '--interactive', '--log-driver', 'none']
+            '--init', '--interactive', '--log-driver', 'none']
     if name:
         line += ['--name', name]
     for mount in mounts:
