@@ -8,7 +8,7 @@ use steps::{LONG_PRESS_RESET, WATCHDOG_POWERS_OFF};
 
 pub use y2p_contract::power::{Acknowledgement, Intent, IntentState, ShutdownAction};
 
-use crate::reply::{atomic_json, live_state, private_directory, Failure};
+use crate::reply::{live_state, private_directory, At, Failure};
 use serde_json::Value;
 use std::{fs::File, io::Write};
 use y2p_core::{lenient::Shaped, power_identity::process_identity, py, Root};
@@ -90,11 +90,12 @@ impl Coordinator {
 
     pub fn publish(&self) -> Result<(), Failure> {
         private_directory(&self.root.path("/run/y2"))?;
-        atomic_json(
+        y2p_core::record::shared_json(
             &self.root.path("/run/y2/shutdown.json"),
             &self.intent,
             false,
-        )?;
+        )
+        .at(self.root.path("/run/y2/shutdown.json"))?;
         live_state(&self.root, "shutdown", &self.intent);
         Ok(())
     }

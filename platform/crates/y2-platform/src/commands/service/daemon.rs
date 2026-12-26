@@ -192,7 +192,8 @@ impl Service {
                 monotonic_s: root.clock().monotonic(),
                 supplicant_events: self.monitor.summary(None).into_sorted(),
             };
-            atomic_json(&runtime.join("network.json"), &record, false)?;
+            y2p_core::record::shared_json(&runtime.join("network.json"), &record, false)
+                .at(runtime.join("network.json"))?;
             let activity = coexistence.observe(root, &value, before)?;
             channel_mask.follow(root, &value, before);
             if value.association.as_deref() == Some("COMPLETED")
@@ -201,11 +202,12 @@ impl Service {
                 let heavy = activity.get("wifi_heavy_transfer") == Some(&Value::Bool(true));
                 wifi_policy(root, heavy)?;
             }
-            atomic_json(
+            y2p_core::record::shared_json(
                 &runtime.join("time-status.json"),
                 &super::time_status(root),
                 false,
-            )?;
+            )
+            .at(runtime.join("time-status.json"))?;
             reconcile = media_reconcile(root, reconcile, before);
             verify = media_verify(root, verify, before);
             if value.state == "Online" && ntp_timer.due(before, 60.0) && !ntp_running(root) {

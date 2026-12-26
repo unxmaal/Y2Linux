@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use crate::{
     commands::time::{floor, plausible, rtc_write, status_at, wall, Recorded, ANCHOR, LAST},
-    reply::{atomic_json, lock, private_directory, write_text, Failure, Outcome, Reply},
+    reply::{atomic_json, lock, private_directory, write_text, At, Failure, Outcome, Reply},
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -90,11 +90,12 @@ fn set_manual_inner(root: &Root, epoch: i64) -> Result<Anchor, Failure> {
     let mut value = Anchor::now(root, json!(epoch), "manual");
     atomic_json(&runtime.join("time.json"), &value, false)?;
     // Readers of the status (scrobbling) see the untrusted clock at once.
-    atomic_json(
+    y2p_core::record::shared_json(
         &runtime.join("time-status.json"),
         &status_at(root, epoch as f64, json!(epoch)),
         false,
-    )?;
+    )
+    .at(runtime.join("time-status.json"))?;
     let directory = root.path("/data/system/platform");
     private_directory(&directory)?;
     atomic_json(&directory.join("time-last.json"), &value, true)?;

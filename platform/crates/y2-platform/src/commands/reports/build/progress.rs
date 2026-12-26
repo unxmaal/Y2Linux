@@ -99,7 +99,7 @@ impl Progress {
         // The screen goes without; the report does not.
         if let Some(parent) = sink.path.parent() {
             if std::fs::create_dir_all(parent).is_ok() || parent.is_dir() {
-                let _ = y2p_core::record::atomic_json(&sink.path, &record, false, 0o600);
+                let _ = y2p_core::record::shared_json(&sink.path, &record, false);
             }
         }
     }

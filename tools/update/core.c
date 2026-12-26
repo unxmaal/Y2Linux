@@ -344,9 +344,15 @@ static void progress(unsigned percent, const char *step) {
     if (fd < 0)
         return;
     bool ok = n > 0 && writeall(fd, buf, (size_t)n);
+    if (!recovery_env) { /* the player reads it: group 991, 0640; no root passes */
+        ok = ok && (!fchown(fd, (uid_t)-1, 991) || errno == EPERM || errno == EINVAL);
+        ok = ok && !fchmod(fd, 0640);
+    }
     close(fd);
     if (ok)
         rename(path(tmp), path(progress_name));
+    else
+        unlink(path(tmp));
 }
 /* A step that moves the bar from base to base+span over total bytes. */
 static struct {
