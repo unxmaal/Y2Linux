@@ -3,8 +3,8 @@
 # Startup stderr is bounded by replacement; JSONL and panic evidence live on Y2DATA.
 #
 # An exhausted budget used to leave whatever the DRM last close restored (the
-# stale fbdev buffer) lit until the battery ran out (#49). Now the splash shows
-# "Couldn't Start", and Reborn gets a new budget when the SD card is inserted
+# stale fbdev buffer) lit until the battery ran out (#49). Now a screen says
+# "Couldn't Start" and why, and Reborn gets a new budget when the SD card is inserted
 # or removed: a file on it can be what Reborn fails on. After ten minutes the
 # light goes out; on battery the player powers off instead of draining.
 #
@@ -15,6 +15,8 @@ set -u
 umask 077
 child=
 screen=
+text_screen=
+saver=
 napper=
 LOG=/data/reborn/logs/supervisor-last.json
 LIGHT=/sys/class/backlight/y2-backlight/bl_power
@@ -23,6 +25,10 @@ stop_screen() {
         kill -TERM "$screen" 2>/dev/null || :
         wait "$screen" 2>/dev/null || :
         screen=
+        # y2-recovery-ui leaves the light on.
+        [ -z "$text_screen" ] || echo 4 >"$LIGHT" 2>/dev/null || :
+        text_screen=
+        rm -f /run/y2/recovery-screen
     fi
 }
 cleanup() {
@@ -34,7 +40,8 @@ cleanup() {
     fi
     [ -z "$napper" ] || kill "$napper" 2>/dev/null || :
     stop_screen
-    rm -f /run/reborn/supervisor.pid /run/reborn/process.pid
+    # Also when the stop came before the screen had started.
+    rm -f /run/reborn/supervisor.pid /run/reborn/process.pid /run/y2/recovery-screen
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM
@@ -63,6 +70,8 @@ run() {
         [ "$attempt" -lt "$1" ] || break
         sleep $((attempt * 2))
     done
+    # Here, so that a change while the screen starts is not missed.
+    seen=$(card)
     return 1
 }
 # `report save` answers saved:false (exit 0) when that storage is not mounted.
@@ -70,23 +79,85 @@ save_report() {
     [ ! -e /run/reborn/report-saved ] || return 0
     : >/run/reborn/report-saved
     for to in internal sd; do
-        /usr/sbin/y2-platform report save --to "$to" --topic crash 2>/dev/null |
-            grep -Eq '"saved": ?true' && return 0
+        if /usr/sbin/y2-platform report save --to "$to" --topic crash 2>/dev/null |
+                grep -Eq '"saved": ?true'; then
+            printf '%s\n' "$to" >/run/reborn/report-saved
+            return 0
+        fi
     done
 }
-run 5 && exit 0
-while :; do
-    printf '{"event":"restart_budget_exhausted","attempts":5}\n' >"$LOG"
+# Why the last start failed: the player's fatal record, else how it ended.
+explain() {
+    reason='The app stopped 5 times.'
+    if [ "$result" -gt 128 ]; then error="signal $((result - 128))"; else error="exit $result"; fi
+    last=$(tail -n 1 /data/reborn/logs/startup-last.jsonl 2>/dev/null)
+    case "$last" in *'"event":"fatal"'*)
+        case "$last" in *'"reason":"screen"'*) reason='No picture after 5 tries.' ;; esac
+        error=$(printf '%s\n' "$last" |
+            sed -nE 's/.*"message":"(([^"\\]|\\.)*)".*/\1/p' |
+            sed 's/\\\(["\\]\)/\1/g') ;;
+    esac
+    # Two lines of 28 columns, folded as init's rescue screen does.
+    folded=$(printf '(%s)\n' "$error" | fold -s -w 28 | sed 's/ *$//')
+    error=$(printf '%s\n' "$folded" | head -n 2)
+    [ "$error" = "$folded" ] ||
+        error="$(printf '%s\n' "$error" | sed '2s/^\(.\{27\}\).*/\1/'))"
+}
+report_line() {
+    if [ -n "$saver" ] && kill -0 "$saver" 2>/dev/null; then
+        echo 'Saving a report...'
+        return
+    fi
+    case "$(cat /run/reborn/report-saved 2>/dev/null)" in
+        internal) echo 'Report: Internal Storage' ;;
+        sd) echo 'Report: SD card' ;;
+        *) echo 'No report could be saved.' ;;
+    esac
+}
+write_screen() {
+    printf '%s\n' "Couldn't Start" "$reason" "$error" "$report" 'Connect to a computer.' \
+        >/run/y2/recovery-screen.tmp &&
+        mv -f /run/y2/recovery-screen.tmp /run/y2/recovery-screen
+}
+old_screen() {
+    text_screen=
     /usr/libexec/reborn-splash --failed &
     screen=$!
+}
+run 5 && exit 0
+# The boot screen still holds the display if Reborn never showed a picture.
+killall reborn-splash 2>/dev/null
+while :; do
+    printf '{"event":"restart_budget_exhausted","attempts":5}\n' >"$LOG"
+    explain
+    report='Saving a report...'
+    [ ! -e /run/reborn/report-saved ] || report=$(report_line)
+    # A progress file would draw a bar.
+    rm -f /run/y2/recovery-progress
+    write_screen
+    if [ -x /usr/libexec/y2-recovery-ui ]; then
+        /usr/libexec/y2-recovery-ui &
+        screen=$!
+        text_screen=1
+    else
+        old_screen
+    fi
     # In the background: the screen shows at once and a stop is not held up.
-    save_report >/dev/null 2>&1 &
-    seen=$(card)
+    if [ ! -e /run/reborn/report-saved ]; then
+        save_report >/dev/null 2>&1 &
+        saver=$!
+    fi
     waited=0
     while [ "$(card)" = "$seen" ]; do
         nap 5
         waited=$((waited + 5))
         [ ! -s /run/y2/shutdown.json ] || exit 0
+        # It gives up after 30 s without the display.
+        if [ -n "$text_screen" ] && ! kill -0 "$screen" 2>/dev/null; then old_screen; fi
+        if [ -n "$screen" ] && [ "$(report_line)" != "$report" ]; then
+            report=$(report_line)
+            write_screen
+        fi
         [ "$waited" -eq 600 ] || continue
         stop_screen
         echo 4 >"$LIGHT" 2>/dev/null || :
