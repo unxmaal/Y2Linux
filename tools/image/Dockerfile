@@ -3,6 +3,9 @@
 # The Y2 system image from committed sources. tools/image/build.py makes the contexts and passes
 # every argument; nothing here asks git, and only the apt step has a network.
 #   locked-env -> linux-source -> kernel-source -> kernel
+#   env-unpack -> env-base -> env-check (compares the env folder) -> output
+#   locked-env -> observer -> observer-test -> output
+#   base -> rust (mounted into platform and reborn-build)
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> keys -> images -> output
 #   keys -> package (run afterwards by tools/image/package.py, with the stock firmware)
@@ -41,6 +44,31 @@ RUN --network=none install -d -o builder -g builder "$WORK"
 FROM scratch AS locked-env
 COPY --from=env / /
 ENV PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+# The same userspace made again from the locked archives, as tools/build/prepare.py makes it.
+# Its files are what the env folder's must be; the folder is what the stages above are given.
+FROM base AS env-unpack
+COPY --parents --from=proj tools/build/prepare.py tools/build/inputs.lock.json \
+    tools/build/connectivity-host.lock.json /project/
+COPY helpers/env.py /usr/local/lib/
+RUN --network=none --mount=type=bind,from=downloads,target=/downloads \
+    --mount=type=bind,from=apks,target=/apks PYTHONPATH=/project \
+    python3 /usr/local/lib/env.py unpack /project/tools/build /downloads /apks /rootfs /packages
+
+FROM scratch AS env-base
+COPY --from=env-unpack /rootfs/ /
+RUN --network=none --mount=type=bind,from=env-unpack,source=/packages,target=/packages <<SH
+set -eu
+repo='--force-non-repository --repositories-file /dev/null'
+/sbin/apk add --no-network $repo /packages/base/*.apk
+/sbin/apk add --no-network $repo /packages/extra/*.apk
+SH
+
+FROM base AS env-check
+COPY helpers/env.py /usr/local/lib/
+RUN --network=none --mount=type=bind,from=env,target=/env \
+    --mount=type=bind,from=env-base,target=/fresh \
+    python3 /usr/local/lib/env.py compare /env /fresh /env-checked
 
 # The kernel. /src, /build and /project are the paths tools/build/run.py gives it.
 FROM locked-env AS linux-source
@@ -182,7 +210,7 @@ done
 python3 tools/development/audio-fixtures.py /tmp/prog/audio
 SH
 
-# y2-observer. Its self-test is left out: no built player program is started on the build machine.
+# y2-observer.
 FROM locked-env AS observer
 COPY --parents --from=proj initramfs/start.S initramfs/init.c initramfs/*.h kernel/usb \
     kernel/diagnostic /project/
@@ -191,6 +219,23 @@ RUN --network=none clang --target=arm-linux-gnueabi -mcpu=cortex-a7 -marm -mfloa
     -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pie -nostdlib -static \
     -fuse-ld=lld -Wl,--build-id=none,-e,_start,--gc-sections,-z,max-page-size=4096 \
     -Wall -Wextra -Werror /project/initramfs/start.S /project/initramfs/init.c -o /y2-observer
+
+# Its self-test, as tools/build runs it: qemu-arm, one line, gone before it opens any device. It is
+# the one built program the build starts.
+FROM observer AS observer-test
+RUN --network=none <<SH
+set -eu
+said=$(timeout 60 qemu-arm -cpu cortex-a7 /y2-observer --selftest)
+[ "$said" = 'Y2DIAG SELFTEST ARM EABI OK' ] || { echo "y2-observer --selftest said: $said"; exit 1; }
+echo "$said" > /observer-selftest
+SH
+
+# The Rust toolchain of the official archives, in the layout of a rustup folder.
+FROM base AS rust
+COPY --from=proj tools/build/rust-toolchain.lock.json /in/
+COPY helpers/rust.py /usr/local/lib/
+RUN --network=none --mount=type=bind,from=rust-dist,target=/dist \
+    python3 /usr/local/lib/rust.py unpack /in/rust-toolchain.lock.json /dist /toolchain
 
 # Our packages, in three branches side by side. Each leaves in $OUT/carry what the root needs of
 # its packages: stamps, file lists and own files. At most 6 jobs in all: 1, 2 and 3.
@@ -220,8 +265,8 @@ COPY --chown=1000:1000 --from=br-config /platform/Config.in $PROJECT/buildroot/
 COPY --chown=1000:1000 --from=br-config /platform/y2_production_defconfig \
     $PROJECT/buildroot/configs/
 ARG PLATFORM_TREE
-RUN --network=none --mount=type=bind,from=rust,source=bin,target=/opt/rust/bin \
-    --mount=type=bind,from=rust,source=lib,target=/opt/rust/lib <<SH
+RUN --network=none --mount=type=bind,from=rust,source=/toolchain/bin,target=/opt/rust/bin \
+    --mount=type=bind,from=rust,source=/toolchain/lib,target=/opt/rust/lib <<SH
 set -eu
 export Y2_PLATFORM_CARGO=/opt/rust/bin/cargo Y2_PLATFORM_TREE=$PLATFORM_TREE
 sh /usr/local/lib/branch.sh platform 2 y2-platform
@@ -234,8 +279,8 @@ COPY --chown=1000:1000 --from=br-config /reborn/Config.in $PROJECT/buildroot/
 COPY --chown=1000:1000 --from=br-config /reborn/y2_production_defconfig $PROJECT/buildroot/configs/
 COPY --chown=1000:1000 --from=reborn . $REBORN/
 ARG REBORN_COMMIT
-RUN --network=none --mount=type=bind,from=rust,source=bin,target=/opt/rust/bin \
-    --mount=type=bind,from=rust,source=lib,target=/opt/rust/lib <<SH
+RUN --network=none --mount=type=bind,from=rust,source=/toolchain/bin,target=/opt/rust/bin \
+    --mount=type=bind,from=rust,source=/toolchain/lib,target=/opt/rust/lib <<SH
 set -eu
 export REBORN_CARGO=/opt/rust/bin/cargo Y2_REBORN_COMMIT=$REBORN_COMMIT
 sh /usr/local/lib/branch.sh reborn 3 reborn
@@ -363,6 +408,9 @@ COPY --chown=1000:1000 --from=images /out/ $OUT/
 # The old output folder, file for file.
 FROM scratch AS output
 ARG WORK NAME
+# The checks' stamps: without a copy BuildKit would skip their stages.
+COPY --link --from=env-check /env-checked /checks/environment
+COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
 COPY --link --from=images /out/ /
 COPY --link --from=kernel /out/ /kernel/
 COPY --link --from=programs /tmp/prog/ /
