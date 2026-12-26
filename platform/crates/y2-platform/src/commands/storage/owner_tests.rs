@@ -1002,9 +1002,7 @@ fn giving_up_tells_only_what_was_not_told() {
 
 #[test]
 fn the_player_reads_the_state_and_cannot_replace_it() {
-    let status = fs::read_to_string("/proc/self/status").unwrap();
-    if !status.lines().any(|l| l.starts_with("Uid:\t0\t0\t")) {
-        eprintln!("not root: the_player_reads_the_state_and_cannot_replace_it did not run");
+    if !y2p_core::needs::root() {
         return;
     }
     let fixture = songs();
