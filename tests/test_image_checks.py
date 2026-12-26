@@ -1,8 +1,13 @@
 """The checks inside the image build: their stages, their stamps and the root's own check."""
+import io
+from pathlib import Path
 import re
+import tarfile
+import tempfile
 import unittest
 
 from tests.test_image_dockerfile import IMAGE, stages, text_of
+from tools.image.helpers import check_root
 
 # Every stage that checks and the stamp it leaves; output and package keep them under these names.
 STAMPS = {
@@ -12,6 +17,7 @@ STAMPS = {
     'quality-test': ('/quality-test', 'quality'),
     'platform-test': ('/stamp/platform-test', 'platform'),
     'reborn-test': ('/stamp/reborn-test', 'reborn'),
+    'root-test': ('/root-test', 'root'),
 }
 
 
@@ -87,6 +93,56 @@ class Reborn(unittest.TestCase):
         text = text_of('ffmpeg-host')
         self.assertIn('ARCHIVE_SHA256', text)
         self.assertIn('sha256sum -c', text)
+
+
+NAMES = {'WIFI.defaults'}
+LINK = 'lib/firmware/mediatek/mt6582'
+APTX = 'usr/lib/libfreeaptx.so.0.2.2'
+
+
+class Root(unittest.TestCase):
+    def failures(self, variant, files=(), link='/data/firmware/mt6582'):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'rootfs.tar'
+            with tarfile.open(path, 'w') as tar:
+                for name in files:
+                    tar.addfile(tarfile.TarInfo('./' + name), io.BytesIO())
+                if link:
+                    entry = tarfile.TarInfo('./' + LINK)
+                    entry.type, entry.linkname = tarfile.SYMTYPE, link
+                    tar.addfile(entry)
+            return check_root.failures(path, variant, NAMES)
+
+    def test_each_variant_as_it_should_be(self):
+        self.assertEqual(self.failures('public'), [])
+        self.assertEqual(self.failures('private', [APTX]), [])
+
+    def test_a_radio_file_fails(self):
+        for name in ('lib/firmware/WIFI.defaults', 'lib/firmware/WIFI_RAM_CODE_6582',
+                     'etc/WMT_SOC.cfg', 'lib/firmware/mt6627_fm_v1_patch.bin'):
+            with self.subTest(name):
+                found = self.failures('public', [name])
+                self.assertEqual(found, [f'MediaTek radio file in the root: {name}'])
+
+    def test_the_link_to_the_owners_firmware(self):
+        for link in (None, '/elsewhere'):
+            self.assertIn(LINK, self.failures('public', link=link)[0])
+
+    def test_libfreeaptx_by_variant(self):
+        self.assertIn(APTX, self.failures('public', [APTX])[0])
+        self.assertIn('private', self.failures('private')[0])
+        # Kconfig's or a plugin's name alone is not the library.
+        self.assertTrue(self.failures('private', ['usr/share/freeaptx.txt']))
+
+    def test_an_unknown_variant_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.failures('other')
+
+    def test_the_stage_checks_the_built_root(self):
+        text = text_of('root-test')
+        self.assertIn('from=rootfs,source=$OUT/buildroot', text)
+        self.assertIn('verify-ffmpeg.py --buildroot-output', text)
+        self.assertIn('check_root.py /built/images/rootfs.tar $VARIANT', text)
 
 
 if __name__ == '__main__':

@@ -16,7 +16,7 @@ LOCK = {'source_date_epoch': 7, 'build_user': 'u', 'build_host': 'h', 'base_arch
 
 
 TARGETS = ['kernel-out', 'kernel-check', 'quality-test', 'platform-test', 'reborn-test',
-           'output']
+           'root-test', 'output']
 
 
 @unittest.skipUnless(shutil.which('git'), 'needs git')
