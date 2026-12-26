@@ -62,3 +62,62 @@ class Command(unittest.TestCase):
                         '--out', '/nonexistent/o', '--min-free-gb', '1000000000'])
         started.assert_not_called()
         made.assert_not_called()
+
+
+@unittest.skipUnless(shutil.which('git'), 'needs git')
+class Main(unittest.TestCase):
+    """main() up to the docker commands, which are recorded and not run."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.repo = self.root / 'repo'
+        self.first = commit(self.repo, {
+            'tools/build/inputs.lock.json': json.dumps(LOCK),
+            'buildroot/inputs.lock.json': json.dumps({'version': '1', 'source_date_epoch': 9}),
+            'tools/production/release.json': json.dumps({'rootfs_version': 'x.7'}),
+            'tools/image/Dockerfile': 'x\n', 'platform/a': 'a\n'})
+        git(self.repo, 'tag', '-a', 'v1', '-m', 'v1')
+        self.lines = []
+
+    def run_main(self, *more, moving=False):
+        def export(repo, at, paths, dest, strip=''):
+            if moving:
+                commit(self.repo, {'platform/a': str(dest)})
+        patches = (mock.patch.object(build, 'HERE', self.repo),
+                   mock.patch.object(build, 'watch', lambda line, *_: self.lines.append(line)),
+                   mock.patch.object(build, 'host_folders', lambda *_: dict.fromkeys(
+                       ('downloads', 'dl', 'env', 'rust'), self.root)),
+                   mock.patch.object(contexts, 'export', export))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        build.main(['--linux', str(self.repo), '--reborn', str(self.repo), '--contexts',
+                    str(self.root / 'ctx'), '--out', str(self.root / 'out'),
+                    '--min-free-gb', '0', *more])
+
+    def test_contexts_of_another_commit_are_not_reused(self):
+        self.run_main()
+        self.run_main('--reuse-contexts')
+        self.assertEqual(len(self.lines), 4)
+        commit(self.repo, {'platform/a': 'b\n'})
+        with self.assertRaisesRegex(SystemExit, 'other commits'):
+            self.run_main('--reuse-contexts')
+        self.assertEqual(len(self.lines), 4)
+
+    def test_a_commit_made_meanwhile_does_not_name_the_build(self):
+        self.run_main(moving=True)
+        self.assertNotEqual(git(self.repo, 'rev-parse', 'HEAD'), self.first)
+        for line in self.lines:
+            self.assertIn(f'GIT_COMMIT={self.first}', line)
+            self.assertIn(f'REBORN_COMMIT={self.first}', line)
+
+    def test_a_filled_output_folder_is_refused(self):
+        (self.root / 'out').mkdir()
+        self.run_main()
+        (self.root / 'out/old.ko').write_text('x')
+        with self.assertRaisesRegex(SystemExit, 'not empty'):
+            self.run_main()
+        self.assertEqual(len(self.lines), 2)
+        self.assertTrue((self.root / 'out/old.ko').exists())

@@ -47,7 +47,9 @@ def listing(folder):
             body = os.readlink(path)
         else:
             body = None if path.is_dir() else path.read_bytes()
-        out[str(path.relative_to(folder))] = (info.st_mode, int(info.st_mtime), body)
+        # A link's own mode follows the umask on macOS and means nothing.
+        mode = None if path.is_symlink() else info.st_mode
+        out[str(path.relative_to(folder))] = (mode, int(info.st_mtime), body)
     return out
 
 
@@ -127,6 +129,22 @@ class Export(unittest.TestCase):
         with self.assertRaisesRegex(contexts.Refused, 'mine'):
             contexts.fresh(dest)
         self.assertTrue((dest / 'keep').exists())
+
+    def test_contexts_name_the_commits_they_are_made_of(self):
+        dest = self.root / 'made'
+        dest.mkdir()
+        contexts.stamp(dest, self.head, 'b' * 40, 'c' * 40)
+        contexts.check_stamp(dest, self.head, 'b' * 40, 'c' * 40)
+        for other in (('a' * 40, 'b' * 40, 'c' * 40), (self.head, 'a' * 40, 'c' * 40),
+                      (self.head, 'b' * 40, 'a' * 40)):
+            with self.subTest(other), self.assertRaisesRegex(contexts.Refused, 'other commits'):
+                contexts.check_stamp(dest, *other)
+
+    def test_contexts_without_commits_are_not_reused(self):
+        dest = self.root / 'half'
+        contexts.fresh(dest)
+        with self.assertRaisesRegex(contexts.Refused, 'other commits'):
+            contexts.check_stamp(dest, self.head, self.head, self.head)
 
 
 class Table(unittest.TestCase):

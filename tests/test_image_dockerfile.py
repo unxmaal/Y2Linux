@@ -78,6 +78,22 @@ class Pins(unittest.TestCase):
             self.assertFalse(call.findall(script.read_text()), script.name)
         self.assertNotIn('--mount=type=git', '\n'.join(runs()))
 
+    def test_an_unanswered_git_query_fails_the_step(self):
+        steps = [run for run in runs() if 'git-unknown' in run]
+        # The third-party step only prints: FFmpeg and Mesa ask there. Later steps inherit its list,
+        # so they empty it first and fail on what they ask themselves.
+        self.assertEqual(len(steps), 2)
+        for text in (steps[1], (IMAGE / 'helpers/branch.sh').read_text()):
+            self.assertLess(text.index('\nrm -f /tmp/git-unknown\n'), text.index('\nbr() {'))
+            with tempfile.TemporaryDirectory() as folder:
+                asked = Path(folder) / 'git-unknown'
+                block = re.search(r'^\[ ! -e /tmp/git-unknown \] \|\|\n.*$', text, re.M).group()
+                block = 'set -eu\nname=x\n' + block.replace('/tmp/git-unknown', str(asked))
+                self.assertEqual(subprocess.run(['sh', '-c', block + '\ntrue']).returncode, 0)
+                asked.write_text('git what\n')
+                self.assertNotEqual(subprocess.run(['sh', '-c', block + '\ntrue'],
+                                                   capture_output=True).returncode, 0)
+
     def test_no_server_path_is_fixed(self):
         text = (IMAGE / 'Dockerfile').read_text()
         self.assertNotIn('/mnt/', text)
