@@ -28,6 +28,10 @@ pub fn process_identity(root: &Root, name: &str, expected: &str) -> Option<Proce
 }
 
 #[cfg(test)]
+#[path = "power_identity_tests.rs"]
+mod power_identity_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::root::tests::tempdir::Dir;
@@ -51,8 +55,8 @@ mod tests {
         assert_eq!(realpath(&base.join("loop")), base.join("loop"));
         assert_eq!(realpath(Path::new("/")), PathBuf::from("/"));
         let root = Root::new(&base);
-        fs::create_dir_all(base.join("run/reborn")).unwrap();
-        fs::write(base.join("run/reborn/process.pid"), "77\n").unwrap();
+        fs::create_dir_all(base.join("run/y2/player")).unwrap();
+        fs::write(base.join("run/y2/player/process.pid"), "77\n").unwrap();
         let stat = "77 (reborn) S 1 77 77 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 3 0 4242 1000 50";
         fs::write(base.join("proc/77/stat"), stat).unwrap();
         assert_eq!(
