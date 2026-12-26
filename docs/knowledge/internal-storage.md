@@ -61,6 +61,7 @@ every setting named (`internal_media.MKFS`), identical to the first Y2MEDIA. Thi
     y2-media status                      # shows partition_bytes and capacity_state (Undersized) for the card
     y2-media format --confirm-cid <CID>  # repartition the whole card, ext4 label Y2SD; names the card
     y2-media grow                        # e2fsck + resize2fs for an undersized ext4 card
+    y2-media own                         # ext4 card of an earlier image: root's private files to 991
 
 `provision` replaces only the stock FAT filesystem whose serial you pass, refuses a mounted or any other filesystem,
 creates ext4 `Y2MEDIA`, mounts it, copies `/data/music` across with SHA-256 verification and removes an original only

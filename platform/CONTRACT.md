@@ -78,6 +78,8 @@ descriptor. A folder comes after all it holds and only when nothing in it failed
 and files with a name outside the tree are left and named; they do not hold up their folder.
 In `/data/reborn` only an error in `state`, `library.db*` or the folder itself makes it `Incomplete`; one anywhere else
 is named, holds up its folders below the top, and is `Ready`.
+`media own` walks an ext4 card the same way, at `/run/y2/card`: only root's entries without rights for group or others
+change, and the card's top folder; `lost+found` and other users' entries stay.
 
 **The music beside the player.** Where the player has its own user, S90reborn starts `data-owner repair music --wait`
 in the background and does not wait for its end. It holds `/run/y2/music-owner.lock`; without `--wait` a second one

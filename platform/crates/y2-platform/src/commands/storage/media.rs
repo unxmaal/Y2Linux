@@ -1,7 +1,8 @@
 //! The single explicit SD lifecycle, guarded by controller and filesystem identity
-//! (`media mount|unmount|check|status|reconcile|verify|format|grow|repair|write`): here the cards the
-//! controller offers, their admission and the insertion/removal work; the filesystem checks and
-//! `verify` in `check`, write windows in `window`, `format`/`grow` in `change`, `repair` in `repair`.
+//! (`media mount|unmount|check|status|reconcile|verify|format|grow|repair|own|write`):
+//! here the cards the controller offers, their admission and the insertion/removal work; the filesystem checks and
+//! `verify` in `check`, write windows in `window`, `format`/`grow` in `change`, `repair` in `repair`,
+//! `own` in `own`.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::observe::{media_identity, Identity, MEDIA_MOUNT};
 use super::records::{Inserted, MediaRecord, Properties, ReadOnly};
@@ -288,6 +289,11 @@ pub fn status(root: &Root) -> Result<crate::commands::observation::snapshot::Vol
 pub fn operation(root: &Root, action: &str) -> Result<MediaRecord, Failure> {
     let runtime = runtime(root)?;
     let _lock = lock_now(&runtime.join("media.lock"))?;
+    operation_locked(root, &runtime, action)
+}
+
+/// `operation` for a holder of the media lock.
+fn operation_locked(root: &Root, runtime: &Path, action: &str) -> Result<MediaRecord, Failure> {
     let record = runtime.join("media.json");
     let mut state = MediaRecord::begin(root, action);
     if lend::on_computer(root) {
@@ -328,6 +334,8 @@ pub fn operation(root: &Root, action: &str) -> Result<MediaRecord, Failure> {
                 "mount_requires_unmounted_path"
             }),
         );
+    } else if !own::clear_place(root) {
+        state.set_state("Failed", Some(own::STILL_MOUNTED));
     } else {
         let available = candidates(root);
         if let [card] = &available[..] {

@@ -726,7 +726,8 @@
      "format",
      "grow",
      "repair",
-     "write"
+     "write",
+     "own"
     ],
     "default": null,
     "required": true,
@@ -11521,7 +11522,7 @@
       "-m",
       "0",
       "-E",
-      "lazy_itable_init=1,lazy_journal_init=1",
+      "lazy_itable_init=1,lazy_journal_init=1,root_owner=991:991",
       "[-J",
       "size=128]",
       "<dev>p1"
@@ -11657,6 +11658,145 @@
    "notes": [
     "disk-level checks (cid present, sectors >= 16384) still apply"
    ]
+  },
+  {
+   "group": "D",
+   "command": "media",
+   "action": "own",
+   "handler": "commands/storage/media/own.rs",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "state Ready and, for a walked card, owner.state Ready"
+    },
+    {
+     "code": 1,
+     "when": "otherwise"
+    },
+    {
+     "code": 1,
+     "when": "media.lock busy -> error JSON"
+    },
+    {
+     "code": 2,
+     "when": "argparse error"
+    }
+   ],
+   "stdout": {
+    "format": "JSON object sort_keys; a line on stderr while the card stays away",
+    "sort_keys": true,
+    "schema_id": null,
+    "top_level_keys": [
+     "schema",
+     "action",
+     "state",
+     "reason",
+     "boot_id",
+     "...mount fields",
+     "owner"
+    ],
+    "important_fields": {
+     "reason": "filesystem_has_no_owners (Ready: FAT/exFAT, nothing touched) | no_unique_supported_filesystem | sd_on_computer | ambiguous_or_foreign_mount | usb_release_failed | unmount_busy | filesystem_check_failed | card_changed | card_still_in_use | mount reasons",
+     "owner": "null | {state: Ready|Incomplete, given: changed entries, others: entries of other users, left: [{path, reason}] at most 20}"
+    },
+    "failure_shapes": [
+     "record",
+     "error JSON"
+    ]
+   },
+   "reads": [
+    "blkid candidates",
+    "/run/y2/media-lifecycle.json"
+   ],
+   "writes": [
+    {
+     "path": "<ext4 card>",
+     "how": "chown 991:991 of root's entries without rights for others, and of the top folder; the folder after its contents",
+     "shape": "ext4"
+    },
+    {
+     "path": "/run/y2/media.json",
+     "how": "atomic_json",
+     "shape": "record"
+    },
+    {
+     "path": "/run/y2/media-lifecycle.json",
+     "how": "retry set while the card is away, then as before",
+     "shape": "record"
+    }
+   ],
+   "locks": [
+    {
+     "path": "/run/y2/media.lock",
+     "mode": "EX|NB until the card is mounted again",
+     "on_busy": "error JSON"
+    },
+    {
+     "path": "/run/y2/activity.lock",
+     "mode": "SH (Maintenance lease)",
+     "on_busy": "sleep_operation_in_progress"
+    }
+   ],
+   "timeouts": [
+    {
+     "what": "umount /media/sd",
+     "seconds": 10
+    },
+    {
+     "what": "mount at /run/y2/card",
+     "seconds": 60
+    },
+    {
+     "what": "walk",
+     "seconds": 1800
+    },
+    {
+     "what": "umount /run/y2/card",
+     "seconds": 120
+    },
+    {
+     "what": "away after a change",
+     "seconds": 12
+    }
+   ],
+   "subprocesses": [
+    {
+     "argv": [
+      "e2fsck",
+      "-n",
+      "<dev>"
+     ],
+     "how": "as mount",
+     "timeout": 60
+    },
+    {
+     "argv": [
+      "mount",
+      "-t",
+      "ext4",
+      "-o",
+      "rw,nosuid,nodev,noexec,noatime",
+      "<dev>",
+      "/run/y2/card"
+     ],
+     "how": "private mount",
+     "timeout": 60
+    },
+    {
+     "argv": [
+      "umount",
+      "/run/y2/card"
+     ],
+     "how": "also what a killed command left, before any mount",
+     "timeout": 120
+    }
+   ],
+   "trail_lines": [],
+   "signals": [],
+   "f_numbers": [],
+   "env": [],
+   "notes": []
   },
   {
    "group": "D",
