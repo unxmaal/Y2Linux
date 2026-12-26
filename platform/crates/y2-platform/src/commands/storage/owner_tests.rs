@@ -8,7 +8,7 @@ use std::{
         fd::AsRawFd,
         unix::{
             ffi::OsStrExt,
-            fs::{symlink, MetadataExt},
+            fs::{symlink, MetadataExt, PermissionsExt},
             net::UnixListener,
         },
     },
@@ -684,10 +684,366 @@ fn a_deep_tree_needs_neither_stack_nor_descriptors() {
 #[test]
 fn music_gives_way() {
     let nice = std::thread::spawn(|| {
-        run(&Fixture::new().root, Tree::Music).unwrap();
+        let fixture = Fixture::new();
+        fixture.mkdir("/run/y2");
+        run(&fixture.root, Tree::Music).unwrap();
         let stat = fs::read_to_string("/proc/thread-self/stat").unwrap();
         let fields = stat.rsplit_once(") ").unwrap().1;
         fields.split(' ').nth(16).unwrap().to_owned()
     });
     assert_eq!(nice.join().unwrap(), "19");
+}
+
+// ---- the music beside the player ---------------------------------------------------------------
+
+const INTERNAL: &str = "/media/internal/music";
+const STATE: &str = "/run/y2-live/music-owner.json";
+
+/// Four files in three folders, and the folder of the locks.
+fn songs() -> Fixture {
+    let fixture = Fixture::new();
+    fixture.mkdir("/run/y2");
+    for name in ["A/1.mp3", "A/2.mp3", "Z/3.mp3", "Playlists/x.m3u8"] {
+        fixture.put(&format!("{INTERNAL}/{name}"), name);
+    }
+    fixture
+}
+
+fn hold(fixture: &Fixture) -> fs::File {
+    let lock = y2p_core::lock::try_exclusive(&fixture.path(LOCK)).unwrap();
+    lock.expect("the lock is free")
+}
+
+fn is_free(fixture: &Fixture) -> bool {
+    let lock = y2p_core::lock::try_exclusive(&fixture.path(LOCK));
+    lock.unwrap().is_some()
+}
+
+fn told(state: &str, boottime_s: f64, changed: u64) -> String {
+    format!("{{\"state\":\"{state}\",\"boottime_s\":{boottime_s:?},\"changed\":{changed}}}\n")
+}
+
+/// The state and its total.
+fn state(fixture: &Fixture) -> (String, u64) {
+    let state = fixture.json(STATE);
+    assert!(state["boottime_s"].as_f64().unwrap() > 0.0, "{state}");
+    let name = state["state"].as_str().unwrap().to_owned();
+    (name, state["changed"].as_u64().unwrap())
+}
+
+fn is(name: &str, changed: u64) -> (String, u64) {
+    (name.to_owned(), changed)
+}
+
+/// The repair as the only one, for an owner nothing has yet; `change` stands for each change.
+fn alone_with(
+    fixture: &Fixture,
+    change: impl FnMut(&str) -> io::Result<()>,
+) -> (Report, Vec<String>) {
+    let mut order = Vec::new();
+    let report = alone(&fixture.root, Duration::ZERO, || {
+        let (report, done) = repair_with(fixture, Tree::Music, LARGE, change);
+        order = done;
+        report
+    });
+    (report.unwrap().expect("nothing else works"), order)
+}
+
+/// A repair that finds everything done.
+fn alone_with_nothing_to_do(fixture: &Fixture) -> Report {
+    let owner = mine(fixture);
+    let report = alone(&fixture.root, Duration::ZERO, || {
+        let mut refuse = |_: BorrowedFd<'_>| panic!("changed again");
+        Repair::new(Tree::Music, LARGE, owner, &mut refuse).run(&fixture.root)
+    });
+    report.unwrap().expect("nothing else works")
+}
+
+#[test]
+fn the_state_goes_from_running_to_ready_with_the_number_changed() {
+    let fixture = songs();
+    let mut during = Vec::new();
+    let (report, order) = alone_with(&fixture, |_| {
+        during.push(fixture.read(STATE));
+        Ok(())
+    });
+    assert_eq!((report.state, order.len()), (State::Ready, 4 + 3 + 1));
+    assert_eq!(during.len(), 8);
+    let began = fixture.json(STATE)["boottime_s"].as_f64().unwrap();
+    assert!(began > 0.0);
+    for state in &during {
+        assert_eq!(*state, told("Running", began, 0));
+    }
+    assert_eq!(fixture.read(STATE), told("Ready", began, 8));
+    // The folder's group reads it; only root can put another in its place.
+    assert_eq!(fixture.mode(STATE) & 0o7777, 0o640);
+    assert_eq!(fixture.mode("/run/y2-live") & 0o7777, 0o2750);
+    assert_eq!(fixture.mode(LOCK) & 0o7777, 0o600);
+}
+
+#[test]
+fn two_repairs_one_after_the_other_add_up() {
+    let fixture = songs();
+    alone_with(&fixture, |_| Ok(()));
+    let first = fixture.json(STATE);
+    std::thread::sleep(Duration::from_millis(5));
+    let mut during = None;
+    alone_with(&fixture, |_| {
+        during.get_or_insert_with(|| fixture.read(STATE));
+        Ok(())
+    });
+    assert_eq!(state(&fixture), is("Ready", 16));
+    let began = fixture.json(STATE)["boottime_s"].as_f64().unwrap();
+    assert_eq!(during.unwrap(), told("Running", began, 8));
+    assert!(began > first["boottime_s"].as_f64().unwrap());
+}
+
+#[test]
+fn an_error_ends_in_incomplete() {
+    let fixture = songs();
+    let refused = format!("{INTERNAL}/A/1.mp3");
+    let (report, order) = alone_with(&fixture, |path| {
+        if path == refused {
+            return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
+        Ok(())
+    });
+    assert_eq!(report.state, State::Incomplete);
+    assert!(!order.is_empty());
+    assert_eq!(state(&fixture), is("Incomplete", order.len() as u64));
+    assert!(is_free(&fixture));
+}
+
+#[test]
+fn a_repair_that_cannot_lock_is_incomplete() {
+    let fixture = songs();
+    fixture.mkdir(LOCK);
+    fixture.put(STATE, &told("Ready", 9.5, 3));
+    let result = alone(&fixture.root, Duration::ZERO, || panic!("without the lock"));
+    assert!(result.is_err());
+    assert_eq!(state(&fixture), is("Incomplete", 3));
+}
+
+#[test]
+fn a_state_that_cannot_be_written_does_not_end_the_repair() {
+    let fixture = songs();
+    fixture.mkdir(&format!("{STATE}/x"));
+    let (report, order) = alone_with(&fixture, |_| Ok(()));
+    assert_eq!((report.state, order.len()), (State::Ready, 8));
+}
+
+#[test]
+fn a_second_run_changes_nothing_and_says_0() {
+    let fixture = songs();
+    let report = alone_with_nothing_to_do(&fixture);
+    assert_eq!((report.changed, report.seen), (0, 4 + 3));
+    assert_eq!(state(&fixture), is("Ready", 0));
+    // After one that changed something the total stays as it was.
+    fixture.put(STATE, &told("Ready", 9.5, 8));
+    alone_with_nothing_to_do(&fixture);
+    assert_eq!(state(&fixture), is("Ready", 8));
+}
+
+#[test]
+fn a_killed_repair_between_two_others_loses_nothing_and_shows() {
+    // With give-up between it and the next one, and when the next one had the lock first.
+    for given_up in [true, false] {
+        let fixture = songs();
+        alone_with(&fixture, |_| Ok(()));
+        let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            alone(&fixture.root, Duration::ZERO, || panic!("killed"))
+        }));
+        assert!(killed.is_err());
+        assert_eq!(state(&fixture), is("Running", 8));
+        if given_up {
+            assert_eq!(give_up(&fixture.root).unwrap().code, 0);
+            assert_eq!(state(&fixture), is("Incomplete", 9));
+        }
+        // What the killed one changed is done, and nobody counted it: the total still moves.
+        alone_with_nothing_to_do(&fixture);
+        assert_eq!(state(&fixture), is("Ready", 9));
+    }
+}
+
+#[test]
+fn without_internal_storage_it_ends_as_ready() {
+    let fixture = Fixture::new();
+    fixture.mkdir("/run/y2");
+    assert_eq!(music(&fixture.root, false).unwrap().code, 0);
+    assert_eq!(state(&fixture), is("Ready", 0));
+    assert!(is_free(&fixture));
+}
+
+#[test]
+fn a_second_repair_at_the_same_time_ends_at_once_and_writes_no_state() {
+    let fixture = songs();
+    let first = hold(&fixture);
+    let began = Instant::now();
+    assert!(music(&fixture.root, false).is_err());
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert!(!fixture.exists(STATE));
+    drop(first);
+    assert!(is_free(&fixture));
+}
+
+#[test]
+fn with_wait_a_second_repair_runs_after_the_first() {
+    let fixture = Fixture::new();
+    fixture.mkdir("/run/y2");
+    let first = hold(&fixture);
+    std::thread::scope(|scope| {
+        let second = scope.spawn(|| music(&fixture.root, true).unwrap().code);
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(!second.is_finished() && !fixture.exists(STATE));
+        // The end of the first, written before it lets go, is what the second goes on from.
+        fixture.put(STATE, &told("Ready", 9.5, 3));
+        drop(first);
+        assert_eq!(second.join().unwrap(), 0);
+    });
+    assert_eq!(state(&fixture), is("Ready", 3));
+    assert!(fixture.json(STATE)["boottime_s"] != 9.5);
+}
+
+#[test]
+fn the_lock_ends_with_the_repair_whatever_it_started() {
+    let fixture = songs();
+    let mut child = None;
+    alone_with(&fixture, |_| {
+        child.get_or_insert_with(|| Command::new("sleep").arg("60").spawn().unwrap());
+        Ok(())
+    });
+    let mut child = child.unwrap();
+    let free = is_free(&fixture);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(free, "a program it started holds the lock");
+}
+
+#[test]
+fn playlists_come_first() {
+    let fixture = songs();
+    for name in ["B", "C", "D", "Playlists.d", "playlists"] {
+        fixture.put(&format!("{INTERNAL}/{name}/y"), "");
+        fixture.put(&format!("/data/music/{name}/y"), "");
+    }
+    fixture.put("/data/music/Playlists/z.m3u8", "");
+    let (_, order) = alone_with(&fixture, |_| Ok(()));
+    // With its folder, so that a list can be added while the songs go on.
+    let lists = format!("{INTERNAL}/Playlists");
+    assert_eq!(order[..2], [format!("{lists}/x.m3u8"), lists]);
+    let old = order.iter().position(|p| p.starts_with("/data/music/"));
+    assert_eq!(order[old.unwrap()], "/data/music/Playlists/z.m3u8");
+}
+
+#[test]
+fn music_that_comes_and_goes_meanwhile_is_no_error() {
+    let fixture = songs();
+    let mut first = true;
+    let (report, order) = alone_with(&fixture, |_| {
+        if std::mem::take(&mut first) {
+            fs::remove_dir_all(fixture.path(&format!("{INTERNAL}/Z"))).unwrap();
+            fixture.put(&format!("{INTERNAL}/New/5.mp3"), "");
+            fixture.put(&format!("{INTERNAL}/Playlists/new.m3u8"), "");
+        }
+        Ok(())
+    });
+    assert_eq!(report.state, State::Ready, "{report:?}");
+    for name in ["New/5.mp3", "New", "Playlists/new.m3u8", "Playlists"] {
+        assert!(has(&order, &format!("{INTERNAL}/{name}")), "{name}");
+    }
+    assert!(!has(&order, &format!("{INTERNAL}/Z")));
+}
+
+#[test]
+fn the_repair_of_the_music_ends_before_the_player_gives_up_on_it() {
+    assert!(Tree::Music.limits().needed < Duration::from_secs(15 * 60));
+    let fixture = songs();
+    let none = Limits {
+        needed: Duration::ZERO,
+        ..LARGE
+    };
+    let (report, _) = repair(&fixture, Tree::Music, none);
+    assert_eq!(report.state, State::Incomplete);
+}
+
+#[test]
+fn giving_up_while_another_repair_works_changes_nothing() {
+    let fixture = songs();
+    let running = told("Running", 9.5, 3);
+    fixture.put(STATE, &running);
+    let first = hold(&fixture);
+    assert_eq!(give_up(&fixture.root).unwrap().code, 0);
+    assert_eq!(fixture.read(STATE), running);
+    fixture.remove(STATE);
+    assert_eq!(give_up(&fixture.root).unwrap().code, 0);
+    assert!(!fixture.exists(STATE));
+    drop(first);
+}
+
+#[test]
+fn giving_up_tells_only_what_was_not_told() {
+    for (before, after) in [
+        ("Running", told("Incomplete", 9.5, 4)),
+        ("Ready", told("Ready", 9.5, 3)),
+        ("Incomplete", told("Incomplete", 9.5, 3)),
+    ] {
+        let fixture = songs();
+        fixture.put(STATE, &told(before, 9.5, 3));
+        assert_eq!(give_up(&fixture.root).unwrap().code, 0);
+        assert_eq!(fixture.read(STATE), after, "{before}");
+        assert!(is_free(&fixture));
+    }
+    // It was ended before it began.
+    let fixture = songs();
+    assert_eq!(give_up(&fixture.root).unwrap().code, 0);
+    assert_eq!(state(&fixture), is("Incomplete", 0));
+}
+
+#[test]
+fn the_player_reads_the_state_and_cannot_replace_it() {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    if !status.lines().any(|l| l.starts_with("Uid:\t0\t0\t")) {
+        eprintln!("not root: the_player_reads_the_state_and_cannot_replace_it did not run");
+        return;
+    }
+    let fixture = songs();
+    fs::set_permissions(fixture.base(), fs::Permissions::from_mode(0o755)).unwrap();
+    fixture.mkdir("/run/y2-live");
+    std::os::unix::fs::chown(fixture.path("/run/y2-live"), None, Some(PLAYER)).unwrap();
+    assert_eq!(music(&fixture.root, false).unwrap().code, 0);
+    let song = fs::metadata(fixture.path(&format!("{INTERNAL}/A/1.mp3"))).unwrap();
+    assert_eq!((song.uid(), song.gid()), (PLAYER, PLAYER));
+    let script = "cat \"$1\" && ! { echo x >\"$1\"; } && ! rm -f \"$1\" && \
+        ! touch \"${1%/*}/new\" && ! mv \"$1\" \"$1.old\"";
+    let output = Command::new("setpriv")
+        .args(["--reuid=991", "--regid=991", "--clear-groups"])
+        .args(["sh", "-c", script, "sh"])
+        .arg(fixture.path(STATE))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(state(&fixture), is("Ready", 8));
+    assert_eq!(fixture.read(STATE).as_bytes(), output.stdout);
+}
+
+#[test]
+fn the_music_can_be_waited_for_and_given_up() {
+    let fixture = Fixture::new();
+    fixture.mkdir("/run/y2");
+    let runs = |args: &[&str]| match crate::cli::parse(args) {
+        crate::cli::Outcome::Parsed(canonical) => {
+            let canonical: Vec<&str> = canonical.iter().map(String::as_str).collect();
+            let command = crate::commands::route(&canonical).expect("no such command");
+            command(&fixture.root).is_ok()
+        }
+        _ => panic!("{args:?} is not in the parser"),
+    };
+    assert!(runs(&["data-owner", "repair", "music", "--wait"]));
+    assert!(runs(&["data-owner", "give-up", "music"]));
+    // The player's own files have neither a lock nor a state.
+    fixture.remove(STATE);
+    assert!(!runs(&["data-owner", "repair", "player", "--wait"]));
+    assert!(!runs(&["data-owner", "give-up", "player"]));
+    assert!(!runs(&["data-owner", "give-up", "music", "--wait"]));
+    assert!(!fixture.exists(STATE));
 }

@@ -17,6 +17,10 @@ S02 = ROOT / 'buildroot/board/y2/production-overlay/etc/init.d/S02y2-data'
 FOLDERS = ['data/reborn'] + ['data/reborn/' + name for name in ('state', 'cache', 'logs', 'diagnostics')]
 PROGRAMS = ('chown', 'chgrp', 'mount', 'mountpoint', 'start-stop-daemon', 'sysctl', 'killall', 'poweroff')
 NOT_CALLED = 'the repair is not called'
+MUSIC = 'y2-platform data-owner repair music --wait'
+GIVE_UP = 'y2-platform data-owner give-up music'
+STATE = 'run/y2-live/music-owner.json'
+NO_MUSIC = 'the music is not repaired'
 # Read, never written: /proc/uptime and the programs of the processes.
 REAL = ('/dev/null', '/proc/uptime', '/proc/[0-9]*/exe', '/bin/sh')
 NAMESPACE = subprocess.run(['unshare', '-rm', 'true'], capture_output=True).returncode == 0
@@ -43,7 +47,7 @@ class Shell:
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         for name in ('data', 'data/logs', 'run/y2/player', 'dev', 'etc/y2linux', 'proc/sys/fs', 'usr/bin',
-                     'usr/sbin', 'usr/libexec/y2', 'var/lib', 'tmp', 'stand'):
+                     'usr/sbin', 'usr/libexec/y2', 'var/lib', 'tmp', 'stand', 'run/y2-live'):
             (self.root / name).mkdir(parents=True)
         self.put('data/.y2data-schema', '1\n')
         self.put('dev/kmsg', '')
@@ -52,6 +56,8 @@ class Shell:
             self.tool('stand/' + name, self.note(name))
         self.tool('usr/libexec/y2/boot-gate', self.note('boot-gate'))
         self.repair('exit 0')
+        self.music('echo Ready > %s' % STATE)
+        self.addCleanup(self.end_music)
         self.scripts = {}
         for name, source in (('S90', S90), ('S02', S02)):
             self.write(name, rooted(source.read_text(), self.root))
@@ -75,8 +81,30 @@ class Shell:
 
     def repair(self, then):
         """The stand-in for y2-platform; it notes the folders it finds."""
-        self.tool('usr/sbin/y2-platform', self.note('y2-platform') + 'cd %s\nls -d %s >> found 2>/dev/null\n%s\n'
+        self.tool('usr/sbin/y2-platform', self.note('y2-platform')
+                  + 'case "$*" in *music*) . %s; exit;; esac\n' % (self.root / 'music')
+                  + 'cd %s\nls -d %s >> found 2>/dev/null\n%s\n'
                   % (self.root, ' '.join(FOLDERS + ['run/reborn']), then))
+
+    def music(self, then, give_up=':'):
+        """What the stand-in does for the music, in the test folder."""
+        self.put('music', 'cd %s\ncase "$2" in give-up) %s; exit;; esac\n%s\n' % (self.root, give_up, then))
+
+    def works(self, then=':'):
+        """A repair of the music that does not end by itself."""
+        self.music(then + '\necho $$ >> works\nexec sleep 60', give_up='echo Incomplete > ' + STATE)
+
+    def alive(self):
+        return [pid for pid in self.lines('works') if Path('/proc', pid).exists()]
+
+    def end_music(self):
+        """Nothing in the background may outlive the test's folder."""
+        for pid in self.alive():
+            os.kill(int(pid), 9)
+        self.wait(lambda: not list((self.root / 'run/y2/player').glob('music.*')))
+
+    def state(self):
+        return self.lines(STATE)
 
     def lines(self, name='log'):
         path = self.root / name
@@ -111,7 +139,7 @@ class Shell:
         return found[0]
 
     def repaired(self):
-        return [line for line in self.lines() if line.startswith('y2-platform')]
+        return [line for line in self.lines() if line.startswith('y2-platform') and 'music' not in line]
 
     def launched(self):
         return [line for line in self.lines() if line.startswith('start-stop-daemon -S')]
@@ -249,6 +277,117 @@ class Shell:
         trace = [json.loads(line) for line in self.lines('run/y2/boot-trace.jsonl')]
         self.assertEqual([line['script'] for line in trace], ['S42', 'data-owner'], NOT_CALLED)
         self.assertTrue(.4 < trace[1]['end_s'] - trace[1]['start_s'] < 5, trace[1])
+
+    # ---- S90reborn: the music -------------------------------------------------------------------------
+
+    def test_the_music_is_repaired_only_when_the_player_has_its_own_user(self):
+        self.assertEqual(self.run_script(), 0)
+        self.assertNotIn(MUSIC, self.lines())
+        self.own_user()
+        self.assertEqual(self.run_script(), 0)
+        self.assertEqual(self.lines().count(MUSIC), 1, NO_MUSIC)
+        self.assertLess(self.place('y2-platform data-owner repair player'), self.place(MUSIC))
+        self.assertEqual(self.state(), ['Ready'])
+
+    def test_the_music_is_repaired_at_every_start_and_also_when_the_player_is_refused(self):
+        self.own_user()
+        self.repair('exit 1')
+        for count in (1, 2):
+            self.assertEqual(self.run_script(), 0)
+            self.assertEqual(self.lines().count(MUSIC), count, NO_MUSIC)
+
+    def test_the_supervisor_starts_once_the_state_is_there(self):
+        self.own_user()
+        self.tool('stand/start-stop-daemon', self.note('start-stop-daemon')
+                  + 'cat %s >> %s || :\n' % (self.root / STATE, self.root / 'seen'))
+        self.works('sleep 0.5; echo Running > ' + STATE)
+        began = time.monotonic()
+        self.assertEqual(self.run_script(), 0)
+        self.assertLess(time.monotonic() - began, 1.8)
+        self.assertEqual(self.lines('seen'), ['Running'], 'started before the state')
+        self.wait(self.alive, 1)
+
+    def test_the_supervisor_starts_after_2_s_without_the_state(self):
+        # So it is with a repair that waits for one before it, and with one that hangs.
+        self.own_user()
+        self.works()
+        began = time.monotonic()
+        self.assertEqual(self.run_script(), 0)
+        took = time.monotonic() - began
+        self.assertTrue(1.5 < took < 4, 'waited %.1f s' % took)
+        self.assertEqual(len(self.launched()), 1)
+        self.assertEqual((self.state(), len(self.alive())), ([], 1))
+
+    def test_the_repair_of_the_music_holds_no_output_of_the_start(self):
+        self.own_user()
+        self.works()
+        start = self.begin()
+        start.communicate(timeout=6)
+        self.assertEqual((start.returncode, len(self.alive())), (0, 1), NO_MUSIC)
+
+    def test_a_stop_ends_the_repair_and_leaves_incomplete(self):
+        self.own_user()
+        for name, then in (('works', 'echo Running > ' + STATE), ('waits for another', ':')):
+            with self.subTest(name):
+                self.put('log', '')
+                self.works(then)
+                self.assertEqual(self.run_script(), 0)
+                self.wait(self.alive, 1)
+                began = time.monotonic()
+                self.assertEqual(self.run_script(action='stop'), 0)
+                self.assertLess(time.monotonic() - began, 1)
+                self.wait(lambda: not self.alive(), 1)
+                self.wait(lambda: self.state() == ['Incomplete'], 2)
+                self.assertEqual(self.lines().count(GIVE_UP), 1)
+                self.assertGreater(self.place(GIVE_UP), self.place(MUSIC))
+
+    def test_a_stop_while_the_music_begins_leaves_no_repair(self):
+        self.own_user()
+        self.works()
+        start = self.begin()
+        self.wait(lambda: self.alive() or start.poll() is not None)
+        self.assertTrue(self.alive(), NO_MUSIC)
+        self.assertEqual(self.run_script(action='stop'), 0)
+        start.communicate(timeout=3)
+        self.assertEqual(self.launched(), [])
+        self.wait(lambda: not self.alive(), 1)
+
+    def test_a_stop_just_before_the_music_leaves_no_repair(self):
+        # The stop finds no number to end yet, so the start itself has to look.
+        self.own_user()
+        self.works()
+        self.repair('rm -f run/y2/player/starting')
+        text = self.scripts['S90'].read_text()
+        self.write('S90', text.replace('wanted || { kill -KILL', 'true || { kill -KILL'))
+        self.assertEqual(self.run_script(), 0)
+        self.assertEqual(self.launched(), [])
+        self.wait(lambda: not list((self.root / 'run/y2/player').glob('music.*')), 3)
+        self.assertEqual(self.alive(), [])
+
+    def test_a_repair_that_is_killed_leaves_incomplete(self):
+        self.own_user()
+        self.works('echo Running > ' + STATE)
+        self.assertEqual(self.run_script(), 0)
+        self.wait(self.alive, 1)
+        self.assertNotIn(GIVE_UP, self.lines())
+        os.kill(int(self.alive()[0]), 9)
+        self.wait(lambda: self.state() == ['Incomplete'], 3)
+        self.assertEqual(self.lines().count(GIVE_UP), 1)
+
+    def test_a_repair_that_told_its_end_is_not_given_up(self):
+        self.own_user()
+        self.assertEqual(self.run_script(), 0)
+        self.assertIn(MUSIC, self.lines(), NO_MUSIC)
+        self.end_music()
+        self.assertNotIn(GIVE_UP, self.lines())
+
+    def test_an_old_state_does_not_count(self):
+        self.own_user()
+        self.put(STATE, 'Ready\n')
+        self.works()
+        self.assertEqual(self.run_script(), 0)
+        self.assertEqual(self.state(), [], 'the old state is still there')
+        self.assertEqual(len(self.alive()), 1)
 
     # ---- S90reborn: the old player --------------------------------------------------------------------
 

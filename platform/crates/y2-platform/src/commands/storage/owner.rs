@@ -8,7 +8,7 @@
 //! Everything goes by open descriptor; what is looked at is what is changed.
 // SPDX-License-Identifier: GPL-2.0-only
 use crate::commands::power::unix::PLAYER;
-use crate::reply::{Outcome, Reply};
+use crate::reply::{Failure, Outcome, Reply};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -116,6 +116,29 @@ pub fn run(root: &Root, tree: Tree) -> Outcome {
     let mut give = |fd: BorrowedFd<'_>| sys::chown_open(fd, PLAYER, PLAYER);
     let report = Repair::new(tree, tree.limits(), (PLAYER, PLAYER), &mut give).run(root);
     Reply::sorted(&report, u8::from(report.state != State::Ready))
+}
+
+/// Held for as long as a repair of the music works.
+pub const LOCK: &str = "/run/y2/music-owner.lock";
+
+/// `repair music`; with `wait` after another one that works.
+pub fn music(_root: &Root, _wait: bool) -> Outcome {
+    todo!()
+}
+
+/// `work` as the only repair of the music, told in the live state; none when another one works for
+/// longer than `wait`.
+pub fn alone(
+    _root: &Root,
+    _wait: Duration,
+    _work: impl FnOnce() -> Report,
+) -> Result<Option<Report>, Failure> {
+    todo!()
+}
+
+/// For a repair of the music that ended without its result.
+pub fn give_up(_root: &Root) -> Outcome {
+    todo!()
 }
 
 type Change<'a> = &'a mut dyn FnMut(BorrowedFd<'_>) -> io::Result<()>;
