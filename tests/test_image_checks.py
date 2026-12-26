@@ -48,6 +48,16 @@ class Stamps(unittest.TestCase):
                 self.assertTrue(declares_test_run_before_its_run(stage))
 
 
+class NoEndlessBuild(unittest.TestCase):
+    def test_a_test_that_hangs_ends_the_build(self):
+        for stage in ('platform-test', 'reborn-test'):
+            with self.subTest(stage):
+                text = text_of(stage)
+                self.assertEqual(len(re.findall(r'cargo test ', text)), 1)
+                self.assertRegex(text, r'timeout -k 10 \d+ cargo test ')
+                self.assertIn('a test hangs', text)
+
+
 class KernelAndQuality(unittest.TestCase):
     def test_the_kernel_configuration_is_checked_as_the_build_left_it(self):
         text = text_of('kernel-check')
@@ -100,8 +110,7 @@ class Reborn(unittest.TestCase):
 
     def test_what_the_launchers_tests_start_is_there(self):
         packages = text_of('test-base').split()
-        self.assertIn('busybox', packages)
-        self.assertIn('openssl', packages)
+        self.assertLessEqual({'busybox', 'openssl', 'curl'}, set(packages))
 
     def test_temporary_files_are_on_a_disk(self):
         # One of the launcher's tests depends on the order of a folder on ext4.
