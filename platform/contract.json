@@ -11802,7 +11802,7 @@
    "group": "D",
    "command": "media",
    "action": "repair",
-   "handler": "media.repair -> workload('Maintenance')(_repair), then operation('mount') (media.py:760, 771); failure key added cli.py:372-377",
+   "handler": "commands/storage/media/repair.rs; failure key added in commands/storage/mod.rs",
    "arguments": [
     {
      "name": "(shared media options)",
@@ -11886,6 +11886,11 @@
      "path": "/run/y2/media.json, media-mount.json",
      "how": "via operation('mount')",
      "shape": "see mount"
+    },
+    {
+     "path": "/run/y2/media-lifecycle.json",
+     "how": "retry set during that wait, then as before",
+     "shape": "record"
     }
    ],
    "locks": [
@@ -11896,7 +11901,7 @@
     },
     {
      "path": "/run/y2/media.lock",
-     "mode": "EX|NB in _repair",
+     "mode": "EX|NB until the card is mounted again",
      "on_busy": "caught -> Failed media_operation_in_progress"
     }
    ],
@@ -11912,6 +11917,10 @@
     {
      "what": "Reborn caller timeout",
      "seconds": 1900
+    },
+    {
+     "what": "away from the unmount on, when the repairer ended with another status than 0 and the card had been mounted",
+     "seconds": 12
     }
    ],
    "subprocesses": [
