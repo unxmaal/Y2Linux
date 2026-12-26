@@ -22,7 +22,7 @@ Y2MEDIA = '79324c69-6e75-4801-8000-000000000103'
 SERIAL = 'B2C1-0A7F'
 BASE_MOUNTS = ('22 1 179:2 / / ro - ext4 /dev/mmcblk0p2 ro\n'
                '30 22 179:9 / /data rw,noatime - ext4 /dev/mmcblk0p9 rw\n')
-SD_RO = '51 22 179:97 / /media/sd ro,nosuid,nodev,noexec,noatime - vfat /dev/mmcblk1p1 ro,fmask=0177,dmask=0077\n'
+SD_RO = '51 22 179:97 / /media/sd ro,nosuid,nodev,noexec,noatime - vfat /dev/mmcblk1p1 ro,uid=991,gid=991,fmask=0177,dmask=0077\n'
 SD_RW = SD_RO.replace('ro,nosuid', 'rw,nosuid', 1)
 INTERNAL = '52 22 179:8 / /media/internal rw,nosuid,nodev,noexec,noatime - ext4 /dev/mmcblk0p8 rw\n'
 OLD = '53 22 179:8 / /run/y2/old-storage ro,nosuid - vfat /dev/mmcblk0p8 ro\n'
@@ -62,7 +62,7 @@ def mounts(*lines):
 BLKID = ['blkid', '-p', '-o', 'export', '/dev/mmcblk1p1']
 UUID_OF = ['blkid', '-p', '-s', 'UUID', '-o', 'value', '/dev/mmcblk1p1']
 FSCK = ['fsck.fat', '-n', '/dev/mmcblk1p1']
-MOUNT_RO = ['mount', '-t', 'vfat', '-o', 'ro,nosuid,nodev,noexec,noatime,fmask=0177,dmask=0077,utf8=1',
+MOUNT_RO = ['mount', '-t', 'vfat', '-o', 'ro,nosuid,nodev,noexec,noatime,uid=991,gid=991,fmask=0177,dmask=0077,utf8=1',
             '/dev/mmcblk1p1', '/media/sd']
 VFAT = ok(BLKID, 'DEVNAME=/dev/mmcblk1p1\nUUID=%s\nTYPE=vfat\nPARTENTRY_NUMBER=1' % SD_UUID)
 EXT4 = ok(BLKID, 'UUID=%s\nTYPE=ext4' % SD_UUID)

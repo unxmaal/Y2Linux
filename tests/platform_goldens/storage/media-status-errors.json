@@ -57,6 +57,8 @@
   "state": "Degraded",
   "super_options": [
    "ro",
+   "uid=991",
+   "gid=991",
    "fmask=0177",
    "dmask=0077"
   ],
