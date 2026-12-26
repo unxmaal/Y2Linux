@@ -179,9 +179,17 @@ class Root(unittest.TestCase):
 
     def test_the_stage_checks_the_built_root(self):
         text = text_of('root-test')
-        self.assertIn('from=rootfs,source=$OUT/buildroot', text)
         self.assertIn('verify-ffmpeg.py --buildroot-output', text)
-        self.assertIn('check_root.py /built/images/rootfs.tar $VARIANT', text)
+        self.assertIn('check_root.py /rootfs.tar $VARIANT', text)
+
+    def test_the_stage_is_given_only_what_it_reads(self):
+        # BuildKit reads every file of a mount to know whether it changed: the whole Buildroot
+        # folder took it longer than all of this stage's checks.
+        text = text_of('root-test')
+        self.assertEqual(re.findall(r'from=rootfs,source=(\S+),target=(\S+)', text),
+                         [('$OUT/buildroot/target', '/built/target'),
+                          ('$OUT/buildroot/images/rootfs.tar', '/rootfs.tar')])
+        self.assertIn('--from=rootfs $OUT/buildroot/./build/ffmpeg-*/config*.h /built/', text)
 
 
 if __name__ == '__main__':
