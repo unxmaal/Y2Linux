@@ -10,6 +10,7 @@ mod requests;
 mod storage;
 pub mod update;
 mod usb;
+mod wifi;
 
 use super::Command;
 use y2p_core::Root;

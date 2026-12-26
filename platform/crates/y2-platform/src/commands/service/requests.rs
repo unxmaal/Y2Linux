@@ -18,6 +18,7 @@ use std::{
             net::{UnixListener, UnixStream},
         },
     },
+    path::Path,
     process::ChildStdout,
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -67,30 +68,35 @@ impl Default for Limits {
 /// Listen, and serve from a thread of its own. The caller holds `service.lock`. A failure is one
 /// line on stderr.
 pub(super) fn start(root: &Root, limits: Limits) {
-    if let Err(error) = listen(root, limits) {
-        let _ = writeln!(
-            io::stderr(),
-            "service-daemon: requests: {}",
-            error.message()
-        );
+    report("requests", listen(root, limits));
+}
+
+/// A socket that could not be made, as one line on stderr.
+pub(super) fn report(what: &str, made: Result<(), Failure>) {
+    if let Err(error) = made {
+        let _ = writeln!(io::stderr(), "service-daemon: {what}: {}", error.message());
     }
 }
 
-fn listen(root: &Root, limits: Limits) -> Result<(), Failure> {
-    let address = root.path(SOCKET);
-    match fs::symlink_metadata(&address) {
-        Ok(meta) if meta.file_type().is_socket() => fs::remove_file(&address).at(&address)?,
+/// A listener at `address` in place of an old socket, and the daemon's own user.
+pub(super) fn listener(address: &Path) -> Result<(UnixListener, u32), Failure> {
+    match fs::symlink_metadata(address) {
+        Ok(meta) if meta.file_type().is_socket() => fs::remove_file(address).at(address)?,
         Ok(_) => return Err(Failure::value("unsafe_request_socket_path")),
         Err(_) => {}
     }
     // geteuid(), as SO_PEERCRED gives it.
     let (_, own) = unix::peer(&UnixStream::pair()?.0)?;
-    let listener = unix::listen(&address)?;
+    let listener = unix::listen(address)?;
     listener.set_nonblocking(false)?;
+    Ok((listener, own))
+}
+
+fn listen(root: &Root, limits: Limits) -> Result<(), Failure> {
+    let (listener, own) = listener(&root.path(SOCKET))?;
     let service = Arc::new(Service {
         root: root.clone(),
         limits,
-        own,
         clients: AtomicUsize::new(0),
         long: Mutex::new(()),
         short: Mutex::new(()),
@@ -98,34 +104,39 @@ fn listen(root: &Root, limits: Limits) -> Result<(), Failure> {
     });
     thread::Builder::new()
         .name("requests".into())
-        .spawn(move || accept(&service, &listener))?;
+        .spawn(move || {
+            let admitted = |uid| admitted(uid, own);
+            accept(&listener, admitted, |client, pid| {
+                admit(&service, client, pid)
+            });
+        })?;
     Ok(())
 }
 
-fn accept(service: &Arc<Service>, listener: &UnixListener) {
+/// `serve(client, its pid)` for each client whose user is admitted, for good. It must not wait.
+pub(super) fn accept(
+    listener: &UnixListener,
+    admitted: impl Fn(u32) -> bool,
+    serve: impl Fn(UnixStream, i64),
+) {
     for client in listener.incoming() {
-        match client {
-            Ok(client) => admit(service, client),
+        match client.map(|client| (unix::peer(&client), client)) {
+            Ok((Ok((pid, uid)), client)) if admitted(uid) => serve(client, pid),
+            Ok(_) => {}
             Err(_) => thread::sleep(PAUSE),
         }
     }
 }
 
 /// Root's and the player's processes; `own` is the daemon's user.
-fn admitted(uid: u32, own: u32) -> bool {
+pub(super) fn admitted(uid: u32, own: u32) -> bool {
     uid == own || uid == unix::PLAYER
 }
 
-fn admit(service: &Arc<Service>, client: UnixStream) {
-    let Ok((pid, uid)) = unix::peer(&client) else {
-        return;
-    };
-    if !admitted(uid, service.own) {
-        return;
-    }
+fn admit(service: &Arc<Service>, client: UnixStream, pid: i64) {
     // Only this thread adds.
     if service.clients.load(Ordering::SeqCst) >= CLIENTS {
-        return turn_away(client);
+        return turn_away(client, &Reply::failed("busy").line());
     }
     service.clients.fetch_add(1, Ordering::SeqCst);
     let place = Place(service.clone());
@@ -135,13 +146,20 @@ fn admit(service: &Arc<Service>, client: UnixStream) {
         .spawn(move || place.serve(client, pid));
 }
 
-/// `busy` without waiting for anything.
-fn turn_away(mut client: UnixStream) {
+/// `answer` and the end, without waiting for anything.
+pub(super) fn turn_away(mut client: UnixStream, answer: &[u8]) {
     let _ = client.set_nonblocking(true);
-    let _ = client.write_all(&Reply::failed("busy").line());
+    let _ = client.write_all(answer);
     let _ = client.shutdown(Shutdown::Write);
     // A request left unread would end the connection with an error instead.
     let _ = client.read(&mut [0; MAX_REQUEST]);
+}
+
+/// Nothing more is said, and what the client still sends is dropped, until `end` at most.
+pub(super) fn read_out(client: &mut UnixStream, end: Instant) {
+    let _ = client.shutdown(Shutdown::Write);
+    let mut rest = [0; MAX_REQUEST];
+    while unix::recv_until(client, &mut rest, end).is_ok_and(|n| n > 0) {}
 }
 
 /// One of the places for a connection, free again when dropped.
@@ -166,10 +184,7 @@ impl Place {
         let _ = send(&mut client, &reply.line(), until)
             .and_then(|()| send(&mut client, &reply.output, until));
         if request.is_none() {
-            // As in `turn_away`, for as long as the request had.
-            let _ = client.shutdown(Shutdown::Write);
-            let mut rest = [0; MAX_REQUEST];
-            while unix::recv_until(&mut client, &mut rest, end).is_ok_and(|n| n > 0) {}
+            read_out(&mut client, end);
         }
         drop(client);
         if let Some((_slot, child)) = reply.stuck {
@@ -195,7 +210,7 @@ fn receive(client: &mut UnixStream, end: Instant) -> Option<Request> {
 }
 
 /// All of `data` before `end`.
-fn send(client: &mut UnixStream, data: &[u8], end: Instant) -> io::Result<()> {
+pub(super) fn send(client: &mut UnixStream, data: &[u8], end: Instant) -> io::Result<()> {
     for mut piece in data.chunks(PIECE) {
         while !piece.is_empty() {
             let left = end.saturating_duration_since(Instant::now());
@@ -250,7 +265,6 @@ impl Reply<'_> {
 struct Service {
     root: Root,
     limits: Limits,
-    own: u32,
     clients: AtomicUsize,
     /// Held while a long command runs, and while another one does.
     long: Mutex<()>,
