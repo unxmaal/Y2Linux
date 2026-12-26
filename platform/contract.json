@@ -11851,7 +11851,7 @@
     ],
     "important_fields": {
      "failure": "only when state != Ready: 'errors_left' if Degraded and read_only truthy, else reason or 'repair_failed' (cli.py:376-377). Reborn sd_repair_error matches substrings: charger_or_battery, usb, unmount_busy/busy, not_marked, card_changed, not_repairable, timed_out/timeout, in_progress, errors_left (client.rs:388-414)",
-     "reason": "card_not_marked_for_repair | repair_needs_charger_or_battery | ambiguous_or_foreign_mount | usb_release_failed | unmount_busy | card_changed | filesystem_not_repairable | repair_timed_out | repairer_still_in_progress (killed, not ended: the card stays out) | media_operation_in_progress | mount reasons",
+     "reason": "card_not_marked_for_repair | repair_needs_charger_or_battery | ambiguous_or_foreign_mount | usb_release_failed | unmount_busy | card_changed | filesystem_not_repairable | repair_timed_out | repairer_still_in_progress (killed, not ended: the service brings the card back once it is gone) | media_operation_in_progress | mount reasons",
      "repair": "{ok, reason, changed:{files_shortened, entries_removed, shared_chains, clusters_freed, shapes:{shapes[<=12], path_lines}}, backup:{saved, bytes?, file?, reason?}, elapsed_ms}; Reborn reads repair.changed.{files_shortened,entries_removed,shared_chains}, repair.backup.saved, state=='Ready' (client.rs:365-386)"
     },
     "failure_shapes": [
@@ -11891,7 +11891,7 @@
     },
     {
      "path": "/run/y2/media-lifecycle.json",
-     "how": "retry set during that wait, then as before",
+     "how": "retry set from before the unmount until the card is back, if it had been mounted, then as before: after a killed command the service brings the card back once the repairer is gone",
      "shape": "record"
     }
    ],

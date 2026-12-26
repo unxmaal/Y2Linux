@@ -218,11 +218,10 @@ pub(super) fn repair_with(root: &Root, tell: &mut dyn FnMut(&str)) -> Result<Med
         let _ = atomic_json(&root.path(REPAIR_LAST), &record, true);
     }
     if state.reason.as_deref() == Some(STILL_WORKS) {
-        away.leave()?;
-        return Ok(state);
+        return Ok(state); // the service brings the card back
     }
     if changed {
-        away.wait(tell)?;
+        away.wait(tell);
     }
     // Admission after the repair: a clean check mounts it read-write.
     away.back(&mut state)?;
@@ -268,6 +267,7 @@ fn repaired(
     let identity = before.identity_id()?.map(str::to_owned);
     let findings_before = before.findings()?;
     let seen = cards_in_slot(root);
+    away.ask_if_mounted()?;
     if !away.detach(state)? {
         return Ok((None, false));
     }
