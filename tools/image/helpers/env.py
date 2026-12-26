@@ -39,7 +39,8 @@ def unpack(locks, downloads, apks, root, packages):
               for group, lock in (('base', base), ('extra', extra))]
     root.mkdir()
     extract(archive, root)
-    for name in ('project', 'src', 'build'):
+    # packages: prepare.py mounts the archives there, and bwrap leaves the folder.
+    for name in ('project', 'src', 'build', 'packages'):
         (root / name).mkdir(exist_ok=True)
     for group, found in groups:
         (packages / group).mkdir(parents=True)
