@@ -57,9 +57,14 @@ const FILL: u16 = 0xCAC2;
 const DONT_CARE: u16 = 0xCAC3;
 const CRC: u16 = 0xCAC4;
 
+/// The owner's side can put any file here: every number from it has a limit. The stock image has
+/// 1685 chunks, blocks of 4096 bytes and folders of up to 12 KiB.
+const CHUNKS: u32 = 1 << 16;
+const FOLDER: u64 = 1 << 20;
+
 enum Data {
     Raw(u64),
-    Fill(Vec<u8>),
+    Fill([u8; 4]),
     Zero,
 }
 
@@ -76,6 +81,11 @@ pub struct Image {
     sparse: bool,
 }
 
+/// The block sizes the format's tools write.
+fn sparse_block(block: u128) -> bool {
+    block.is_power_of_two() && (1024..=65536).contains(&block)
+}
+
 impl Image {
     pub fn open(path: &Path) -> Result<Image> {
         let mut file = File::open(path)
@@ -89,8 +99,11 @@ impl Image {
             let block = u32_at(&header, 12)? as u128;
             let total = u32_at(&header, 16)? as u128;
             let count = u32_at(&header, 20)?;
-            if major != 1 || file_hdr < 28 || chunk_hdr < 12 || !block.is_multiple_of(4) {
+            if major != 1 || file_hdr < 28 || chunk_hdr < 12 || !sparse_block(block) {
                 return Err(value("unsupported_sparse_image"));
+            }
+            if count > CHUNKS {
+                return Err(value("sparse_chunk_count"));
             }
             let (mut offset, mut at) = (file_hdr, 0u128);
             let mut chunks = Vec::new();
@@ -105,11 +118,17 @@ impl Image {
                 let blocks = u32_at(&head, 4)? as u128;
                 let size = u32_at(&head, 8)? as u64;
                 let data = offset + chunk_hdr;
+                let holds = match kind {
+                    RAW => blocks * block,
+                    FILL | CRC => 4,
+                    DONT_CARE => 0,
+                    _ => return Err(value("sparse_chunk_type")),
+                };
+                if size as u128 != chunk_hdr as u128 + holds {
+                    return Err(value("sparse_chunk_size"));
+                }
                 match kind {
                     RAW => {
-                        if size as u128 != chunk_hdr as u128 + blocks * block {
-                            return Err(value("sparse_chunk_size"));
-                        }
                         chunks.push(Chunk {
                             start: at,
                             blocks,
@@ -118,8 +137,9 @@ impl Image {
                     }
                     FILL => {
                         file.seek(SeekFrom::Start(data))?;
-                        let mut pattern = Vec::new();
-                        Read::by_ref(&mut file).take(4).read_to_end(&mut pattern)?;
+                        let mut pattern = [0; 4];
+                        file.read_exact(&mut pattern)
+                            .map_err(|_| value("sparse_short_read"))?;
                         chunks.push(Chunk {
                             start: at,
                             blocks,
@@ -131,8 +151,7 @@ impl Image {
                         blocks,
                         data: Data::Zero,
                     }),
-                    CRC => {}
-                    _ => return Err(value("sparse_chunk_type")),
+                    _ => {}
                 }
                 at += blocks;
                 offset += size;
@@ -163,15 +182,10 @@ impl Image {
     pub fn read(&mut self, mut offset: u128, mut length: u128) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         while length > 0 {
-            if self.block == 0 {
-                return Err(value("integer division or modulo by zero"));
-            }
             let (block, within) = (offset / self.block, offset % self.block);
-            let Some(chunk) = self
-                .chunks
-                .iter()
-                .find(|c| c.start <= block && block < c.start + c.blocks)
-            else {
+            // In order: the first one that ends behind the block. One of no blocks never does.
+            let at = self.chunks.partition_point(|c| c.start + c.blocks <= block);
+            let Some(chunk) = self.chunks.get(at).filter(|c| c.start <= block) else {
                 return Err(value("image_offset_outside"));
             };
             let take = length.min((chunk.start + chunk.blocks - block) * self.block - within);
@@ -212,6 +226,14 @@ impl Image {
     }
 }
 
+/// A file's extents so far, the blocks it has and the nodes that may still be read: each one that
+/// is needed has an extent of its own.
+struct Walk {
+    want: u128,
+    nodes: u128,
+    runs: Vec<(u128, u128, u128)>,
+}
+
 pub struct Ext4 {
     image: Image,
     bs: u128,
@@ -233,11 +255,10 @@ impl Ext4 {
             return Err(value("not_ext4"));
         }
         let log = u32_at(&sb, 24)?;
-        let bs = if log > 64 {
-            u128::MAX / 4
-        } else {
-            1024u128 << log
-        };
+        if log > 2 {
+            return Err(value("ext4_layout"));
+        }
+        let bs = 1024u128 << log;
         let first = u32_at(&sb, 20)? as u128;
         let ipg = u32_at(&sb, 40)? as u128;
         let rev = u32_at(&sb, 76)?;
@@ -254,6 +275,10 @@ impl Ext4 {
         };
         if dsize == 0 {
             dsize = 32;
+        }
+        let fits = |size: u128, least| size.is_power_of_two() && (least..=bs).contains(&size);
+        if !(1..=8 * bs).contains(&ipg) || !fits(isize, 128) || !fits(dsize, 32) || dsize > 1024 {
+            return Err(value("ext4_layout"));
         }
         Ok(Ext4 {
             image,
@@ -272,9 +297,6 @@ impl Ext4 {
     }
 
     fn inode(&mut self, number: u128) -> Result<Vec<u8>> {
-        if self.ipg == 0 {
-            return Err(value("integer division or modulo by zero"));
-        }
         let (group, index) = ((number - 1) / self.ipg, (number - 1) % self.ipg);
         let desc = self.image.read(self.gdt + group * self.dsize, self.dsize)?;
         let mut table = u32_at(&desc, 8)? as u128;
@@ -300,7 +322,14 @@ impl Ext4 {
             return Err(value("ext4_inline_data"));
         }
         let runs = if flags & 0x80000 != 0 {
-            self.extents(&blocks, 8)?
+            let want = (size as u128).div_ceil(self.bs);
+            let mut walk = Walk {
+                want,
+                nodes: want + 8,
+                runs: Vec::new(),
+            };
+            self.extents(&blocks, 6, &mut walk)?;
+            walk.runs
         } else {
             self.indirect(&blocks, size as u128)?
         };
@@ -331,27 +360,31 @@ impl Ext4 {
         Ok((mode, out))
     }
 
-    fn extents(&mut self, node: &[u8], guard: u32) -> Result<Vec<(u128, u128, u128)>> {
+    /// The extents below a node of less than `above` levels, in the file's order and up to its end.
+    fn extents(&mut self, node: &[u8], above: u16, walk: &mut Walk) -> Result<()> {
         let magic = u16_at(node, 0)?;
         let entries = u16_at(node, 2)?;
         let depth = u16_at(node, 6)?;
-        if magic != 0xF30A || guard == 0 {
+        if magic != 0xF30A || depth >= above || walk.nodes == 0 {
             return Err(value("ext4_extent_header"));
         }
-        let mut runs = Vec::new();
+        walk.nodes -= 1;
         for i in 0..entries as usize {
             let e = node
                 .get(12 + 12 * i..(24 + 12 * i).min(node.len()))
                 .unwrap_or(&[]);
+            let logical = u32_at(e, 0)? as u128;
+            if logical >= walk.want {
+                break; // kept behind the file's end
+            }
             if depth != 0 {
                 let leaf = u32_at(e, 4)? as u128 | (u16_at(e, 8)? as u128) << 32;
                 let block = self.block(leaf, 1)?;
-                runs.extend(self.extents(&block, guard - 1)?);
+                self.extents(&block, depth, walk)?;
             } else {
                 if e.len() != 12 {
                     return Err(value("unpack requires a buffer of 12 bytes"));
                 }
-                let logical = u32_at(e, 0)? as u128;
                 let mut length = u16_at(e, 4)? as u128;
                 let hi = u16_at(e, 6)? as u128;
                 let lo = u32_at(e, 8)? as u128;
@@ -359,10 +392,15 @@ impl Ext4 {
                 if uninit {
                     length -= 32768;
                 }
-                runs.push((logical, if uninit { 0 } else { hi << 32 | lo }, length));
+                let end = walk.runs.last().map_or(0, |(at, _, count)| at + count);
+                if length == 0 || logical < end {
+                    return Err(value("ext4_extent_header"));
+                }
+                let physical = if uninit { 0 } else { hi << 32 | lo };
+                walk.runs.push((logical, physical, length));
             }
         }
-        Ok(runs)
+        Ok(())
     }
 
     fn indirect(&mut self, blocks: &[u8], size: u128) -> Result<Vec<(u128, u128, u128)>> {
@@ -426,7 +464,7 @@ impl Ext4 {
     fn lookup(&mut self, path: &str) -> Result<u128> {
         let mut number = 2;
         for name in path.split('/').filter(|p| !p.is_empty()) {
-            let (mode, entries) = self.data(number, 1 << 24)?;
+            let (mode, entries) = self.data(number, FOLDER)?;
             if mode & S_IFMT != S_IFDIR {
                 return Err(value("ext4_not_a_directory"));
             }
@@ -614,3 +652,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "image_tests.rs"]
+mod image_tests;
