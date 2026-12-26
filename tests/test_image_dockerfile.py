@@ -272,6 +272,17 @@ class Inputs(unittest.TestCase):
         for source in self.sources():
             self.assertTrue(contexts.listed(source), source)
 
+    def test_the_device_trees_get_every_header_they_name_by_path(self):
+        dts = IMAGE.parents[1] / 'kernel/dts'
+        named = sorted({name for path in dts.glob('*.dts')
+                        for name in re.findall(r'#include "/project/([^"]+)"', path.read_text())})
+        self.assertTrue(named)
+        taken = [part for word, rest in stages()['images'][1] if word == 'COPY'
+                 for part in rest.split()]
+        for name in named:
+            self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
+                            name)
+
     def test_every_listed_project_input_is_taken(self):
         for path, stages in contexts.PROJECT:
             if stages == 'arguments':
