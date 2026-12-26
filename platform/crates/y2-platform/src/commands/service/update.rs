@@ -93,12 +93,14 @@ const CHECK_PROGRESS: &str = "/run/y2/update-check-progress";
 /// Rollback copies of the running system. The recovery deletes them right before it writes the new
 /// ones, so they count as space the update can use.
 const BACKUPS: [&str; 2] = ["previous.ext4.gz", "previous-bootimg.gz"];
-/// Kept in /data/logs: the live system log and the last installer run.
-const KEPT_LOGS: [&str; 4] = [
+/// Kept in /data/logs: the live system log, the last installer run and the supervisor's
+/// folder.
+const KEPT_LOGS: [&str; 5] = [
     "system.log",
     "recovery-last.log",
     "recovery-display.txt",
     "recovery-previous-boot.txt",
+    "player",
 ];
 /// Owner decision (2026-10-28): the running system restarts 10 s after a kernel panic; init sets it
 /// before the handover on every boot (the command line keeps panic=0 for the rescue).
