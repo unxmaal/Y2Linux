@@ -312,7 +312,8 @@ ENV KBUILD_BUILD_USER=$BUILD_USER KBUILD_BUILD_HOST=$BUILD_HOST KBUILD_BUILD_VER
 COPY --parents --from=proj tools/build/dev_initramfs.py tools/build/dtb.sh \
     tools/build/bootimage.py tools/build/check_config.py tools/build/regulatory.py \
     tools/build/run.py tools/validation tools/production/y2-status initramfs kernel/dts \
-    kernel/patches/manifest.json kernel/config/production.config /project/
+    kernel/platform/clocks.h kernel/platform/mt6582-clk.h kernel/patches/manifest.json \
+    kernel/config/production.config /project/
 COPY --from=kernel /out/ /build/kernel/
 COPY --from=programs /tmp/prog/y2-* /build/
 COPY --from=observer /y2-observer /build/

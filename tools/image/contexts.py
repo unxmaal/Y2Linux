@@ -29,7 +29,7 @@ PROJECT = (
     ('platform', 'platform rootfs'),
     ('initramfs', 'observer rootfs'),
     ('kernel/patches', 'kernel-source images'),
-    ('kernel/platform', 'kernel-source kernel small'),
+    ('kernel/platform', 'kernel-source kernel small images'),
     ('kernel/audio', 'kernel-source'),
     ('kernel/usb', 'kernel programs observer'),
     ('kernel/diagnostic', 'kernel programs observer'),
