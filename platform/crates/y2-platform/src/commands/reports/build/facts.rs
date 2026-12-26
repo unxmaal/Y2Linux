@@ -2,15 +2,19 @@
 //! session without its queue, the library's counts. Never a name, title or path.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{pyre, python_strip, rel, sha256_hex, Failure, File, Root, SeekFrom, Value};
-use crate::commands::reports::{loads_text, object, ValueExt};
-use std::io::Read;
-use std::io::Seek;
+use crate::commands::reports::{loads_text, object, open, read_limited, ValueExt};
+use std::{
+    io::{ErrorKind, Read, Seek},
+    path::Path,
+    sync::mpsc,
+    time::Duration,
+};
 pub use y2p_core::py::strerror;
 
 /// A JSON record of up to 16 MiB (`json_at` reads 128 KiB; Reborn's session with its whole queue is
 /// larger); `None` for `null` or no JSON.
 pub fn large_json(root: &Root, name: &str) -> Option<Value> {
-    let text = root.read_limited(name, 16 * 1024 * 1024);
+    let text = read_limited(root, name, 16 * 1024 * 1024);
     match loads_text(text.as_deref().filter(|t| !t.is_empty()).unwrap_or("null")) {
         Some(Value::Null) | None => None,
         other => other,
@@ -100,21 +104,32 @@ pub(super) fn session_projection(session: Option<Value>) -> Result<Value, Failur
         ))
 }
 
+const LIBRARY: &str = "/data/reborn/library.db";
+/// The whole library is counted in a few seconds.
+const LIBRARY_TIME: Duration = Duration::from_secs(30);
+
 /// The library's counts only (sqlite, read-only); never a name, title or path.
 pub(super) fn library_statistics(root: &Root) -> Value {
+    let refused = || object().with("error", Value::from("OperationalError"));
+    let size = match open(root, LIBRARY).and_then(|file| file.metadata()) {
+        Ok(meta) => meta.len(),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Value::Null,
+        Err(_) => return refused(),
+    };
+    // SQLite opens the path again: a pipe put there since would hold it up.
+    let path = root.path(LIBRARY);
+    within(LIBRARY_TIME, move || counts(&path, size)).unwrap_or_else(refused)
+}
+
+fn counts(path: &Path, size: u64) -> Value {
     use y2p_core::reports_sqlite::{Database, Error, Value as Sql};
-    let path = root.path("/data/reborn/library.db");
-    if !path.exists() {
-        return Value::Null;
-    }
-    let database = match Database::open(
+    let database = match Database::open_nofollow(
         &format!("file:{}?mode=ro&immutable=1", path.to_string_lossy()),
         1000,
     ) {
         Ok(database) => database,
         Err(error) => return object().with("error", Value::from(error.class())),
     };
-    let size = std::fs::metadata(&path).map_or(0, |m| m.len());
     let mut result = object().with("bytes", Value::from(size));
     let value = |v: &Sql| match v {
         Sql::Null | Sql::Blob(_) => Value::Null,
@@ -214,12 +229,14 @@ pub(super) fn library_statistics(root: &Root) -> Value {
     result
 }
 
-/// What `work` answers within `limit`.
+/// What `work` answers within `limit`; a thread that is still held up then is left behind.
 fn within<T: Send + 'static>(
-    _limit: std::time::Duration,
+    limit: Duration,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
-    Some(work())
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || sender.send(work()));
+    receiver.recv_timeout(limit).ok()
 }
 
 fn first(root: &Root, pattern: &str) -> Option<String> {

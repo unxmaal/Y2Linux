@@ -95,8 +95,10 @@ fn read_bytes(mut file: File) -> Option<(Vec<u8>, bool)> {
                 size.saturating_sub((SECTION_MAX + 4096) as u64),
             ))
             .ok()?;
+            // No further than that: a log may grow faster than it is read.
             let mut data = Vec::new();
-            file.read_to_end(&mut data).ok()?;
+            let mut newest = file.take((SECTION_MAX + 4096) as u64);
+            newest.read_to_end(&mut data).ok()?;
             Some(tail(&data, SECTION_MAX))
         }
     }
