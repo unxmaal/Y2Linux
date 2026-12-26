@@ -35,7 +35,7 @@ from tools.image.helpers import key_files, rust  # noqa: E402
 HERE = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
 # What is built, in this order, unless --target names one stage.
-TARGETS = ('kernel-out', 'kernel-check', 'quality-test', 'output')
+TARGETS = ('kernel-out', 'kernel-check', 'quality-test', 'platform-test', 'output')
 
 
 def text(repo, *args):

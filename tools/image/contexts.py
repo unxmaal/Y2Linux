@@ -79,7 +79,11 @@ PROJECT = (
     ('docs/architecture', 'package'),
     ('docs/knowledge/storage04-production-platform.md', 'package'),
     ('docs/knowledge/evidence/m5-firmware-inventory.json', 'package'),
-    ('tests/fixtures/production', 'package'),
+    ('tests', 'platform-test package'),
+    ('tools/production/tests.sh', 'platform-test'),
+    ('tools/reports/worker/src/index.js', 'platform-test'),
+    ('tools/development/platform-contract.py', 'platform-test'),
+    ('tools/development/platform-goldens.py', 'platform-test'),
     ('tools/development/code-quality.py', 'quality-test'),
     ('tools/development/code-quality-baseline.json', 'quality-test'),
 )

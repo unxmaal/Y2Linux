@@ -8,7 +8,7 @@
 #   base -> rust (mounted into platform and reborn-build)
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> images -> output
-#   tests: kernel-check, quality-test -> output, package
+#   tests: kernel-check, quality-test, platform-test -> output, package
 #   rootfs -> package (run afterwards by tools/image/package.py, with the stock firmware and the
 #   owner's keys: no stage is given a key)
 # WORK holds the two source trees inside the build and NAME the output folder below Y2Linux/out.
@@ -360,6 +360,20 @@ RUN --network=none \
     --mount=type=bind,from=dl,source=wireless-regdb,target=/project/.cache/buildroot-dl/wireless-regdb \
     sh /usr/local/lib/images.sh $VARIANT
 
+# The tests. Each leaves a stamp that output and package copy, so neither exists without them;
+# what they compile is in a tmpfs and in no layer. TEST_RUN is part of each one's key: empty as a
+# rule, so that unchanged inputs run nothing; build.py --fresh-tests gives it a new value.
+FROM base AS test-base
+RUN <<SH
+set -eu
+apt-get update
+apt-get install -y --no-install-recommends libdbus-1-dev dbus libsqlite3-dev libasound2-dev \
+    libdrm-dev libgbm-dev libegl-dev libgles-dev libblkid-dev libmount-dev uuid-dev zlib1g-dev \
+    python3-pil dosfstools nodejs
+rm -rf /var/lib/apt/lists/*
+install -d -o builder -g builder /stamp
+SH
+
 # The kernel's configuration as the build left it, against the reviewed fragment.
 FROM base AS kernel-check
 COPY --parents --from=proj tools/build/check_config.py kernel/config/production.config /project/
@@ -384,6 +398,40 @@ python3 $PROJECT/tools/development/code-quality.py
 echo passed > /quality-test
 SH
 
+# y2-platform: format, clippy, its tests, and the recorded cases run by its host build. The
+# recorded cases read the size of the file system they run on: they need a small one.
+FROM test-base AS platform-test
+# The crates' tests read files all over the repository, and two of Reborn's.
+COPY --chown=1000:1000 --parents --from=proj platform tests tools/production/tests.sh \
+    tools/development/platform-contract.py tools/development/platform-goldens.py \
+    tools/update tools/connectivity tools/reports/worker/src/index.js initramfs \
+    buildroot/board/y2 buildroot/package/y2-mtp \
+    docs/knowledge/evidence/m5-firmware-inventory.json $PROJECT/
+COPY --chown=1000:1000 --parents --from=reborn docs/ui/previews/v3/boot-layout.json \
+    crates/reborn-platform/src/power.rs $REBORN/
+USER builder
+ARG TEST_RUN=
+RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
+    --mount=type=tmpfs,target=/tmp,size=1g \
+    --mount=type=tmpfs,target=$PROJECT/platform/target <<SH
+set -eu
+umask 022
+export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=6
+cd $PROJECT/platform
+cargo fmt --all --check
+cargo clippy --offline --locked --all-targets -j6 -- -D warnings
+cargo test --offline --locked -j6 --no-fail-fast
+cargo build --offline --locked -j6
+cd $PROJECT
+# Six processors: the harness starts two cases for each one it sees.
+Y2_PLATFORM_RUST=$PROJECT/platform/target/debug/y2-platform PYTHONPATH=.:tests \
+    taskset -c 0-5 python3 -m unittest tests.test_platform_differential \
+    tests.test_platform_argparse tests.test_platform_devices tests.test_platform_observation \
+    tests.test_platform_power_rpc tests.test_platform_reports tests.test_platform_suspend \
+    tests.test_runner_inventory
+echo passed > /stamp/platform-test
+SH
+
 # What packaging reads, and no more: package.py loads this into docker's image store. From the
 # Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
 # firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
@@ -393,6 +441,7 @@ COPY --link --from=env-check /env-checked /checks/environment
 COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
 COPY --link --from=kernel-check /kernel-check /checks/kernel-config
 COPY --link --from=quality-test /quality-test /checks/quality
+COPY --link --from=platform-test /stamp/platform-test /checks/platform
 COPY --from=rootfs $OUT/buildroot/.config $OUT/buildroot/
 COPY --from=rootfs $OUT/buildroot/images $OUT/buildroot/images
 COPY --from=rootfs $OUT/buildroot/target $OUT/buildroot/target
@@ -432,6 +481,7 @@ COPY --link --from=env-check /env-checked /checks/environment
 COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
 COPY --link --from=kernel-check /kernel-check /checks/kernel-config
 COPY --link --from=quality-test /quality-test /checks/quality
+COPY --link --from=platform-test /stamp/platform-test /checks/platform
 COPY --link --from=images /out/ /
 COPY --link --from=kernel /out/ /kernel/
 COPY --link --from=programs /tmp/prog/ /
