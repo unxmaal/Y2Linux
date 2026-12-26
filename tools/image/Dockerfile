@@ -350,7 +350,7 @@ COPY --chown=1000:1000 --parents --from=proj tools/production/package.py \
     tools/production/boot_update.py tools/production/application.py tools/validation \
     tools/connectivity \
     tools/build/bootimage.py tools/build/check_config.py tools/build/dev_initramfs.py \
-    tools/build/regulatory.py docs/INSTALL.md docs/RECOVERY-AND-UPDATES.md docs/architecture \
+    tools/build/regulatory.py tools/build/inputs.lock.json docs/INSTALL.md docs/RECOVERY-AND-UPDATES.md docs/architecture \
     docs/knowledge/storage04-production-platform.md \
     docs/knowledge/evidence/m5-firmware-inventory.json tests/fixtures/production \
     buildroot/inputs.lock.json kernel/config/production.config $PROJECT/

@@ -35,7 +35,7 @@ PROJECT = (
     ('kernel/diagnostic', 'kernel programs observer'),
     ('kernel/config/production.config', 'kernel rootfs'),
     ('tools/build/check_config.py', 'kernel'),
-    ('tools/build/inputs.lock.json', 'arguments'),
+    ('tools/build/inputs.lock.json', 'arguments, package'),
     ('tools/build/connectivity-host.lock.json', 'arguments'),
     ('tools/connectivity', 'small'),
     ('tools/graphics', 'programs small reborn-build'),
