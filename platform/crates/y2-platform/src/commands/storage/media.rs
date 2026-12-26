@@ -19,6 +19,7 @@ use std::{
 };
 use y2p_core::{command, lenient::Shaped, mounts::mounts_at, Root};
 
+mod away;
 mod change;
 mod check;
 pub mod lend;

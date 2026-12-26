@@ -1,15 +1,30 @@
 //! `media own` on the fixture card: the owner gives an old ext4 card's songs to the player.
 // SPDX-License-Identifier: GPL-2.0-only
-use super::super::own::{own_with, AWAY, PLACE};
+use super::super::away::AWAY;
+use super::super::own::{own_with, PLACE};
 use super::*;
 use crate::commands::storage::owner::{Given, State};
 use y2p_core::clock::Clock;
 
 /// How the command waits: `during` runs once in the middle of it.
-struct Waiting {
+pub(super) struct Waiting {
     clock: Arc<Manual>,
     during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     waited: Mutex<Duration>,
+}
+
+impl Waiting {
+    pub(super) fn of(card: &Card, during: impl FnOnce() + Send + 'static) -> Arc<Waiting> {
+        Arc::new(Waiting {
+            clock: Arc::clone(&card.clock),
+            during: Mutex::new(Some(Box::new(during))),
+            waited: Mutex::default(),
+        })
+    }
+
+    pub(super) fn waited(&self) -> Duration {
+        *self.waited.lock().unwrap()
+    }
 }
 
 impl Clock for Waiting {
@@ -68,11 +83,7 @@ struct Run {
 
 /// `own` with a walk that gives `given`; the wait runs `during`.
 fn own_during(card: &Card, given: usize, during: impl FnOnce() + Send + 'static) -> Run {
-    let clock = Arc::new(Waiting {
-        clock: Arc::clone(&card.clock),
-        during: Mutex::new(Some(Box::new(during))),
-        waited: Mutex::default(),
-    });
+    let clock = Waiting::of(card, during);
     let root = card.root().clone().with_clock(clock.clone());
     let mut told = Vec::new();
     let mut walk = |root: &Root| {
@@ -89,7 +100,7 @@ fn own_during(card: &Card, given: usize, during: impl FnOnce() + Send + 'static)
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         json!(own_with(&root, &mut walk, &mut tell).unwrap())
     }));
-    let waited = *clock.waited.lock().unwrap();
+    let waited = clock.waited();
     Run {
         result,
         waited,
@@ -101,12 +112,12 @@ fn own_card(card: &Card) -> Value {
     own_during(card, 3, || ()).result.unwrap()
 }
 
-fn place(card: &Card, path: &str) -> usize {
+pub(super) fn place(card: &Card, path: &str) -> usize {
     y2p_core::mounts::mounts_at(card.root(), path).len()
 }
 
 /// Whether the service would run `media reconcile` now.
-fn wanted(root: &Root) -> bool {
+pub(super) fn wanted(root: &Root) -> bool {
     !settled(&lifecycle(root), &inventory(root))
 }
 

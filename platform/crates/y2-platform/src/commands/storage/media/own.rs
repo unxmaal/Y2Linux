@@ -3,6 +3,7 @@
 use super::super::owner::{self, Given};
 use super::super::records::MediaRecord;
 use super::super::sys::{lock_now, maintenance, mkdir};
+use super::away::AWAY;
 use super::change::detach_for_change;
 use super::check::read_only_check;
 use super::lend::{ask_for_admission, LIFECYCLE};
@@ -15,10 +16,6 @@ use y2p_core::{command, lenient::Shaped, mounts::mounts_at, Root};
 
 /// Where the card is mounted for the work.
 pub(super) const PLACE: &str = "/run/y2/card";
-
-/// How long the card stays away after a change. The player sees a card come back only by another
-/// mount id; it looks every 10 s with a dark screen, and the kernel gives a freed id out again.
-pub(super) const AWAY: Duration = Duration::from_secs(12);
 
 /// A mount may have to replay the journal, an unmount to write every changed inode.
 const MOUNT_SECONDS: f64 = 60.0;

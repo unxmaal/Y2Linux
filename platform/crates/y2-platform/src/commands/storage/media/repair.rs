@@ -195,6 +195,14 @@ struct RepairRecord {
 
 /// Owner command: repair the marked card, then admit it again.
 pub fn repair(root: &Root) -> Result<MediaRecord, Failure> {
+    repair_with(root, &mut |line| eprintln!("{line}"))
+}
+
+/// `repair` with the owner told by `tell`.
+pub(super) fn repair_with(
+    root: &Root,
+    _tell: &mut dyn FnMut(&str),
+) -> Result<MediaRecord, Failure> {
     if super::lend::on_computer(root) {
         return Ok(super::refused(MediaRecord::begin(root, "repair")));
     }
