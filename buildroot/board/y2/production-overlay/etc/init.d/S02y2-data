@@ -3,6 +3,15 @@
 [ "$1" = start ] || exit 0
 set -eu
 [ "$(cat /data/.y2data-schema)" = 1 ]
+# What the player needs as a user of its own. None of it stops a start.
+note() { echo "Y2: data: $*" >>/dev/kmsg || :; } 2>/dev/null
+# No user links a file that is not its own.
+{ echo 1 >/proc/sys/fs/protected_hardlinks; } 2>/dev/null || note 'hard links are not protected'
+chmod 755 /data || note '/data keeps its mode'
+{ [ ! -L /data/.y2data-schema ] && chmod 644 /data/.y2data-schema; } ||
+    note 'the schema file keeps its mode'
+# The 5% ext4 keeps for root: settings are still saved on a full player.
+mount -o remount,resgid=991 /data || note 'the reserve stays with root'
 for dir in settings apps y2player logs cache ssh/authorized_keys.d ssh/host-keys updates music; do
     mkdir -p "/data/$dir"
 done
