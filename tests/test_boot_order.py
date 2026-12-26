@@ -2,6 +2,7 @@
 splash milestone, and the early-boot waits that cost seconds are gone. The shell
 scripts run for real against fake file trees; no device is touched."""
 from pathlib import Path
+import json
 import re
 import shutil
 import socket
@@ -129,11 +130,36 @@ class BootOrder(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         ran = [line.split()[0].rsplit('/', 1)[1] for line in order.read_text().splitlines()]
         self.assertEqual(ran, ['S01syslogd', 'S02y2-data', 'S03seedrng', 'S40bluetoothd', 'S42y2-readiness', 'S90reborn'])
-        trace = [__import__('json').loads(line) for line in tree.path('run/y2/boot-trace.jsonl').read_text().splitlines()]
+        trace = [json.loads(line) for line in tree.path('run/y2/boot-trace.jsonl').read_text().splitlines()]
         self.assertEqual([t['script'] for t in trace], ran)
         self.assertTrue(all(t['end_s'] >= t['start_s'] for t in trace))
+        self.assertEqual([t['status'] for t in trace], [0] * len(ran))
         # The last reported service milestone is the last one with a name here.
         self.assertEqual(tree.phase(), 'rc_readiness')
+
+    def test_a_failed_script_is_in_the_trace_and_the_rest_still_runs(self):
+        for name, body in (('S01good', 'exit 0'), ('S02bad', 'exit 3'), ('S03bad.sh', 'exit 4'), ('S04killed', 'kill -9 $$'),
+                           ('S05last', 'echo "$1" > %s' % self.tree.path('run/last'))):
+            script = self.tree.path('etc/init.d') / name
+            script.write_text('#!/bin/sh\n%s\n' % body)
+            script.chmod(0o755)
+        rcs = self.tree.script(RCS, 'etc/init.d/rcS')
+        result = subprocess.run([*SH, str(rcs)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        trace = [json.loads(line) for line in self.tree.path('run/y2/boot-trace.jsonl').read_text().splitlines()]
+        self.assertEqual([(t['script'], t['status']) for t in trace],
+                         [('S01good', 0), ('S02bad', 3), ('S03bad.sh', 4), ('S04killed', 137), ('S05last', 0)])
+        self.assertEqual(self.tree.path('run/last').read_text(), 'start\n')
+
+    def test_a_script_held_back_by_maintenance_is_marked(self):
+        script = self.tree.path('etc/init.d') / 'S42held'
+        script.write_text('#!/bin/sh\nexit 1\n')
+        script.chmod(0o755)
+        self.tree.put('data/system/platform/maintenance-pending', '')
+        rcs = self.tree.script(RCS, 'etc/init.d/rcS')
+        subprocess.run([*SH, str(rcs)], check=True, timeout=30)
+        trace = json.loads(self.tree.path('run/y2/boot-trace.jsonl').read_text())
+        self.assertEqual((trace['status'], trace['maintenance']), (1, True))
 
     # ---- saved data ----------------------------------------------------------------------------------
 
