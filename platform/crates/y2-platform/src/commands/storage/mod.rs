@@ -17,7 +17,7 @@ pub(crate) use space::policy as space_policy;
 pub(crate) mod sys;
 
 use super::Command;
-use crate::reply::{Outcome, Reply};
+use crate::reply::{Failure, Outcome, Reply};
 use std::collections::BTreeMap;
 
 /// The parsed tokens of one subcommand: positionals, options with their value, flags.
@@ -165,11 +165,25 @@ pub fn route(args: &[&str]) -> Option<Command> {
             }))
         }
         "data-owner" => {
-            let ["repair", tree] = rest else {
+            let parsed = parse(rest, &["--wait"], &[])?;
+            let wait = parsed.flag("--wait");
+            let [action, tree] = parsed.positionals[..] else {
                 return None;
             };
             let tree = owner::Tree::named(tree)?;
-            Some(Box::new(move |root| owner::run(root, tree)))
+            match (action, tree, wait) {
+                ("repair", owner::Tree::Music, _) => {
+                    Some(Box::new(move |root| owner::music(root, wait)))
+                }
+                ("repair", _, false) => Some(Box::new(move |root| owner::run(root, tree))),
+                ("give-up", owner::Tree::Music, false) => Some(Box::new(owner::give_up)),
+                ("repair" | "give-up", ..) => Some(Box::new(|_| {
+                    Err(Failure::Value(
+                        "only `repair music` can wait or be given up".into(),
+                    ))
+                })),
+                _ => None,
+            }
         }
         _ => None,
     }

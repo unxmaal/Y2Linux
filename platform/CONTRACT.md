@@ -79,6 +79,16 @@ and files with a name outside the tree are left and named; they do not hold up t
 In `/data/reborn` only an error in `state`, `library.db*` or the folder itself makes it `Incomplete`; one anywhere else
 is named, holds up its folders below the top, and is `Ready`.
 
+**The music beside the player.** Where the player has its own user, S90reborn starts `data-owner repair music --wait`
+in the background and does not wait for its end. It holds `/run/y2/music-owner.lock`; without `--wait` a second one
+ends at once, with it after the first, 15 minutes at most. `/run/y2-live/music-owner.json` has `state` (`Running`,
+`Ready`, `Incomplete`), `boottime_s` (when this repair began) and `changed`, the total of all repairs since the state
+was removed at the player's start; `Running` has the total from before it. A repair ends itself after 14 minutes as
+`Incomplete`. For one that was killed `data-owner give-up music` writes `Incomplete`; it does nothing while a repair
+works. Whoever finds a `Running` under the lock adds one to the total, since what that repair changed is not known.
+The player scans again when `Ready` or `Incomplete` shows another `changed` than it knew when its last scan began. It
+takes a `Running` that began more than 15 minutes ago for an end too, and scans once for that `boottime_s`.
+
 **Player start.** `player-start` becomes `/usr/bin/reborn` (`exec`, the same pid). Without `/etc/y2linux/player-user`
 nothing else happens. With anything of that name, a dangling link too, the player is user and group 991 with groups 28,
 29, 992 and 993, no capability in any set, no new privileges, real-time priority 1 at most and an environment of its

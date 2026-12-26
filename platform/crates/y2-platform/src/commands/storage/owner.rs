@@ -8,7 +8,7 @@
 //! Everything goes by open descriptor; what is looked at is what is changed.
 // SPDX-License-Identifier: GPL-2.0-only
 use crate::commands::power::unix::PLAYER;
-use crate::reply::{Failure, Outcome, Reply};
+use crate::reply::{live_state, Failure, Outcome, Reply};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -17,7 +17,9 @@ use std::{
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     time::{Duration, Instant},
 };
+use y2p_contract::live::{MusicOwner, MusicOwnerState, MUSIC_OWNER};
 use y2p_core::{
+    live, lock,
     os_text::{backslashreplace, fsdecode},
     sys::{self, Stat},
     Root,
@@ -70,10 +72,11 @@ impl Tree {
                 needed: Duration::from_secs(18),
                 rest: Duration::from_secs(14),
             },
+            // The player no longer waits for one that began 15 minutes ago.
             Tree::Music => Limits {
                 entries: 400_000,
-                needed: Duration::MAX,
-                rest: Duration::MAX,
+                needed: Duration::from_secs(14 * 60),
+                rest: Duration::from_secs(14 * 60),
             },
         }
     }
@@ -110,35 +113,105 @@ pub struct Report {
 }
 
 pub fn run(root: &Root, tree: Tree) -> Outcome {
-    if tree == Tree::Music {
-        let _ = sys::give_way(); // without it the work is the same, only less polite
+    match tree {
+        Tree::Player => answer(&repaired(root, tree)),
+        Tree::Music => music(root, false),
     }
+}
+
+fn repaired(root: &Root, tree: Tree) -> Report {
     let mut give = |fd: BorrowedFd<'_>| sys::chown_open(fd, PLAYER, PLAYER);
-    let report = Repair::new(tree, tree.limits(), (PLAYER, PLAYER), &mut give).run(root);
-    Reply::sorted(&report, u8::from(report.state != State::Ready))
+    Repair::new(tree, tree.limits(), (PLAYER, PLAYER), &mut give).run(root)
+}
+
+fn answer(report: &Report) -> Outcome {
+    Reply::sorted(report, u8::from(report.state != State::Ready))
 }
 
 /// Held for as long as a repair of the music works.
 pub const LOCK: &str = "/run/y2/music-owner.lock";
+/// How long one repair of the music waits for another.
+const WAIT: Duration = Duration::from_secs(15 * 60);
 
 /// `repair music`; with `wait` after another one that works.
-pub fn music(_root: &Root, _wait: bool) -> Outcome {
-    todo!()
+pub fn music(root: &Root, wait: bool) -> Outcome {
+    let _ = sys::give_way(); // without it the work is the same, only less polite
+    let wait = if wait { WAIT } else { Duration::ZERO };
+    match alone(root, wait, || repaired(root, Tree::Music))? {
+        Some(report) => answer(&report),
+        None => Err(Failure::Value("another repair works".to_owned())),
+    }
 }
 
 /// `work` as the only repair of the music, told in the live state; none when another one works for
 /// longer than `wait`.
 pub fn alone(
-    _root: &Root,
-    _wait: Duration,
-    _work: impl FnOnce() -> Report,
+    root: &Root,
+    wait: Duration,
+    work: impl FnOnce() -> Report,
 ) -> Result<Option<Report>, Failure> {
-    todo!()
+    let lock = lock::exclusive_within(&root.path(LOCK), wait);
+    let (boottime_s, before) = (now(root), total(told(root).as_ref()));
+    let tell = |state, changed| {
+        let state = MusicOwner {
+            state,
+            boottime_s,
+            changed,
+        };
+        live_state(root, MUSIC_OWNER, &state);
+    };
+    let _lock = match lock {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            tell(MusicOwnerState::Incomplete, before); // or the player would wait
+            return Err(error.into());
+        }
+    };
+    tell(MusicOwnerState::Running, before);
+    let report = work();
+    let end = match report.state {
+        State::Ready => MusicOwnerState::Ready,
+        State::Incomplete => MusicOwnerState::Incomplete,
+    };
+    tell(end, before.saturating_add(report.changed as u64));
+    Ok(Some(report))
 }
 
 /// For a repair of the music that ended without its result.
-pub fn give_up(_root: &Root) -> Outcome {
-    todo!()
+pub fn give_up(root: &Root) -> Outcome {
+    let lock = lock::try_exclusive(&root.path(LOCK))?;
+    let told = told(root);
+    let ended = told
+        .as_ref()
+        .is_some_and(|told| told.state != MusicOwnerState::Running);
+    let given_up = lock.is_some() && !ended;
+    if given_up {
+        let state = MusicOwner {
+            state: MusicOwnerState::Incomplete,
+            boottime_s: told.as_ref().map_or_else(|| now(root), |t| t.boottime_s),
+            changed: total(told.as_ref()),
+        };
+        live_state(root, MUSIC_OWNER, &state);
+    }
+    Reply::sorted(&serde_json::json!({ "given_up": given_up }), 0)
+}
+
+fn told(root: &Root) -> Option<MusicOwner> {
+    let path = root.path(live::FOLDER).join(format!("{MUSIC_OWNER}.json"));
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// What was changed so far. Under the lock a `Running` is one that was cut off: it counts as one.
+fn total(told: Option<&MusicOwner>) -> u64 {
+    told.map_or(0, |told| {
+        let cut_off = told.state == MusicOwnerState::Running;
+        told.changed.saturating_add(u64::from(cut_off))
+    })
+}
+
+fn now(root: &Root) -> f64 {
+    root.clock().boottime_ns() as f64 / 1e9
 }
 
 type Change<'a> = &'a mut dyn FnMut(BorrowedFd<'_>) -> io::Result<()>;
@@ -477,6 +550,9 @@ impl<'a> Repair<'a> {
             names.retain(|name| !NEEDED.contains(&name.as_c_str()));
             names.sort_by_key(|name| name.as_c_str() != c"cache");
             names.extend(NEEDED.iter().rev().map(|&name| name.to_owned()));
+        } else if top {
+            // So the lists can be changed while the songs go on.
+            names.sort_by_key(|name| name.as_c_str() == c"Playlists");
         }
         Ok(names)
     }

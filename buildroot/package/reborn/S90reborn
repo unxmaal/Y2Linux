@@ -6,6 +6,7 @@
 # Before each start the player's files are given back to it. With a user of its own the
 # player does not start when that failed; the supervisor then shows why.
 OWN=/run/y2/player
+MUSIC=/run/y2-live/music-owner.json
 note() { echo "Y2: reborn: $*" >>/dev/kmsg || :; } 2>/dev/null
 now() { read -r up _ </proc/uptime; up=${up%.*}; }
 # A stop takes the file away and a later start puts its own number in: then this one ends.
@@ -45,6 +46,29 @@ repair() {
     done
     wait "$job" || { note "the repair of the files failed ($?)"; return 1; }
 }
+# The music goes on beside the player, and a stop ends it. When it ends without a result the
+# state says so, or the player would wait for it.
+repair_music() {
+    rm -f "$MUSIC"
+    (
+        /usr/sbin/y2-platform data-owner repair music --wait &
+        job=$!
+        echo "$job" >"$OWN/music.$$"
+        # A stop from before that line did not find it.
+        wanted || kill "$job"
+        wait "$job" || /usr/sbin/y2-platform data-owner give-up music
+        rm -f "$OWN/music.$$"
+    ) </dev/null >/dev/null 2>&1 &
+}
+# The player scans early: before the repair has begun it would note the songs as unreadable.
+wait_for_music() {
+    tries=20
+    while [ ! -e "$MUSIC" ] && [ "$tries" -gt 0 ]; do
+        wanted || exit 0
+        sleep 0.1
+        tries=$((tries - 1))
+    done
+}
 folder() {
     [ ! -L "$1" ] || exit 1
     mkdir -p "$1" || exit 1
@@ -81,7 +105,9 @@ case "$1" in
     if [ -z "$ready" ] && [ -e /etc/y2linux/player-user ]; then
         ( : >"$OWN/start-refused" ) 2>/dev/null || note 'the refusal cannot be noted'
     fi
+    [ ! -e /etc/y2linux/player-user ] || repair_music
     [ ! -x /usr/libexec/y2/boot-gate ] || /usr/libexec/y2/boot-gate || :
+    [ ! -e /etc/y2linux/player-user ] || wait_for_music
     wanted || exit 0
     start-stop-daemon -S -b -m -p "$OWN/supervisor.pid" -x /usr/libexec/reborn-supervise
     status=$?
@@ -91,6 +117,9 @@ case "$1" in
     ;;
  stop)
     rm -f "$OWN/starting"
+    for job in "$OWN/music."*; do
+        { read -r job <"$job" && kill "$job"; } 2>/dev/null || :
+    done
     start-stop-daemon -K -p "$OWN/supervisor.pid" 2>/dev/null || :
     ;;
  restart) "$0" stop; sleep 2; "$0" start;;

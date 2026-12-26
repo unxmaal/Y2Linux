@@ -911,7 +911,8 @@
     "positional": true,
     "type": "str",
     "choices": [
-     "repair"
+     "repair",
+     "give-up"
     ],
     "default": null,
     "required": true,
@@ -930,6 +931,16 @@
     "required": true,
     "nargs": null,
     "help": null
+   },
+   {
+    "name": "--wait",
+    "positional": false,
+    "type": "flag",
+    "choices": null,
+    "default": false,
+    "required": false,
+    "nargs": 0,
+    "help": "repair music only: after another repair that works, 15 minutes at most"
    }
   ],
   "player-start": [],
