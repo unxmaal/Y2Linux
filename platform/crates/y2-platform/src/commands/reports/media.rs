@@ -1,19 +1,26 @@
 //! `report save`: the SD card's state as the storage group records it (our mount, its claim,
 //! `can_write`), the report's own write window on a protected card, and writing the file below a
-//! destination without following a link out of it.
+//! destination without following a link out of it. Also how everything that is new on the media gets
+//! its owner, the player.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
     build, clock,
     state::{self, Reports, DESTINATIONS},
     Value,
 };
+use crate::commands::power::unix::PLAYER;
 use crate::commands::reports::{object, ValueExt};
 use crate::reply::Failure;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::{ffi::CString, io, os::fd::OwnedFd, path::Path};
 use y2p_contract::reports::ReportPhase;
 pub use y2p_core::mounts::mountinfo;
+#[cfg(not(test))]
+use y2p_core::sys::chown_open;
 use y2p_core::Root;
+
+#[cfg(test)]
+use owners::chown_open;
 
 /// `media.can_write`: True when the SD takes writes now or on a window (not for a damaged card).
 pub use crate::commands::storage::media::can_write;
@@ -26,6 +33,36 @@ fn write_window(root: &Root, seconds: i64, release: bool) -> Result<Vec<String>,
     Ok(answer.holders.unwrap_or_default())
 }
 
+/// What was just made on the media becomes the player's. FAT and exFAT store no owner (EPERM), a user
+/// namespace may not know the player (EINVAL): the file is as good without.
+pub(crate) fn give_player(fd: BorrowedFd<'_>) -> io::Result<()> {
+    match chown_open(fd, PLAYER, PLAYER) {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EINVAL)) => Ok(()),
+        result => result,
+    }
+}
+
+/// The folder `name` in `dir`, never through a link, and whether it is new: then it is the player's,
+/// or gone again. One that was there stays as it is.
+pub(crate) fn player_folder(dir: BorrowedFd<'_>, name: &str) -> io::Result<(OwnedFd, bool)> {
+    let c = CString::new(name).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    let made = match y2p_core::sys::mkdirat(dir, &c, 0o755) {
+        Err(error) if error.raw_os_error() == Some(libc::EEXIST) => false,
+        result => result.map(|()| true)?,
+    };
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let given = y2p_core::sys::openat(Some(dir), &c, flags, 0).and_then(|folder| {
+        if made {
+            give_player(folder.as_fd())?;
+        }
+        Ok((folder, made))
+    });
+    if made && given.is_err() {
+        let _ = y2p_core::sys::unlinkat(dir, &c, libc::AT_REMOVEDIR);
+    }
+    given
+}
+
 /// `_write_into(mount, top, data, stamp)`: write data as top/FOLDER/y2linux-report-<stamp>.tar.gz
 /// below mount, durably. Every folder must be a real directory on the mounted filesystem itself (no
 /// symlink out of it); the file is complete before it gets its name.
@@ -36,13 +73,7 @@ fn write_into(mount: &Path, top: &str, data: &[u8], stamp: &str) -> io::Result<S
     for part in top.split('/').filter(|p| !p.is_empty()) {
         dir = open_at(Some(&dir), part, flags, 0)?;
     }
-    let folder_name = CString::new(build::FOLDER).expect("no NUL");
-    if let Err(error) = y2p_core::sys::mkdirat(dir.as_fd(), &folder_name, 0o755) {
-        if error.raw_os_error() != Some(libc::EEXIST) {
-            return Err(error);
-        }
-    }
-    let folder = open_at(Some(&dir), build::FOLDER, flags, 0)?;
+    let (folder, _) = player_folder(dir.as_fd(), build::FOLDER)?;
     drop(dir);
     if fstat(&folder)?.dev != device {
         return Err(io::Error::from_raw_os_error(libc::EXDEV)); // report_folder_elsewhere
@@ -72,13 +103,17 @@ fn write_into(mount: &Path, top: &str, data: &[u8], stamp: &str) -> io::Result<S
     }
     let name = chosen.ok_or_else(|| io::Error::from_raw_os_error(libc::EEXIST))?; // names taken
     let temporary = format!(".{name}.part");
+    let c = CString::new(temporary.as_str()).expect("no NUL");
+    // What an earlier run left may have a second name.
+    let _ = y2p_core::sys::unlinkat(folder.as_fd(), &c, 0);
     let written = (|| {
         let fd = open_at(
             Some(&folder),
             &temporary,
-            libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
             0o644,
         )?;
+        give_player(fd.as_fd())?;
         let mut file = std::fs::File::from(fd);
         io::Write::write_all(&mut file, data)?;
         file.sync_all()?;
@@ -86,7 +121,6 @@ fn write_into(mount: &Path, top: &str, data: &[u8], stamp: &str) -> io::Result<S
         rename_at(&folder, &temporary, &name)
     })();
     if let Err(error) = written {
-        let c = CString::new(temporary).expect("no NUL");
         let _ = y2p_core::sys::unlinkat(folder.as_fd(), &c, 0);
         return Err(error);
     }
