@@ -165,19 +165,31 @@ class Remaining(unittest.TestCase):
         for name in stages():
             for word, rest in stages()[name][1]:
                 if word == 'COPY' and '--from=keys' in rest:
-                    self.assertEqual(name, 'output')
-                    self.assertIn('buildroot/images/', rest)
+                    self.assertIn(name, ('output', 'package'))
                     self.assertNotIn('logs', rest)
+                    if name == 'output':
+                        self.assertIn('buildroot/images/', rest)
 
     def test_images_and_package_come_from_the_root_with_the_keys(self):
         self.assertIn('from=keys', text_of('images'))
         self.assertNotIn('from=rootfs', text_of('images'))
-        self.assertEqual(stages()['package'][0], 'keys')
+        self.assertIn('--from=keys', text_of('package'))
+        self.assertNotIn('from=rootfs', text_of('package'))
         output = text_of('output')
         self.assertIn('--from=images', output)
         self.assertIn('--from=keys', output)
         self.assertNotIn('rootfs.ext2', '\n'.join(
             line for line in output.splitlines() if '--from=rootfs' in line))
+
+    def test_the_packaging_image_is_small(self):
+        # It is loaded into docker's image store: not the whole Buildroot tree.
+        self.assertEqual(stages()['package'][0], 'base')
+        copied = [rest for word, rest in stages()['package'][1]
+                  if word == 'COPY' and '--from=keys' in rest]
+        self.assertTrue(copied)
+        for rest in copied:
+            self.assertNotIn('per-package', rest)
+            self.assertNotRegex(rest, r'buildroot/(build|host)/? ')
 
     def test_the_stock_firmware_is_never_given_to_buildkit(self):
         text = (IMAGE / 'Dockerfile').read_text()
