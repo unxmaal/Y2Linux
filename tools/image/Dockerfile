@@ -369,7 +369,7 @@ set -eu
 apt-get update
 apt-get install -y --no-install-recommends libdbus-1-dev dbus libsqlite3-dev libasound2-dev \
     libdrm-dev libgbm-dev libegl-dev libgles-dev libblkid-dev libmount-dev uuid-dev zlib1g-dev \
-    python3-pil dosfstools nodejs busybox openssl
+    python3-pil dosfstools nodejs busybox openssl curl
 rm -rf /var/lib/apt/lists/*
 install -d -o builder -g builder /stamp
 SH
@@ -420,7 +420,8 @@ export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TE
 cd $PROJECT/platform
 cargo fmt --all --check
 cargo clippy --offline --locked --all-targets -j6 -- -D warnings
-cargo test --offline --locked -j6 --no-fail-fast
+timeout -k 10 1200 cargo test --offline --locked -j6 --no-fail-fast ||
+    { [ $? -lt 124 ] || echo 'stopped after 20 minutes: a test hangs'; exit 1; }
 cargo build --offline --locked -j6
 cd $PROJECT
 # Six processors: the harness starts two cases for each one it sees.
@@ -475,8 +476,9 @@ cargo clippy --offline --locked --workspace --all-targets -j6 -- -D warnings
 # mogrix's tests that need newuidmap and a range of users, which no step has, say SKIPPED.
 # cargo starts programs in this step with signal 32 ignored, which glibc lets nobody undo. The one
 # test that looks at that is run by the shell instead.
-cargo test --offline --locked --workspace --no-fail-fast -j6 -- \
-    --skip no_signal_is_ignored_or_blocked
+timeout -k 10 1800 cargo test --offline --locked --workspace --no-fail-fast -j6 -- \
+    --skip no_signal_is_ignored_or_blocked ||
+    { [ $? -lt 124 ] || echo 'stopped after 30 minutes: a test hangs'; exit 1; }
 if [ -e crates/mogrix-apphost/tests/spawn.rs ]; then
     test=$(find target/debug/deps -name 'spawn-*' -type f -perm -u+x)
     said=$(cd crates/mogrix-apphost && "$REBORN/$test" --exact no_signal_is_ignored_or_blocked 2>&1) ||
