@@ -11,6 +11,7 @@ STAMPS = {
     'kernel-check': ('/kernel-check', 'kernel-config'),
     'quality-test': ('/quality-test', 'quality'),
     'platform-test': ('/stamp/platform-test', 'platform'),
+    'reborn-test': ('/stamp/reborn-test', 'reborn'),
 }
 
 
@@ -71,6 +72,21 @@ class Platform(unittest.TestCase):
         self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
         self.assertIn('RUST_TEST_THREADS=6', text)
         self.assertIn('taskset -c 0-5 python3 -m unittest', text)
+
+
+class Reborn(unittest.TestCase):
+    def test_format_lint_tests_and_the_share_page(self):
+        text = text_of('reborn-test')
+        for part in ('cargo fmt --all --check', '-- -D warnings', 'cargo test --offline --locked',
+                     'share/tests/page.test.mjs', 'umask 022', 'from=rust,',
+                     'type=tmpfs,target=$REBORN/target', '--from=ffmpeg-host /ffmpeg'):
+            self.assertIn(part, text)
+        self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
+
+    def test_ffmpeg_is_the_locked_archive(self):
+        text = text_of('ffmpeg-host')
+        self.assertIn('ARCHIVE_SHA256', text)
+        self.assertIn('sha256sum -c', text)
 
 
 if __name__ == '__main__':
