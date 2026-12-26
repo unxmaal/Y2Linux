@@ -3,7 +3,8 @@
 
 The kernel is built first and alone, then everything else, so that no more than 6 jobs run.
 Everything the build is given comes from the commits (contexts.py) or from host folders whose
-contents the commits lock by hash: downloads, buildroot-dl, the locked environment, Rust.
+contents the commits lock by hash: downloads, buildroot-dl, the locked environment. Rust is a
+host folder too, but only its version is given by the commit; its files are not checked.
 """
 import argparse
 import hashlib

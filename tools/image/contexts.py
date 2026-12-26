@@ -2,7 +2,7 @@
 """The image build's contexts, made from committed files of given commits only.
 
 PROJECT is the one list of what the build takes from Y2Linux. Reborn and this folder's build
-files are taken whole, the four host folders as they are (their contents are locked by hash).
+files are taken whole, the host folders as they are (see build.py for what is locked by hash).
 """
 import fnmatch
 import os
