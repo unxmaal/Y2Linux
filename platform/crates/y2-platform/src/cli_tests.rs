@@ -334,10 +334,10 @@ fn help_texts() {
         "usage: y2-platform media [-h] [--holder {reborn,report,radiofw,usb}]\n\
          \x20                        [--seconds SECONDS] [--release] [--json]\n\
          \x20                        [--confirm-cid CONFIRM_CID]\n\
-         \x20                        {mount,unmount,check,status,reconcile,verify,format,grow,repair,write}\n\
+         \x20                        {mount,unmount,check,status,reconcile,verify,format,grow,repair,write,own}\n\
          \n\
          positional arguments:\n\
-         \x20 {mount,unmount,check,status,reconcile,verify,format,grow,repair,write}\n\
+         \x20 {mount,unmount,check,status,reconcile,verify,format,grow,repair,write,own}\n\
          \n\
          options:\n\
          \x20 -h, --help            show this help message and exit\n\

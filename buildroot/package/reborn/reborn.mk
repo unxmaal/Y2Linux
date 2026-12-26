@@ -14,6 +14,14 @@ REBORN_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = --exclude=/target --exclude=/out --exc
 # the same baseline tag (and its vendored crates), named in each release.
 REBORN_REDISTRIBUTE = NO
 
+# The player will drop root (stage 3); until then nothing runs as this user.
+# Fixed numbers: the boot splash starts from the first RAM image, which has no /etc/passwd.
+define REBORN_USERS
+	- - input 992 - - - - Input device group
+	- - render 993 - - - - DRI rendering nodes
+	reborn 991 reborn 991 * - - input,render,video,audio Reborn player
+endef
+
 define REBORN_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) -Os -Wall -Wextra -Werror -I$(STAGING_DIR)/usr/include/libdrm \
 		$(BR2_EXTERNAL_Y2LINUX_PATH)/../tools/graphics/reborn-splash.c \

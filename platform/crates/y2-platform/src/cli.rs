@@ -282,6 +282,7 @@ pub const COMMANDS: &[Command] = &[
     command("media", &[
         positional("action").choices(&[
             "mount", "unmount", "check", "status", "reconcile", "verify", "format", "grow", "repair", "write",
+            "own",
         ]),
         option("--holder").choices(&["reborn", "report", "radiofw", "usb"]).default(Default::Str("reborn"))
             .help("write only: who holds the window"),
@@ -307,6 +308,14 @@ pub const COMMANDS: &[Command] = &[
         int_option("--seconds", 300),
     ]),
     command("space", &[flag("--cleanup")]),
+    command("data-owner", &[
+        positional("action").choices(&["repair", "give-up"]),
+        positional("tree").choices(&["player", "music"]),
+        flag("--wait")
+            .help("repair music only: after another repair that works, 15 minutes at most"),
+    ]).help("the player's files, or the music, belong to the player's user"),
+    command("player-start", &[])
+        .help("replaces itself with the player, as its own user where the image has one"),
     command("bench-library", &[
         option("--volume").choices(VOLUMES).default(Default::Str("/data")),
         int_option("--tracks", 1000).choices(&["1000", "10000", "20000"]),

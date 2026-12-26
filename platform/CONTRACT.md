@@ -5,8 +5,8 @@ test build 165, 2026-10-28) before it was ported ([plan](../docs/planning/PLATFO
 principle 2: the contract does not change); since 2026-10-29 the Rust crates in this directory are the only
 implementation and the Python platform is deleted (the goldens below were recorded from it).
 
-- **[contract.json](contract.json)** is the machine-readable inventory: `arguments` (39 subcommands, generated
-  from the parser) and `entries` (106, one per subcommand/action, plus the helper scripts and boot scripts that
+- **[contract.json](contract.json)** is the machine-readable inventory: `arguments` (41 subcommands, generated
+  from the parser) and `entries` (108, one per subcommand/action, plus the helper scripts and boot scripts that
   call the platform). Each entry gives handler (file:line), arguments, exit codes, stdout (format, `schema`
   value, keys, enum/reason strings, failure shapes), files read and written (and how), locks, timeouts,
   subprocesses, kmsg/pmsg trail lines, signals, F-numbers on the code path, environment and porting notes;
@@ -51,7 +51,7 @@ reaches the owner as `operation_failed`, e.g. every busy `media.lock`/`internal-
 **stdout.** One line of compact serde JSON (since 2026-10-30, docs/planning/PLATFORM-RUST-IDIOMATIC-PLAN.md P1;
 it was Python's `json.dumps` with `", "`/`": "` and `ensure_ascii=True` before): UTF-8 as it is, serde/ryu float
 spelling. Sorted keys for the generic commands (status, health, capabilities, media, internal-media, space,
-bench-*, boot-stage) and for sleep, boot-evidence, cpu-idle-policy, report, update, firmware, transfer,
+data-owner, bench-*, boot-stage) and for sleep, boot-evidence, cpu-idle-policy, report, update, firmware, transfer,
 network-check, export-*, reset; struct order for the others. `codec-runtime` prints shell tokens (consumed by
 `usr/libexec/y2/connectivity` under `set -e`); `collect` streams lines; daemons print nothing. JSON callers are
 order- and spacing-insensitive; shell callers that grep JSON accept both spacings (`'"state": ?"Online"'`).
@@ -66,10 +66,36 @@ the reports crash signature and the reset plan confirmation hash Python's sorted
 the CRNG may not be ready at boot, `test_platform_records_do_not_need_the_random_pool`), `O_EXCL|O_NOFOLLOW|
 O_CLOEXEC`, mode set by `fchmod` (default 0600), compact `(',', ':')` separators, sorted keys, newline,
 `os.replace`; `durable=True` adds fsync of the file and then of the directory. `boot.private_directory` creates
-each missing parent 0700, refuses a non-directory and chmods the target 0700 on every call. `ctx.read` strips and
+each missing parent 0700, refuses a non-directory and chmods the target 0700 on every call; a target ending in
+`run/y2` gets group 991 (EPERM and EINVAL passed over) and 0710 instead. `ctx.read` strips and
 returns `None` above its limit (128 KiB); `ctx.json` returns the default when the type differs; `ctx.glob` sorts
 and stops at 256 and, unlike most Rust globs, matches dot-files. Journals (`power-journal.jsonl`,
 `sleep-diagnostics.jsonl`, `wifi-journal.jsonl`) are bounded appends with one `.previous` rotation under their lock.
+
+**Owners.** `data-owner repair player|music` gives `/data/reborn`, or `/media/internal/music` and `/data/music`, to
+user and group 991; no path can be given. Each entry is opened `O_PATH|O_NOFOLLOW`, looked at and changed through that
+descriptor. A folder comes after all it holds and only when nothing in it failed. Links, pipes, devices, other mounts
+and files with a name outside the tree are left and named; they do not hold up their folder.
+In `/data/reborn` only an error in `state`, `library.db*` or the folder itself makes it `Incomplete`; one anywhere else
+is named, holds up its folders below the top, and is `Ready`.
+`media own` walks an ext4 card the same way, at `/run/y2/card`: only root's entries without rights for group or others
+change, and the card's top folder; `lost+found` and other users' entries stay.
+
+**The music beside the player.** Where the player has its own user, S90reborn starts `data-owner repair music --wait`
+in the background and does not wait for its end. It holds `/run/y2/music-owner.lock`; without `--wait` a second one
+ends at once, with it after the first, 15 minutes at most. `/run/y2-live/music-owner.json` has `state` (`Running`,
+`Ready`, `Incomplete`), `boottime_s` (when this repair began) and `changed`, the total of all repairs since the state
+was removed at the player's start; `Running` has the total from before it. A repair ends itself after 14 minutes as
+`Incomplete`. For one that was killed `data-owner give-up music` writes `Incomplete`; it does nothing while a repair
+works. Whoever finds a `Running` under the lock adds one to the total, since what that repair changed is not known.
+The player scans again when `Ready` or `Incomplete` shows another `changed` than it knew when its last scan began. It
+takes a `Running` that began more than 15 minutes ago for an end too, and scans once for that `boottime_s`.
+
+**Player start.** `player-start` becomes `/usr/bin/reborn` (`exec`, the same pid). Without `/etc/y2linux/player-user`
+nothing else happens. With anything of that name, a dangling link too, the player is user and group 991 with groups 28,
+29, 992 and 993, no capability in any set, no new privileges, real-time priority 1 at most and an environment of its
+own. The first step that fails ends the start with 125 and one fatal record on stderr whose `details` name the step;
+`reborn-supervise` does not try again then.
 
 **Subprocesses.** `common.command(argv, timeout=1.0, limit=65536)`: no shell, `stdin` and `stderr` to
 `/dev/null`, own session, `env` exactly `PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C`; on overrun the whole tree is
@@ -105,6 +131,24 @@ for sleep admission, Wi-Fi events).
 | `/data/transfer-staging/<id>/lock`, `/data/reset-quarantine/<id>` (directory fd) | transfer commit/discard; reset purge |
 
 Most are `LOCK_EX|LOCK_NB` with a named refusal (`*_in_progress`, `busy`); the blocking ones are marked.
+
+## The player's Wi-Fi requests (`/run/y2/wifi.sock`)
+
+The supplicant's own sockets are root's: whoever may write to them can make a root process open files of its
+choice. The player names what it wants (`y2p_contract::wifi::Request`), and `service-daemon` writes the command.
+
+- JSON lines, at most 4,096 bytes for a request, one request after the other; 8 connections (the ninth: `busy`);
+  root and 991 only. A connection without a whole request for 10 s is closed.
+- `{"op": …}` with `ping`, `status`, `scan`, `scan_results`, `list_networks`, `add_network`, `enable_all`,
+  `disconnect`, `save`, `watch`; with `id`: `network_name`, `set_hidden`, `set_open`, `select`, `remove`,
+  `set_name` (and `name`, an array of 1 to 32 bytes) and `set_password` (and `password`, 8 to 63 bytes without
+  control characters).
+- `{"ok":true,"text":…}` has the supplicant's text unchanged. `{"ok":false,"reason":…}`: `invalid_request`,
+  `busy`, `no_interface`, `rejected`, `too_many_networks` (128), and `unavailable` or `timeout`, after which a
+  connection that had reached the supplicant is closed.
+- After `watch` the connection carries only `{"event":…}`. It ends when the client closes it or sends anything,
+  and at most 5 s after the last event when the supplicant's socket is gone or another one.
+- `ping` goes to `/run/wpa_supplicant/global`, also while Wi-Fi is off; everything else to the interface's socket.
 
 ## Callers (who must notice nothing)
 

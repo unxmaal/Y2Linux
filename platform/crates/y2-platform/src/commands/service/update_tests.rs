@@ -1561,3 +1561,25 @@ fn the_shipped_channel_asks_nobody() {
     assert_eq!(answer["reason"], json!("no_channel"), "{answer}");
     assert!(!asked.get() && !fixture.exists("/data/updates/download.json"));
 }
+
+#[test]
+fn an_update_short_of_space_keeps_the_players_log_folder() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    let fixture = policy();
+    volume(&fixture);
+    let package = package(&fixture, "test-v1", 8 * 1024 * 1024);
+    let source = package.path();
+    let kept = "/data/logs/player/startup-last.jsonl";
+    fixture.put(kept, "why");
+    fixture.put("/data/logs/players", "x");
+    fixture.put("/data/logs/other/player", "x");
+    io.available(|| RESERVE + (1 << 20));
+    let (result, _) = answering(&fixture, vec![blkid(), package.check(), queued()], |root| {
+        stage(root, &io, Some(&source), None, false, None)
+    });
+    assert!(matches!(result, Err(Raise::NoSpace(_))));
+    assert!(!fixture.exists("/data/logs/players"));
+    assert!(!fixture.exists("/data/logs/other"));
+    assert_eq!(fixture.read(kept), "why");
+}

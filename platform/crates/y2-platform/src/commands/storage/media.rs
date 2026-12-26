@@ -1,7 +1,8 @@
 //! The single explicit SD lifecycle, guarded by controller and filesystem identity
-//! (`media mount|unmount|check|status|reconcile|verify|format|grow|repair|write`): here the cards the
-//! controller offers, their admission and the insertion/removal work; the filesystem checks and
-//! `verify` in `check`, write windows in `window`, `format`/`grow` in `change`, `repair` in `repair`.
+//! (`media mount|unmount|check|status|reconcile|verify|format|grow|repair|own|write`):
+//! here the cards the controller offers, their admission and the insertion/removal work; the filesystem checks and
+//! `verify` in `check`, write windows in `window`, `format`/`grow` in `change`, `repair` in `repair`,
+//! `own` in `own`.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::observe::{media_identity, Identity, MEDIA_MOUNT};
 use super::records::{Inserted, MediaRecord, Properties, ReadOnly};
@@ -10,7 +11,7 @@ use super::sys::{
     resolve, Mount,
 };
 use crate::commands::storage::records::OnPlayer;
-use crate::reply::{atomic_json, unlink_missing_ok, Failure};
+use crate::reply::{atomic_json, unlink_missing_ok, At, Failure};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -18,15 +19,18 @@ use std::{
 };
 use y2p_core::{command, lenient::Shaped, mounts::mounts_at, Root};
 
+mod away;
 mod change;
 mod check;
 pub mod lend;
+mod own;
 mod repair;
 mod window;
 
 pub use change::change_card;
 pub use check::verify;
 use check::{fallback_filesystem, read_only_check, remember_admission, CHECK_SECONDS};
+pub use own::own;
 pub use repair::repair;
 use window::{protect, PROTECT_OFF};
 pub use window::{window_expired, write_window, write_window_within};
@@ -286,6 +290,11 @@ pub fn status(root: &Root) -> Result<crate::commands::observation::snapshot::Vol
 pub fn operation(root: &Root, action: &str) -> Result<MediaRecord, Failure> {
     let runtime = runtime(root)?;
     let _lock = lock_now(&runtime.join("media.lock"))?;
+    operation_locked(root, &runtime, action)
+}
+
+/// `operation` for a holder of the media lock.
+fn operation_locked(root: &Root, runtime: &Path, action: &str) -> Result<MediaRecord, Failure> {
     let record = runtime.join("media.json");
     let mut state = MediaRecord::begin(root, action);
     if lend::on_computer(root) {
@@ -326,6 +335,8 @@ pub fn operation(root: &Root, action: &str) -> Result<MediaRecord, Failure> {
                 "mount_requires_unmounted_path"
             }),
         );
+    } else if !own::clear_place(root) {
+        state.set_state("Failed", Some(own::STILL_MOUNTED));
     } else {
         let available = candidates(root);
         if let [card] = &available[..] {
@@ -418,7 +429,7 @@ fn admit(
         }
     );
     if fallback_filesystem(filesystem) {
-        options += ",fmask=0177,dmask=0077";
+        options += ",uid=991,gid=991,fmask=0177,dmask=0077";
     }
     if filesystem == "vfat" {
         options += ",utf8=1";
@@ -443,7 +454,8 @@ fn admit(
             if candidates(root) != available {
                 state.set_state("Failed", Some("source_changed_during_mount"));
             } else {
-                atomic_json(&root.path(MEDIA_MOUNT), state, false)?;
+                y2p_core::record::shared_json(&root.path(MEDIA_MOUNT), state, false)
+                    .at(root.path(MEDIA_MOUNT))?;
                 // The kernel recycles mount ids, so a release marker for a card that was
                 // ejected or reformatted must not hide the next mount that reuses its id.
                 unlink_missing_ok(&root.path("/run/y2/usb-release-sd.json"))?;

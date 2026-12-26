@@ -2,9 +2,9 @@
 //! request) as one archive with a manifest.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
-    atomic_json, data_volume, free, fsync_path, inspect, not_found, open_data, os,
-    private_directory, regular_bytes, sha256_hex, tarball, uuid4, volume, Failure, Lease, OwnedFd,
-    Path, Root, Value, SETTINGS,
+    atomic_json, data_volume, free, fsync_path, inspect, not_found, open_data, os, os_name,
+    parent_fd, private_directory, regular_bytes, sha256_hex, stat_at, tarball, uuid4, volume,
+    Failure, Lease, OwnedFd, Path, Root, Value, SETTINGS,
 };
 use crate::commands::reports::{object, ValueExt};
 use std::io::Write;
@@ -91,6 +91,21 @@ struct ExportedFile<'a> {
     original: &'a str,
     sha256: String,
     bytes: u64,
+}
+
+/// SQLite opens the database and the files beside it by name: each a regular file with one name.
+fn own_files(data: &OwnedFd, database: &str) -> Result<(), Failure> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let relative = format!("{database}{suffix}");
+        let (parent, name) = parent_fd(data, &relative)?;
+        match stat_at(&parent, &name) {
+            Ok(meta) if meta.is_file() && meta.nlink == 1 => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) => return Err(Failure::value(format!("export_file_bounds:{relative}"))),
+            Err(e) => return Err(os_name(e, &name)),
+        }
+    }
+    Ok(())
 }
 
 fn file_digest(path: &Path) -> Result<String, Failure> {
@@ -183,6 +198,7 @@ fn export_into(
             None => absent.push(relative),
             Some(before) => {
                 use y2p_core::reports_sqlite::{Database, Error, Value as Sql};
+                own_files(data, relative)?;
                 let database = root.path(&format!("/data/{relative}"));
                 let target = scratch.join("library.db");
                 let deadline = root.clock().monotonic() + 30.0;
@@ -191,7 +207,7 @@ fn export_into(
                     other => Failure::value(format!("sqlite3.{}", other.class())),
                 };
                 {
-                    let source = Database::open(
+                    let source = Database::open_nofollow(
                         &format!("file://{}?mode=ro", quote(&database.to_string_lossy())),
                         500,
                     )

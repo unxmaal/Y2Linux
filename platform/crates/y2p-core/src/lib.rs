@@ -13,6 +13,8 @@ pub mod lenient;
 pub mod live;
 pub mod lock;
 pub mod mounts;
+#[cfg(any(test, feature = "testing"))]
+pub mod needs;
 pub mod observation_support;
 pub mod os_text;
 pub mod paths;

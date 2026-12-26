@@ -7,7 +7,9 @@ use super::super::sys::{
     exists, is_symlink, mkdir, mounts as all_mounts, name, release_view, statvfs, Mount,
 };
 use super::gate::automatic_blocked;
-use super::provision::{copy_verified, found, makedirs, migrate, sha256, sync, tree};
+use super::provision::{
+    copy_verified, found, makedirs, media_folder, migrate, sha256, sync, tree, Target,
+};
 use super::{
     lock_runtime, mkfs, mount_locked, partition, probe, valid, LEGACY_MUSIC, MUSIC, SIZE, START,
 };
@@ -230,7 +232,7 @@ fn mount_old(root: &Root, device: &str) -> Result<Option<&'static str>, Failure>
             "-t",
             "vfat",
             "-o",
-            "ro,nosuid,nodev,noexec,utf8=1,fmask=0177,dmask=0077",
+            "ro,nosuid,nodev,noexec,utf8=1,uid=991,gid=991,fmask=0177,dmask=0077",
             device,
             OLD,
         ],
@@ -462,6 +464,7 @@ fn setup_locked(
             if let Some(folder) = target.parent() {
                 makedirs(folder, 0o700)?;
             }
+            let target = Target::private(target);
             copy_verified(&source.join(relative), &target, *size, sha256)?;
             done += size;
             splash(root, tens(10, 50, done, total));
@@ -517,7 +520,7 @@ fn setup_locked(
                 Some(&format!("mount_after_setup:{reason}")),
             );
         }
-        mkdir(&root.path(MUSIC), 0o755)?;
+        media_folder(root, MUSIC)?;
         let staging = root.path(KEPT_STAGING);
         if found(&staging)? {
             let target = format!("{MUSIC}/{KEPT}");

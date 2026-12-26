@@ -4,14 +4,15 @@
 //! USB service and the Wi-Fi power policy, and starts the slow work in its own processes: `media
 //! reconcile` and `media verify` (SD admission, F49), `firmware scan`, and on maintenance passes `space
 //! --cleanup`, the hourly time floor (#53), the daily `update auto-check`, `report work`, `update
-//! health-ack` and `boot-stage application_ready`.
+//! health-ack` and `boot-stage application_ready`. Threads of their own answer the player's
+//! requests (requests.rs) and its Wi-Fi requests (wifi.rs); the loop does not know of them.
 //!
 //! Below a fixture root the loop does not wait and ends after `Y2_DAEMON_TICKS` passes, and the
 //! children are recorded, never started (process.rs; tests/platform_cases/service.py
 //! `daemon_ticks`).
 // SPDX-License-Identifier: GPL-2.0-only
 use super::process::{self, Child, Start};
-use super::{radiofw, update, usb::UsbService};
+use super::{radiofw, requests, update, usb::UsbService, wifi as wifi_requests};
 use crate::commands::connectivity::published::{self, Record};
 use crate::commands::connectivity::{
     observe_wifi::wifi,
@@ -192,7 +193,8 @@ impl Service {
                 monotonic_s: root.clock().monotonic(),
                 supplicant_events: self.monitor.summary(None).into_sorted(),
             };
-            atomic_json(&runtime.join("network.json"), &record, false)?;
+            y2p_core::record::shared_json(&runtime.join("network.json"), &record, false)
+                .at(runtime.join("network.json"))?;
             let activity = coexistence.observe(root, &value, before)?;
             channel_mask.follow(root, &value, before);
             if value.association.as_deref() == Some("COMPLETED")
@@ -201,11 +203,12 @@ impl Service {
                 let heavy = activity.get("wifi_heavy_transfer") == Some(&Value::Bool(true));
                 wifi_policy(root, heavy)?;
             }
-            atomic_json(
+            y2p_core::record::shared_json(
                 &runtime.join("time-status.json"),
                 &super::time_status(root),
                 false,
-            )?;
+            )
+            .at(runtime.join("time-status.json"))?;
             reconcile = media_reconcile(root, reconcile, before);
             verify = media_verify(root, verify, before);
             if value.state == "Online" && ntp_timer.due(before, 60.0) && !ntp_running(root) {
@@ -287,6 +290,11 @@ pub fn serve(root: &Root) -> Outcome {
         recovery: WifiRecovery::new(root),
         usb: UsbService::new(root),
     };
+    // Only now: service.lock is held, so an old socket is nobody's.
+    if ticks.is_none() {
+        requests::start(root, requests::Limits::default());
+        wifi_requests::start(root, wifi_requests::Limits::default());
+    }
     let mut result = service.serve(ticks);
     // finally: the USB service stops first; its error replaces the loop's.
     if let Err(error) = service.usb.stop() {

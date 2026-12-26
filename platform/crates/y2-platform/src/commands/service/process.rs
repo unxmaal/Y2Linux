@@ -5,15 +5,16 @@
 //!
 //! Below a fixture root nothing starts: the request is recorded in `Y2_FIXTURE_CALLS` as
 //! `{"argv": …, "timeout": 0}` and refused like a missing binary (`[Errno 2] No such file or
-//! directory: '<argv[0]>'`; tests/platform_cases/service.py `daemon_ticks`).
+//! directory: '<argv[0]>'`; tests/platform_cases/service.py `daemon_ticks`). A request's command
+//! ([`piped`], for requests.rs) is the fixture's own `y2-platform`.
 // SPDX-License-Identifier: GPL-2.0-only
-use crate::reply::Failure;
+use crate::reply::{At, Failure};
 use std::{
     env, fs,
     io::{self, Write},
     os::unix::process::CommandExt,
     path::Path,
-    process::{Command, Stdio},
+    process::{ChildStdout, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -45,6 +46,75 @@ fn record(argv: &[&str]) {
     }
 }
 
+/// What the forked child does before exec: a session of its own, the responder's limits, and with
+/// `parent` a SIGTERM when the thread that starts it ends.
+fn before_exec(command: &mut Command, session: bool, limits: bool, parent: Option<u32>) {
+    // SAFETY: setsid(), setrlimit(), signal(), prctl() and getppid() only make system calls and are
+    // safe between fork and exec.
+    unsafe {
+        command.pre_exec(move || {
+            if session && libc::setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if limits {
+                // RLIMIT_AS bounds the lazy handle database as well as fixed USB buffers.
+                let memory = libc::rlimit {
+                    rlim_cur: 64 * 1024 * 1024,
+                    rlim_max: 64 * 1024 * 1024,
+                };
+                let core = libc::rlimit {
+                    rlim_cur: 0,
+                    rlim_max: 0,
+                };
+                if libc::setrlimit(libc::RLIMIT_AS, &memory) != 0
+                    || libc::setrlimit(libc::RLIMIT_CORE, &core) != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            if let Some(parent) = parent {
+                // Until exec the daemon's own handler would take the signal.
+                if libc::signal(libc::SIGTERM, libc::SIG_DFL) == libc::SIG_ERR
+                    || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong) != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                // A daemon that ended before the prctl sends nothing.
+                if libc::getppid() as u32 != parent {
+                    return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Start `program` for a request: its output on a pipe, a session of its own, the daemon's
+/// environment. With `parent` (this process) it gets SIGTERM when the calling thread ends, so that
+/// thread has to wait for it. No fixture check: `program` is a path below the caller's root.
+pub fn piped(
+    program: &Path,
+    args: &[String],
+    parent: Option<u32>,
+) -> Result<(Child, ChildStdout), Failure> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    before_exec(&mut command, true, false, parent);
+    let mut child = command.spawn().at(program)?;
+    let output = child.stdout.take();
+    let child = Child {
+        child,
+        exited: false,
+    };
+    output
+        .map(|output| (child, output))
+        .ok_or_else(|| Failure::os_message("no output pipe"))
+}
+
 /// Start `argv` with its standard streams on /dev/null; an OSError when it cannot start.
 pub fn spawn(root: &Root, argv: &[&str], how: Start) -> Result<Child, Failure> {
     let missing = |program: &str| {
@@ -74,32 +144,7 @@ pub fn spawn(root: &Root, argv: &[&str], how: Start) -> Result<Child, Failure> {
     }
     let session = !matches!(how, Start::Command);
     let limits = matches!(how, Start::Responder);
-    // SAFETY: setsid() and setrlimit() are async-signal-safe; they run in the forked child before exec
-    // (the job's own session; the responder's limits).
-    unsafe {
-        command.pre_exec(move || {
-            if session && libc::setsid() < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if limits {
-                // RLIMIT_AS bounds the lazy handle database as well as fixed USB buffers.
-                let memory = libc::rlimit {
-                    rlim_cur: 64 * 1024 * 1024,
-                    rlim_max: 64 * 1024 * 1024,
-                };
-                let core = libc::rlimit {
-                    rlim_cur: 0,
-                    rlim_max: 0,
-                };
-                if libc::setrlimit(libc::RLIMIT_AS, &memory) != 0
-                    || libc::setrlimit(libc::RLIMIT_CORE, &core) != 0
-                {
-                    return Err(io::Error::last_os_error());
-                }
-            }
-            Ok(())
-        });
-    }
+    before_exec(&mut command, session, limits, None);
     match command.spawn() {
         Ok(child) => Ok(Child {
             child,
@@ -121,6 +166,11 @@ impl Child {
             self.exited = !matches!(self.child.try_wait(), Ok(None));
         }
         !self.exited
+    }
+
+    /// The exit code, if it ended and no signal ended it.
+    pub fn code(&mut self) -> Option<i32> {
+        self.child.try_wait().ok().flatten()?.code()
     }
 
     /// `wait(timeout)`: whether it ended within `seconds`.

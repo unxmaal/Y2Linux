@@ -38,7 +38,7 @@
     "-t",
     "exfat",
     "-o",
-    "ro,nosuid,nodev,noexec,noatime,fmask=0177,dmask=0077",
+    "ro,nosuid,nodev,noexec,noatime,uid=991,gid=991,fmask=0177,dmask=0077",
     "/dev/mmcblk1p1",
     "/media/sd"
    ],

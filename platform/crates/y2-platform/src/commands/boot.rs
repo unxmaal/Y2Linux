@@ -1,6 +1,7 @@
 //! `y2-platform boot-stage <stage>`: one bounded durable boot journal; an unclean boot
 //! is not a reset diagnosis. `application_ready` also arms the runtime power features.
 // SPDX-License-Identifier: GPL-2.0-only
+use super::power::energy::copy_for_player;
 use super::power_features;
 use crate::reply::At;
 use crate::reply::{atomic_json, lock, private_directory, Failure, Outcome, Reply};
@@ -23,6 +24,10 @@ use y2p_core::{
 const RESET_STATUS: &str = "/sys/firmware/y2_pm/reset_status";
 /// How many earlier boots the journal keeps.
 const HISTORY: usize = 8;
+/// One line per start script, written by rcS.
+const TRACE: &str = "/run/y2/boot-trace.jsonl";
+/// How many failed start scripts a record names.
+const FAILED: usize = 16;
 
 /// The `key=value` pairs of the reset status (`(\w+)=(\S+)`: in each whitespace-separated token the
 /// first word followed by `=` and at least one more character; a later key wins).
@@ -148,11 +153,25 @@ struct BootRecord {
     orderly_shutdown: bool,
     consecutive_unclean: Counter,
     recovery_recommended: bool,
+    /// The start scripts of this boot that ended with an error, in their order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    failed_scripts: Vec<String>,
     #[serde(flatten)]
     reset: ResetCause,
     /// The last boots before this one, oldest first: boot id, last stage, orderly shutdown, identity.
     history: Vec<Value>,
     /// /etc/y2linux/versions.json of the running build.
+    identity: Value,
+}
+
+/// What the history keeps of an earlier boot, as that boot wrote it.
+#[derive(Serialize)]
+struct Row {
+    boot_id: Value,
+    last_stage: Value,
+    orderly_shutdown: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    failed_scripts: Value,
     identity: Value,
 }
 
@@ -169,6 +188,7 @@ struct Previous {
     last_stage: Value,
     orderly_shutdown: Value,
     identity: Value,
+    failed_scripts: Value,
     consecutive_unclean: Counter,
     boot_count: Counter,
     /// The earlier boots' rows as they were written (anything but a list: none).
@@ -221,11 +241,12 @@ fn transition(
             0
         });
         if known {
-            history.push(json!({
-                "boot_id": previous.boot_id,
-                "last_stage": previous.last_stage,
-                "orderly_shutdown": previous.orderly_shutdown,
-                "identity": previous.identity,
+            history.push(json!(Row {
+                boot_id: previous.boot_id.clone(),
+                last_stage: previous.last_stage,
+                orderly_shutdown: previous.orderly_shutdown,
+                failed_scripts: previous.failed_scripts,
+                identity: previous.identity,
             }));
             history = history.split_off(history.len().saturating_sub(HISTORY));
         }
@@ -244,10 +265,31 @@ fn transition(
         orderly_shutdown: stage == BootStage::ShutdownComplete,
         consecutive_unclean: unclean,
         recovery_recommended: unclean.count() >= 3,
+        failed_scripts: Vec::new(),
         reset,
         history,
         identity,
     }
+}
+
+/// The start scripts rcS saw end with an error; a line without a status tells nothing, and one held
+/// back by maintenance did not fail.
+fn failed_scripts(root: &Root) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Line {
+        script: String,
+        status: i64,
+        #[serde(default)]
+        maintenance: bool,
+    }
+    root.read(TRACE)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Line>(line).ok())
+        .filter(|line| line.status != 0 && !line.maintenance)
+        .map(|line| line.script)
+        .take(FAILED)
+        .collect()
 }
 
 /// One line of /run/y2/boot-stages.jsonl, in this key order.
@@ -282,7 +324,7 @@ pub fn mark(root: &Root, stage: &str) -> Outcome {
         .json("/etc/y2linux/versions.json")
         .unwrap_or(Value::Null);
     let reset = reset_cause(root.read(RESET_STATUS).as_deref());
-    let value = transition(
+    let mut value = transition(
         previous,
         &boot_id,
         stage,
@@ -290,8 +332,13 @@ pub fn mark(root: &Root, stage: &str) -> Outcome {
         root.clock().monotonic_ns(),
         reset,
     );
-    atomic_json(&directory.join("boot.json"), &value, true)?;
+    value.failed_scripts = failed_scripts(root);
+    let written = atomic_json(&directory.join("boot.json"), &value, true);
     crate::reply::mkdir_parents(&root.path("/run/y2"), 0o700)?;
+    // While .boot.lock is held, so no older record is copied over a newer one. Also when /data is
+    // full: the player shows this start then, though the next one will not know of it.
+    copy_for_player(root, "boot.json", Some(&value));
+    written?;
     let runtime = root.path("/run/y2/boot-stages.jsonl");
     let mut trail = OpenOptions::new()
         .append(true)

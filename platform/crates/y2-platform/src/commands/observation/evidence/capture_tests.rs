@@ -284,3 +284,23 @@ fn bounds_are_explicit_and_only_old_private_archives_rotate() {
         "invalid_boot_archive_identity"
     );
 }
+
+#[test]
+fn archives_of_the_same_moment_rotate_by_name() {
+    let fixture = retained_fixture();
+    let directory = "/data/system/platform/retained";
+    let moment = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    // Made in a mixed order: a disk may list them as they were made, or the other way round.
+    for n in (0..KEEP + 8).map(|i| i * 7 % (KEEP + 8)) {
+        let path = format!("{directory}/boot-old{n:02}.tar");
+        fixture.put(&path, "old");
+        let file = fs::File::options().append(true).open(fixture.path(&path));
+        file.unwrap().set_modified(moment).unwrap();
+    }
+    capture(&fixture.root, "new", None).unwrap();
+    let left: Vec<bool> = (0..KEEP + 8)
+        .map(|n| fixture.exists(&format!("{directory}/boot-old{n:02}.tar")))
+        .collect();
+    let expected: Vec<bool> = (0..KEEP + 8).map(|n| n >= 9).collect();
+    assert_eq!(left, expected);
+}

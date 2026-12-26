@@ -11,7 +11,10 @@ use std::{
     cell::Cell,
     fs::{File, FileTimes},
     io::{self, Read},
-    os::unix::fs::symlink,
+    os::{
+        fd::{BorrowedFd, OwnedFd},
+        unix::fs::symlink,
+    },
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard,
@@ -20,8 +23,9 @@ use std::{
     time::UNIX_EPOCH,
     time::{Duration, Instant},
 };
+use y2p_core::clock::{Clock, Manual};
+use y2p_core::command::{Living, Runner, Written};
 use y2p_core::storage_media::{fat_benign_only, fat_findings, fat_other_shapes};
-use y2p_core::{clock::Manual, command::Runner};
 
 // ---- the fixture card --------------------------------------------------------------------------
 
@@ -55,6 +59,12 @@ struct Fake {
     filesystem: &'static str,
     /// MediaChange: umount succeeds and clears the mount, every mount is rw.
     changes: bool,
+    /// How a repairer ends (none: not known).
+    exit: Option<i32>,
+    /// How long a killed repairer lives on.
+    lives: Option<Duration>,
+    /// The descriptor that repairer was given.
+    held: Option<OwnedFd>,
     special: Option<Special>,
 }
 
@@ -97,7 +107,25 @@ impl Fake {
 /// keeps its output.
 struct Answering {
     fake: Arc<Mutex<Fake>>,
+    clock: Arc<Manual>,
     requests: Mutex<Vec<(Vec<String>, f64, bool)>>,
+}
+
+/// A repairer in the kernel after its kill: it lets go of what it was given when it ends.
+struct Stuck {
+    until: f64,
+    clock: Arc<Manual>,
+    fake: Arc<Mutex<Fake>>,
+}
+
+impl Living for Stuck {
+    fn gone(&mut self) -> bool {
+        let gone = self.clock.monotonic() >= self.until;
+        if gone {
+            self.fake.lock().unwrap().held = None;
+        }
+        gone
+    }
 }
 
 impl Runner for Answering {
@@ -108,6 +136,41 @@ impl Runner for Answering {
             .unwrap()
             .push((request, timeout, failure_output));
         self.fake.lock().unwrap().answer(argv, timeout)
+    }
+
+    fn run_status_with(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        failure_output: bool,
+    ) -> (Outcome, Option<i32>) {
+        let outcome = self.run(argv, timeout, limit, failure_output);
+        (outcome, self.fake.lock().unwrap().exit)
+    }
+
+    fn run_writer(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        hold: BorrowedFd<'_>,
+    ) -> Written {
+        if self.fake.lock().unwrap().lives.is_some() {
+            self.fake.lock().unwrap().held = Some(hold.try_clone_to_owned().unwrap());
+        }
+        let (outcome, exit) = self.run_status_with(argv, timeout, limit, true);
+        let clock = Arc::clone(&self.clock);
+        let living = self.fake.lock().unwrap().lives.map(|lives| {
+            let until = clock.monotonic() + lives.as_secs_f64();
+            let fake = Arc::clone(&self.fake);
+            Box::new(Stuck { until, clock, fake }) as Box<dyn Living>
+        });
+        Written {
+            outcome,
+            exit,
+            living,
+        }
     }
 
     fn calls(&self) -> Vec<(Vec<String>, f64)> {
@@ -148,11 +211,15 @@ impl Card {
             mountinfo: fixture.path("/proc/self/mountinfo"),
             filesystem,
             changes: false,
+            exit: None,
+            lives: None,
+            held: None,
             special: None,
         }));
         let clock = Arc::new(Manual::at(1_000_000_000_000, 1_000_000_000_000));
         let runner = Arc::new(Answering {
             fake: Arc::clone(&fake),
+            clock: Arc::clone(&clock),
             requests: Mutex::default(),
         });
         let mut fixture = fixture.with_clock(clock.clone());
@@ -406,7 +473,7 @@ fn fat_mount_enables_utf8_without_changing_private_mount_masks() {
     // A healthy card is protected: read-only until something writes (media.write_window).
     assert_eq!(
         card.mount_options(),
-        ["ro,nosuid,nodev,noexec,noatime,fmask=0177,dmask=0077,utf8=1"]
+        ["ro,nosuid,nodev,noexec,noatime,uid=991,gid=991,fmask=0177,dmask=0077,utf8=1"]
     );
 }
 
@@ -414,8 +481,8 @@ fn fat_mount_enables_utf8_without_changing_private_mount_masks() {
 fn every_card_format_mounts_noatime() {
     // Read-only between writes since 8.27 (protected card), noatime either way.
     for (filesystem, masks) in [
-        ("exfat", ",fmask=0177,dmask=0077"),
-        ("vfat", ",fmask=0177,dmask=0077,utf8=1"),
+        ("exfat", ",uid=991,gid=991,fmask=0177,dmask=0077"),
+        ("vfat", ",uid=991,gid=991,fmask=0177,dmask=0077,utf8=1"),
         ("ext4", ""),
     ] {
         for writable in [false, true] {
@@ -1667,3 +1734,9 @@ fn damaged_state_files_never_keep_a_good_card_from_mounting() {
         }
     }
 }
+
+#[path = "media_own_tests.rs"]
+mod own_tests;
+
+#[path = "media_repair_tests.rs"]
+mod repair_tests;

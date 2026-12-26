@@ -1,5 +1,6 @@
-//! The storage commands: `media` (the SD card), `internal-media` (Y2Media) and `space` (Y2DATA's
-//! budget), each printing its record as sorted JSON with its own exit-code rule.
+//! The storage commands: `media` (the SD card), `internal-media` (Y2Media), `space` (Y2DATA's
+//! budget) and `data-owner` (the player's files and the music to the player's user), each printing
+//! its record as sorted JSON with its own exit-code rule.
 //! `/usr/sbin/y2-media` is the overlay's shell wrapper (`exec y2-platform media "$@"`).
 //!
 //! `route` receives the canonical form of the parsed command line (cli.rs): the positional action,
@@ -9,13 +10,14 @@
 pub(crate) mod internal;
 pub(crate) mod media;
 pub(crate) mod observe;
+mod owner;
 pub(crate) mod records;
 mod space;
 pub(crate) use space::policy as space_policy;
 pub(crate) mod sys;
 
 use super::Command;
-use crate::reply::{Outcome, Reply};
+use crate::reply::{Failure, Outcome, Reply};
 use std::collections::BTreeMap;
 
 /// The parsed tokens of one subcommand: positionals, options with their value, flags.
@@ -54,7 +56,7 @@ impl Parsed<'_> {
     }
 }
 
-const MEDIA_ACTIONS: [&str; 10] = [
+const MEDIA_ACTIONS: [&str; 11] = [
     "mount",
     "unmount",
     "check",
@@ -64,6 +66,7 @@ const MEDIA_ACTIONS: [&str; 10] = [
     "format",
     "grow",
     "repair",
+    "own",
     "write",
 ];
 const INTERNAL_ACTIONS: [&str; 5] = ["status", "mount", "unmount", "provision", "setup"];
@@ -162,6 +165,27 @@ pub fn route(args: &[&str]) -> Option<Command> {
                 Reply::sorted(&space::policy(root, cleanup)?, 0)
             }))
         }
+        "data-owner" => {
+            let parsed = parse(rest, &["--wait"], &[])?;
+            let wait = parsed.flag("--wait");
+            let [action, tree] = parsed.positionals[..] else {
+                return None;
+            };
+            let tree = owner::Tree::named(tree)?;
+            match (action, tree, wait) {
+                ("repair", owner::Tree::Music, _) => {
+                    Some(Box::new(move |root| owner::music(root, wait)))
+                }
+                ("repair", _, false) => Some(Box::new(move |root| owner::run(root, tree))),
+                ("give-up", owner::Tree::Music, false) => Some(Box::new(owner::give_up)),
+                ("repair" | "give-up", ..) => Some(Box::new(|_| {
+                    Err(Failure::Value(
+                        "only `repair music` can wait or be given up".into(),
+                    ))
+                })),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -183,7 +207,8 @@ fn media_exit(action: &str, state: Option<&str>) -> u8 {
         None => true,
         Some(state) => {
             matches!(state, "Failed" | "Degraded")
-                || (["mount", "format", "grow", "repair"].contains(&action) && state != "Ready")
+                || (["mount", "format", "grow", "repair", "own"].contains(&action)
+                    && state != "Ready")
         }
     };
     u8::from(failed)
@@ -205,6 +230,12 @@ fn media_command(root: &y2p_core::Root, request: &MediaRequest) -> Outcome {
                 );
             }
             return Reply::sorted(&answer, u8::from(answer.failure.is_some()));
+        }
+        "own" => {
+            let owned = media::own(root)?;
+            let cut = matches!(&owned.owner, Some(given) if given.state != owner::State::Ready);
+            let exit = media_exit(action, owned.record.state.as_deref());
+            return Reply::sorted(&owned, exit.max(u8::from(cut)));
         }
         "format" | "grow" => media::change_card(root, action, request.confirm_cid.as_deref())?,
         "repair" => media::repair(root)?,
@@ -241,6 +272,7 @@ mod tests {
         assert_eq!(media_exit("reconcile", Some("Degraded")), 1);
         assert_eq!(media_exit("reconcile", Some("Unavailable")), 0);
         assert_eq!(media_exit("mount", Some("Unavailable")), 1);
+        assert_eq!(media_exit("own", Some("Unavailable")), 1);
         assert_eq!(media_exit("verify", None), 1);
     }
 }

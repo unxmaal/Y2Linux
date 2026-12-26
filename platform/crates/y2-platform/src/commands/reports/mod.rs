@@ -21,10 +21,18 @@ mod volume;
 use super::Command;
 use crate::reply::{Failure, Outcome, Reply};
 pub use serde_json::Value;
+use std::{
+    fs::File,
+    io::{self, Read},
+    os::fd::OwnedFd,
+};
 pub use y2p_core::digest::sha256_hex;
 use y2p_core::json::ObjectExt;
 pub use y2p_core::json::{object, ValueExt};
-use y2p_core::Root;
+use y2p_core::{
+    root::{python_strip, READ_LIMIT},
+    Root,
+};
 
 const SCOPES: [&str; 6] = [
     "settings",
@@ -149,10 +157,54 @@ fn reason(error: &Failure) -> &str {
     }
 }
 
+/// The player's own user puts what it likes below this folder, at any time.
+const PLAYER: &str = "/data/reborn/";
+
+/// A folder of the player's, no part of its path a link.
+fn open_folder(root: &Root, path: &str) -> io::Result<OwnedFd> {
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let mut folder = media::open_at(None, &root.path("/data").to_string_lossy(), flags, 0)?;
+    for part in path.split('/').filter(|p| !p.is_empty()).skip(1) {
+        folder = media::open_at(Some(&folder), part, flags, 0)?;
+    }
+    Ok(folder)
+}
+
+/// A regular file with one name. A second name may be a link to a file of root's; the owner does
+/// not count, as files from before the player had its own user are root's.
+fn player_file(folder: &OwnedFd, name: &str) -> io::Result<File> {
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    let file = media::open_at(Some(folder), name, flags, 0)?;
+    let meta = media::fstat(&file)?;
+    if !meta.is_file() || meta.nlink != 1 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file.into())
+}
+
+/// A file to read; the player's without following a link or waiting for a pipe.
+fn open(root: &Root, name: &str) -> io::Result<File> {
+    match name.rsplit_once('/') {
+        Some((folder, file)) if name.starts_with(PLAYER) => {
+            player_file(&open_folder(root, folder)?, file)
+        }
+        _ => File::open(root.path(name)),
+    }
+}
+
+/// `Root::read_limited` of a file opened with `open`.
+fn read_limited(root: &Root, name: &str, limit: usize) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut file = open(root, name).ok()?.take((limit as u64 + 1) * 4);
+    file.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    (text.chars().count() <= limit).then(|| python_strip(&text).to_owned())
+}
+
 /// A JSON record of at most 128 KiB, read with Python's json rules (integers of any size, NaN,
 /// duplicate keys): the records were written by Python and are compared with what was read before.
 pub fn json_at(root: &Root, name: &str) -> Option<Value> {
-    loads_text(&root.read(name)?)
+    loads_text(&read_limited(root, name, READ_LIMIT)?)
 }
 
 /// A field that holds something: not null, not false, not an empty text, list or object (a number
@@ -199,6 +251,8 @@ pub fn os_name(error: std::io::Error, name: &str) -> Failure {
 
 #[cfg(test)]
 mod cli_tests;
+#[cfg(test)]
+mod player_files_tests;
 
 #[cfg(test)]
 mod tests {
