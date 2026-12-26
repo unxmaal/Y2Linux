@@ -46,6 +46,8 @@ const NEEDED: [&CStr; 5] = [
 pub enum Tree {
     Player,
     Music,
+    /// Another user's card, mounted here: only what is root's alone.
+    Card(&'static str),
 }
 
 impl Tree {
@@ -57,10 +59,11 @@ impl Tree {
         }
     }
 
-    fn tops(self) -> &'static [&'static str] {
+    fn tops(self) -> Vec<&'static str> {
         match self {
-            Tree::Player => &["/data/reborn"],
-            Tree::Music => &["/media/internal/music", "/data/music"],
+            Tree::Player => vec!["/data/reborn"],
+            Tree::Music => vec!["/media/internal/music", "/data/music"],
+            Tree::Card(place) => vec![place],
         }
     }
 
@@ -77,6 +80,12 @@ impl Tree {
                 entries: 400_000,
                 needed: Duration::from_secs(14 * 60),
                 rest: Duration::from_secs(14 * 60),
+            },
+            // Nobody waits for it but the owner who asked.
+            Tree::Card(_) => Limits {
+                entries: 2_000_000,
+                needed: Duration::from_secs(30 * 60),
+                rest: Duration::from_secs(30 * 60),
             },
         }
     }
@@ -116,6 +125,7 @@ pub fn run(root: &Root, tree: Tree) -> Outcome {
     match tree {
         Tree::Player => answer(&repaired(root, tree)),
         Tree::Music => music(root, false),
+        Tree::Card(_) => Err(Failure::Value("only `media own` does a card".into())),
     }
 }
 
@@ -126,6 +136,36 @@ fn repaired(root: &Root, tree: Tree) -> Report {
 
 fn answer(report: &Report) -> Outcome {
     Reply::sorted(report, u8::from(report.state != State::Ready))
+}
+
+/// What `media own` gave to the player on a card.
+#[derive(Debug, Serialize)]
+pub struct Given {
+    pub state: State,
+    /// How many files and folders were root's alone and are the player's now.
+    pub given: usize,
+    /// How many of other users stayed as they are.
+    pub others: usize,
+    /// What could not be changed first, then what was left on purpose.
+    pub left: Vec<Left>,
+}
+
+/// Give what is root's alone on the card mounted at `place`.
+pub fn card(root: &Root, place: &'static str) -> Given {
+    let tree = Tree::Card(place);
+    let mut give = |fd: BorrowedFd<'_>| sys::chown_open(fd, PLAYER, PLAYER);
+    let repair = Repair::new(tree, tree.limits(), (PLAYER, PLAYER), &mut give);
+    let (report, others) = repair.run_counting(root);
+    let shown = |left: Left| Left {
+        path: left.path.replacen(place, "/media/sd", 1),
+        reason: left.reason,
+    };
+    Given {
+        state: report.state,
+        given: report.changed,
+        others,
+        left: report.left.into_iter().map(shown).collect(),
+    }
 }
 
 /// Held for as long as a repair of the music works.
@@ -425,6 +465,8 @@ pub struct Repair<'a> {
     tree: Tree,
     limits: Limits,
     owner: (u32, u32),
+    /// Whose entries a card's walk gives.
+    from: (u32, u32),
     change: Change<'a>,
     start: Instant,
     needed: Budget,
@@ -437,6 +479,8 @@ pub struct Repair<'a> {
     device: u64,
     seen: usize,
     changed: usize,
+    /// Entries that are neither the player's nor `from`'s.
+    others: usize,
     failures: Vec<Left>,
     /// What failed in what the player can do without.
     spared: Vec<Left>,
@@ -463,6 +507,7 @@ impl<'a> Repair<'a> {
             tree,
             limits,
             owner,
+            from: (0, 0),
             change,
             start: Instant::now(),
             needed: Budget::new(limits.entries, limits.needed),
@@ -473,24 +518,31 @@ impl<'a> Repair<'a> {
             device: 0,
             seen: 0,
             changed: 0,
+            others: 0,
             failures: Vec::new(),
             spared: Vec::new(),
             left: Vec::new(),
         }
     }
 
-    pub fn run(mut self, root: &Root) -> Report {
+    pub fn run(self, root: &Root) -> Report {
+        self.run_counting(root).0
+    }
+
+    /// `run`, and how many entries of other users it met.
+    pub fn run_counting(mut self, root: &Root) -> (Report, usize) {
         for top in self.tree.tops() {
             match self.open(root, top) {
                 Ok(true) => self.walk(),
                 Ok(false) => {}
                 Err(error) => {
                     let reason = failure("open_failed", &error);
-                    note(&mut self.failures, (*top).to_owned(), reason);
+                    note(&mut self.failures, top.to_owned(), reason);
                 }
             }
         }
-        self.report()
+        let others = self.others;
+        (self.report(), others)
     }
 
     fn report(mut self) -> Report {
@@ -530,13 +582,15 @@ impl<'a> Repair<'a> {
         }
         let names = self.names(fd.as_fd(), id(&stat), true)?;
         self.device = stat.dev;
+        self.count_other(&stat);
         self.enter(CString::new(top)?, (fd, &stat), names);
         Ok(true)
     }
 
     fn enter(&mut self, name: CString, (fd, stat): (OwnedFd, &Stat), names: Vec<CString>) {
+        let top = self.branch.0.is_empty();
         self.branch.enter(name, (fd, stat), names);
-        let given = self.owned(stat);
+        let given = !self.to_give(stat, top);
         if let Some(folder) = self.branch.0.last_mut() {
             folder.given = given;
         }
@@ -550,6 +604,8 @@ impl<'a> Repair<'a> {
             names.retain(|name| !NEEDED.contains(&name.as_c_str()));
             names.sort_by_key(|name| name.as_c_str() != c"cache");
             names.extend(NEEDED.iter().rev().map(|&name| name.to_owned()));
+        } else if top && matches!(self.tree, Tree::Card(_)) {
+            names.retain(|name| name.as_c_str() != c"lost+found"); // e2fsck's own
         } else if top {
             // So the lists can be changed while the songs go on.
             names.sort_by_key(|name| name.as_c_str() == c"Playlists");
@@ -557,8 +613,18 @@ impl<'a> Repair<'a> {
         Ok(names)
     }
 
-    fn owned(&self, stat: &Stat) -> bool {
-        (stat.uid, stat.gid) == self.owner
+    /// Whether the entry is to be changed. On a card: what is `from`'s alone, and the top.
+    fn to_give(&self, stat: &Stat, top: bool) -> bool {
+        let ids = (stat.uid, stat.gid);
+        match self.tree {
+            Tree::Card(_) => ids == self.from && (top || stat.mode & 0o077 == 0),
+            Tree::Player | Tree::Music => ids != self.owner,
+        }
+    }
+
+    fn count_other(&mut self, stat: &Stat) {
+        let ids = (stat.uid, stat.gid);
+        self.others += usize::from(ids != self.owner && ids != self.from);
     }
 
     fn walk(&mut self) {
@@ -614,7 +680,7 @@ impl<'a> Repair<'a> {
     fn is_needed(&self, name: &CStr) -> bool {
         let below_top = self.branch.0.get(1);
         let first = below_top.map_or(name, |folder| folder.name.as_c_str());
-        self.tree == Tree::Music || NEEDED.contains(&first)
+        self.tree != Tree::Player || NEEDED.contains(&first)
     }
 
     fn budget(&mut self, needed: bool) -> &mut Budget {
@@ -655,6 +721,7 @@ impl<'a> Repair<'a> {
         if let Some(folder) = self.branch.0.last_mut() {
             folder.handled.insert(handled(&stat));
         }
+        self.count_other(&stat);
         self.settle(name, fd, &stat);
     }
 
@@ -671,7 +738,7 @@ impl<'a> Repair<'a> {
             }
         } else if !stat.is_file() {
             self.leave_be(&name, kind(stat));
-        } else if !self.owned(stat) {
+        } else if self.to_give(stat, false) {
             if !self.links.complete(stat) {
                 return self.leave_be(&name, "other_names");
             }
@@ -712,8 +779,8 @@ impl<'a> Repair<'a> {
 
     /// The current folder to the player, looked at again through the descriptor that is changed.
     fn give(&mut self) -> io::Result<()> {
-        let fd = self.branch.fd()?;
-        if !self.owned(&sys::fstat(fd)?) {
+        let (fd, top) = (self.branch.fd()?, self.branch.0.len() == 1);
+        if self.to_give(&sys::fstat(fd)?, top) {
             (self.change)(fd)?;
             self.changed += 1;
         }

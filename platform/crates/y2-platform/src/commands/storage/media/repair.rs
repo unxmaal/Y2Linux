@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::super::records::{MediaRecord, ReadOnly};
 use super::super::sys::{maintenance, mkdir_io, statvfs, try_lock, wall_seconds};
-use super::change::detach_for_change;
-use super::{
-    candidates, cards_in_slot, milliseconds, operation, owned_mount, prefix, readmit, runtime,
-    Card, SD,
-};
+use super::away::Away;
+use super::{candidates, cards_in_slot, milliseconds, owned_mount, prefix, runtime, Card, SD};
 use crate::commands::power::published::{Battery, PowerState};
 use crate::commands::storage::records::OnPlayer;
 use crate::reply::{atomic_json, Failure};
@@ -195,74 +192,84 @@ struct RepairRecord {
 
 /// Owner command: repair the marked card, then admit it again.
 pub fn repair(root: &Root) -> Result<MediaRecord, Failure> {
+    repair_with(root, &mut |line| eprintln!("{line}"))
+}
+
+/// `repair` with the owner told by `tell`.
+pub(super) fn repair_with(root: &Root, tell: &mut dyn FnMut(&str)) -> Result<MediaRecord, Failure> {
+    let mut state = MediaRecord::begin(root, "repair");
     if super::lend::on_computer(root) {
-        return Ok(super::refused(MediaRecord::begin(root, "repair")));
+        return Ok(super::refused(state));
     }
-    let mounted = !mounts_at(root, SD).is_empty();
-    let mut state = {
-        let _lease = maintenance(root)?;
-        let (state, record) = repair_locked(root)?;
-        if let Some(record) = record {
-            let _ = atomic_json(&root.path(REPAIR_LAST), &record, true);
-        }
-        state
+    let _lease = maintenance(root)?;
+    let runtime = runtime(root)?;
+    let Some(_lock) = try_lock(&runtime.join("media.lock"))? else {
+        state.set_state("Failed", Some("media_operation_in_progress"));
+        return Ok(state);
     };
-    if state.state_is("Starting") {
-        // Admission after the repair: a clean check mounts it read-write.
-        state.absorb(operation(root, "mount")?);
-        state.action = Some("repair".into());
-    } else {
-        readmit(root, mounted);
+    let mut away = Away::new(root);
+    let (record, changed) = repaired(root, &mut state, &mut away)?;
+    if let Some(record) = record {
+        let _ = atomic_json(&root.path(REPAIR_LAST), &record, true);
     }
+    if changed {
+        away.wait(tell)?;
+    }
+    // Admission after the repair: a clean check mounts it read-write.
+    away.back(&mut state)?;
     Ok(state)
 }
 
-/// The repair under the media lock: its state, and its record once the repairer ran.
-fn repair_locked(root: &Root) -> Result<(MediaRecord, Option<RepairRecord>), Failure> {
-    let runtime = runtime(root)?;
-    let lock = try_lock(&runtime.join("media.lock"));
+/// Whether the repairer changed the card. Once it started only 0 tells that it did not: `e2fsck`
+/// and `fsck.exfat` may have corrected something before they end with 4 or are killed.
+fn changes(result: &command::Outcome, exit: Option<i32>) -> bool {
+    exit != Some(0) && result.reason.as_deref() != Some("command_unavailable")
+}
+
+/// The repair: its record once the repairer ran, and whether that changed the card. `state` stays
+/// `Starting` when the card can be admitted.
+fn repaired(
+    root: &Root,
+    state: &mut MediaRecord,
+    away: &mut Away,
+) -> Result<(Option<RepairRecord>, bool), Failure> {
     let (time, boot_id) = (wall_seconds(), root.boot_id());
-    let mut state = MediaRecord::begin(root, "repair");
-    let Some(_lock) = lock? else {
-        state.set_state("Failed", Some("media_operation_in_progress"));
-        return Ok((state, None));
-    };
     let Some(before) = marked_for_repair(root) else {
         state.set_state("Failed", Some("card_not_marked_for_repair"));
-        return Ok((state, None));
+        return Ok((None, false));
     };
     if !battery_allows_repair(root)? {
         state.set_state("Failed", Some("repair_needs_charger_or_battery"));
-        return Ok((state, None));
+        return Ok((None, false));
     }
     // An identity or check that cannot be read stops here, before the card is detached.
     let identity = before.identity_id()?.map(str::to_owned);
     let findings_before = before.findings()?;
     let seen = cards_in_slot(root);
-    if !detach_for_change(root, &mut state)? {
-        return Ok((state, None));
+    if !away.detach(state)? {
+        return Ok((None, false));
     }
     let available = candidates(root);
     let card = match &available[..] {
         [card] if identity.as_deref() == Some(card.id()) => card,
         _ => {
             state.set_state("Failed", Some("card_changed"));
-            return Ok((state, None));
+            return Ok((None, false));
         }
     };
     let Some(repairer) = repairer(card.filesystem) else {
         state.set_state("Failed", Some("filesystem_not_repairable"));
-        return Ok((state, None));
+        return Ok((None, false));
     };
     let backup = save_tables(root, card);
     if cards_in_slot(root) != seen {
         state.set_state("Failed", Some("card_changed"));
-        return Ok((state, None));
+        return Ok((None, false));
     }
     let started = Instant::now();
     let mut argv = repairer.to_vec();
     argv.push(&card.device);
-    let result = command::run_with(root, &argv, REPAIR_SECONDS, 1 << 20, true);
+    let (result, exit) = command::run_status_with(root, &argv, REPAIR_SECONDS, 1 << 20, true);
     let run = RepairRun {
         ok: result.ok,
         reason: result.reason.clone(),
@@ -283,5 +290,5 @@ fn repair_locked(root: &Root) -> Result<(MediaRecord, Option<RepairRecord>), Fai
         findings_before,
         run,
     };
-    Ok((state, Some(record)))
+    Ok((Some(record), changes(&result, exit)))
 }

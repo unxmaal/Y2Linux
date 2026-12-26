@@ -221,6 +221,20 @@ class Supervise(unittest.TestCase):
         self.wait(lambda: self.reports() == ['report save --to internal --topic crash',
                                              'report save --to sd --topic crash'])
 
+    def test_a_card_put_in_later_gets_the_report_that_nothing_could_take(self):
+        nowhere = ['report save --to internal --topic crash', 'report save --to sd --topic crash']
+        self.put('saves-on', 'nowhere\n')
+        self.start()
+        self.wait(lambda: self.reports() == nowhere)
+        self.put('saves-on', 'sd\n')
+        (self.root / 'sys/block/mmcblk1').mkdir()
+        self.wait(lambda: self.reports() == nowhere * 2)
+        self.wait(lambda: self.lines('run/y2/player/report-saved') == ['sd'])
+        (self.root / 'sys/block/mmcblk1').rmdir()               # it is saved now
+        self.wait(lambda: len(self.lines('splash.log')) == 5)
+        time.sleep(.3)
+        self.assertEqual(self.reports(), nowhere * 2)
+
     def test_a_stop_ends_the_screen_at_once(self):
         self.start()
         self.wait(lambda: self.lines('splash.log') == ['start --failed'])
@@ -330,7 +344,7 @@ class Supervise(unittest.TestCase):
                 self.put('saves-on', saves + '\n')
                 self.assertEqual(self.shown(records=[])[-2], line)
         # While it is saved, then again later in the same boot.
-        (self.root / 'run/y2/player/report-saved').unlink()
+        (self.root / 'run/y2/player/report-saved').unlink(missing_ok=True)
         self.tool('usr/sbin/y2-platform', self.player_start() + 'echo "$*" >> %s\n'
                   'while [ ! -e %s ]; do sleep 0.02; done\necho \'{"saved": true}\'\n'
                   % (self.root / 'platform.log', self.root / 'go'))

@@ -726,7 +726,8 @@
      "format",
      "grow",
      "repair",
-     "write"
+     "write",
+     "own"
     ],
     "default": null,
     "required": true,
@@ -1999,6 +2000,7 @@
     "/data/system/platform/boot.json",
     "/proc/sys/kernel/random/boot_id",
     "/etc/y2linux/versions.json",
+    "/run/y2/boot-trace.jsonl (failed_scripts: the first 16 scripts with a status other than 0 and no maintenance pending)",
     "/sys/firmware/y2_pm/reset_status",
     "/run/y2/boot-stages.jsonl (fstat size)",
     "application_ready only: /data/system/platform/power-features.json, /sys/firmware/y2_boot/metadata (panel=), /sys/module/panel/parameters/panel_kind, /data/system/platform/panel.json, /sys/firmware/y2_boot/lcm, readback of each feature parameter"
@@ -2125,6 +2127,7 @@
     "No stage ordering is enforced; any stage may be written any number of times. The service daemon gates application_ready on application-ready.json first_frame and last_stage in platform_start|services_started (service.py:338-342).",
     "Order under the flock: transition -> boot.json durable write -> jsonl append -> pmsg -> (application_ready) power_features.apply; the lock is held during the sysfs writes.",
     "power_features result is NOT part of stdout.",
+    "failed_scripts is in the journal, and in a history row, only when a start script of that boot failed.",
     "boot.json previous record is accepted only if schema==1; otherwise treated as no previous record.",
     "Callers: S03y2-platform (platform_start), reborn-boot-services (services_started), service.py (application_ready), update.py:688 in-process mark(application_ready), power.py (shutdown_pending/complete).",
     "Paths are ctx.path-prefixed including /dev/pmsg0."
@@ -11521,7 +11524,7 @@
       "-m",
       "0",
       "-E",
-      "lazy_itable_init=1,lazy_journal_init=1",
+      "lazy_itable_init=1,lazy_journal_init=1,root_owner=991:991",
       "[-J",
       "size=128]",
       "<dev>p1"
@@ -11661,8 +11664,147 @@
   {
    "group": "D",
    "command": "media",
+   "action": "own",
+   "handler": "commands/storage/media/own.rs",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "state Ready and, for a walked card, owner.state Ready"
+    },
+    {
+     "code": 1,
+     "when": "otherwise"
+    },
+    {
+     "code": 1,
+     "when": "media.lock busy -> error JSON"
+    },
+    {
+     "code": 2,
+     "when": "argparse error"
+    }
+   ],
+   "stdout": {
+    "format": "JSON object sort_keys; a line on stderr while the card stays away",
+    "sort_keys": true,
+    "schema_id": null,
+    "top_level_keys": [
+     "schema",
+     "action",
+     "state",
+     "reason",
+     "boot_id",
+     "...mount fields",
+     "owner"
+    ],
+    "important_fields": {
+     "reason": "filesystem_has_no_owners (Ready: FAT/exFAT, nothing touched) | no_unique_supported_filesystem | sd_on_computer | ambiguous_or_foreign_mount | usb_release_failed | unmount_busy | filesystem_check_failed | card_changed | card_still_in_use | mount reasons",
+     "owner": "null | {state: Ready|Incomplete, given: changed entries, others: entries of other users, left: [{path, reason}] at most 20}"
+    },
+    "failure_shapes": [
+     "record",
+     "error JSON"
+    ]
+   },
+   "reads": [
+    "blkid candidates",
+    "/run/y2/media-lifecycle.json"
+   ],
+   "writes": [
+    {
+     "path": "<ext4 card>",
+     "how": "chown 991:991 of root's entries without rights for others, and of the top folder; the folder after its contents",
+     "shape": "ext4"
+    },
+    {
+     "path": "/run/y2/media.json",
+     "how": "atomic_json",
+     "shape": "record"
+    },
+    {
+     "path": "/run/y2/media-lifecycle.json",
+     "how": "retry set while the card is away, then as before",
+     "shape": "record"
+    }
+   ],
+   "locks": [
+    {
+     "path": "/run/y2/media.lock",
+     "mode": "EX|NB until the card is mounted again",
+     "on_busy": "error JSON"
+    },
+    {
+     "path": "/run/y2/activity.lock",
+     "mode": "SH (Maintenance lease)",
+     "on_busy": "sleep_operation_in_progress"
+    }
+   ],
+   "timeouts": [
+    {
+     "what": "umount /media/sd",
+     "seconds": 10
+    },
+    {
+     "what": "mount at /run/y2/card",
+     "seconds": 60
+    },
+    {
+     "what": "walk",
+     "seconds": 1800
+    },
+    {
+     "what": "umount /run/y2/card",
+     "seconds": 120
+    },
+    {
+     "what": "away after a change",
+     "seconds": 12
+    }
+   ],
+   "subprocesses": [
+    {
+     "argv": [
+      "e2fsck",
+      "-n",
+      "<dev>"
+     ],
+     "how": "as mount",
+     "timeout": 60
+    },
+    {
+     "argv": [
+      "mount",
+      "-t",
+      "ext4",
+      "-o",
+      "rw,nosuid,nodev,noexec,noatime",
+      "<dev>",
+      "/run/y2/card"
+     ],
+     "how": "private mount",
+     "timeout": 60
+    },
+    {
+     "argv": [
+      "umount",
+      "/run/y2/card"
+     ],
+     "how": "also what a killed command left, before any mount",
+     "timeout": 120
+    }
+   ],
+   "trail_lines": [],
+   "signals": [],
+   "f_numbers": [],
+   "env": [],
+   "notes": []
+  },
+  {
+   "group": "D",
+   "command": "media",
    "action": "repair",
-   "handler": "media.repair -> workload('Maintenance')(_repair), then operation('mount') (media.py:760, 771); failure key added cli.py:372-377",
+   "handler": "commands/storage/media/repair.rs; failure key added in commands/storage/mod.rs",
    "arguments": [
     {
      "name": "(shared media options)",
@@ -11746,6 +11888,11 @@
      "path": "/run/y2/media.json, media-mount.json",
      "how": "via operation('mount')",
      "shape": "see mount"
+    },
+    {
+     "path": "/run/y2/media-lifecycle.json",
+     "how": "retry set during that wait, then as before",
+     "shape": "record"
     }
    ],
    "locks": [
@@ -11756,7 +11903,7 @@
     },
     {
      "path": "/run/y2/media.lock",
-     "mode": "EX|NB in _repair",
+     "mode": "EX|NB until the card is mounted again",
      "on_busy": "caught -> Failed media_operation_in_progress"
     }
    ],
@@ -11772,6 +11919,10 @@
     {
      "what": "Reborn caller timeout",
      "seconds": 1900
+    },
+    {
+     "what": "away from the unmount on, when the repairer started and did not end with 0 and the card had been mounted",
+     "seconds": 12
     }
    ],
    "subprocesses": [

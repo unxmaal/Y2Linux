@@ -239,7 +239,7 @@ pub(super) fn format_steps(
         "-m",
         "0",
         "-E",
-        "lazy_itable_init=1,lazy_journal_init=1",
+        "lazy_itable_init=1,lazy_journal_init=1,root_owner=991:991",
     ];
     if sectors >= 32 * 1024 * 1024 {
         // 16 GiB and up: a 128 MiB journal is plenty
