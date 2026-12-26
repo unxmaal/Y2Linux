@@ -584,6 +584,14 @@ int main(int argc,char **argv) {
         self.assertEqual(self.mode('phase'), 0o660)
         self.wait(lambda: [e['phase'] for e in self.phase_events()] == ['storage_discovery'])
 
+    def test_a_pipe_in_place_of_the_phase_file_holds_nothing_up(self):
+        self.wait(lambda: self.state_is('loading'))
+        os.mkfifo(self.root / 'pipe')
+        os.rename(self.root / 'pipe', self.root / 'phase')
+        self.wait(lambda: self.state_is('timeout'))
+        self.process.terminate()
+        self.assertEqual(self.process.wait(timeout=2), 1)
+
     def test_an_empty_phase_file_is_no_milestone(self):
         (self.root / 'phase').write_bytes(b'')
         time.sleep(.1)

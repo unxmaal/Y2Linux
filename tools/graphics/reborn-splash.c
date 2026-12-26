@@ -370,7 +370,7 @@ static int claim_for(Display *d, int card) {
 #endif
 /* The latest milestone a producer reported, or false if there is none. */
 static bool read_phase(char *name, size_t size) {
-    int fd = openat(dirfd, "phase", O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    int fd = openat(dirfd, "phase", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
     if (fd < 0) return false;
     ssize_t n = read(fd, name, size - 1);
     close(fd);
