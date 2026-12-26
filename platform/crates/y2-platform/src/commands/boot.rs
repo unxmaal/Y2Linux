@@ -1,6 +1,7 @@
 //! `y2-platform boot-stage <stage>`: one bounded durable boot journal; an unclean boot
 //! is not a reset diagnosis. `application_ready` also arms the runtime power features.
 // SPDX-License-Identifier: GPL-2.0-only
+use super::power::energy::copy_for_player;
 use super::power_features;
 use crate::reply::At;
 use crate::reply::{atomic_json, lock, private_directory, Failure, Outcome, Reply};
@@ -292,6 +293,8 @@ pub fn mark(root: &Root, stage: &str) -> Outcome {
     );
     atomic_json(&directory.join("boot.json"), &value, true)?;
     crate::reply::mkdir_parents(&root.path("/run/y2"), 0o700)?;
+    // While .boot.lock is held, so no older record is copied over a newer one.
+    copy_for_player(root, "boot.json", Some(&value));
     let runtime = root.path("/run/y2/boot-stages.jsonl");
     let mut trail = OpenOptions::new()
         .append(true)

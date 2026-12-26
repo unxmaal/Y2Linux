@@ -2008,6 +2008,11 @@
      "shape": "the printed journal"
     },
     {
+     "path": "/run/y2/history/boot.json",
+     "how": "shared_json durable=False mode=0o640 group 991 under .boot.lock, in a folder of mode 0o710 group 991 (EPERM and EINVAL passed over); a failure is one line on stderr and leaves no copy",
+     "shape": "the printed journal, for the player"
+    },
+    {
      "path": "/run/y2",
      "how": "mkdir mode=0o700 parents exist_ok",
      "shape": "dir"
@@ -3133,6 +3138,11 @@
      "path": "/run/y2/power.json",
      "how": "atomic_json durable=False mode=0o600, every 1 s tick",
      "shape": "{schema:1, boot_id, monotonic_ns (CLOCK_MONOTONIC), state: Unavailable|Normal|Low|Critical|ShutdownPending, voltage_uv, reason: null|thresholds_disabled_PHYSICAL_GATE|invalid_policy, thresholds_enabled: bool, battery:{battery.Soc.observe result}, qualification_reference: str|null, shutdown: <shutdown intent>|null}"
+    },
+    {
+     "path": "/run/y2/history/energy.previous.json, /run/y2/history/energy.json",
+     "how": "shared_json durable=False mode=0o640 group 991, in a folder of mode 0o710 group 991 (EPERM and EINVAL passed over), at start and after each write of energy.json (every 10 min), the previous one first; a failure is one line on stderr, and a copy without its original goes",
+     "shape": "/data/system/platform/energy.previous.json and energy.json as they are, for the player"
     },
     {
      "path": "/data/system/platform/battery-ui.json",

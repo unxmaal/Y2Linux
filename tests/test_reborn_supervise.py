@@ -17,6 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SUPERVISE = ROOT / 'buildroot/package/reborn/reborn-supervise'
 S90 = ROOT / 'buildroot/package/reborn/S90reborn'
 SH = shutil.which('busybox') and ['busybox', 'sh'] or ['sh']
+# Made up. The project's own key is in no test.
+KEY = 'not-a-real-key-5f1c'
+NAMESPACE = unittest.skipUnless(shutil.which('unshare') and
+                                subprocess.run(['unshare', '-rm', 'true'], capture_output=True).returncode == 0,
+                                'no user namespace to mount in (unshare -rm)')
 
 
 class Supervise(unittest.TestCase):
@@ -24,7 +29,7 @@ class Supervise(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='rs-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for directory in ('data/reborn/logs', 'data/logs', 'data/updates', 'run/reborn', 'run/y2', 'usr/bin', 'usr/sbin',
+        for directory in ('data/reborn/logs', 'data/logs', 'data/updates', 'data/bluetooth', 'usr/share/reborn', 'run/reborn', 'run/y2', 'usr/bin', 'usr/sbin',
                           'usr/libexec', 'sys/block', 'sys/class/backlight/y2-backlight',
                           'sys/class/power_supply/BAT0', 'stand'):
             (self.root / directory).mkdir(parents=True)
@@ -41,13 +46,16 @@ class Supervise(unittest.TestCase):
                   '[ "$4" = "$(cat %s)" ] && echo \'{"saved": true}\' || echo \'{"reason": "not_mounted", "saved": false}\'\n'
                   % (self.root / 'platform.log', self.root / 'saves-on'))
         self.tool('stand/killall', 'echo "$*" >> %s\n' % (self.root / 'killall.log'))
+        # No test can give a file to group 991: this one writes down the group, the file and its mode by then.
+        self.tool('stand/chgrp', 'echo "$1 ${2##*/} $(stat -c %%a "$2")" >> %s\n' % (self.root / 'chgrp.log'))
         text = SUPERVISE.read_text()
         for path in ('/data', '/run', '/usr/bin/reborn', '/usr/libexec/reborn-splash', '/usr/sbin/y2-platform',
-                     '/usr/libexec/y2-recovery-ui', '/sys/block', '/sys/class'):
+                     '/usr/libexec/y2-recovery-ui', '/usr/share/reborn', '/sys/block', '/sys/class'):
             text = text.replace(path, str(self.root) + path)
         text = text.replace('sleep $((attempt * 2))', 'sleep 0').replace('nap 5', 'nap 0.05')
-        # BusyBox sh runs its own killall whatever PATH says, so the name is rewritten too.
-        text = text.replace('killall', str(self.root / 'stand/killall'))
+        # BusyBox sh runs its own killall whatever PATH says, so the names are rewritten too.
+        for name in ('killall', 'chgrp'):
+            text = text.replace(name, str(self.root / 'stand' / name))
         self.script = self.root / 'supervise'
         self.script.write_text(text.replace('-eq 600', '-eq 40'))
         self.process = None
@@ -448,9 +456,7 @@ class Supervise(unittest.TestCase):
         self.assertEqual(self.reports()[0], 'report save --to internal --topic crash')
         self.assertEqual((self.root / 'run/y2/player').read_text(), 'keep')
 
-    @unittest.skipUnless(shutil.which('unshare') and
-                         subprocess.run(['unshare', '-rm', 'true'], capture_output=True).returncode == 0,
-                         'no user namespace to mount in (unshare -rm)')
+    @NAMESPACE
     def test_the_player_starts_on_a_full_or_read_only_or_late_data(self):
         self.text_screen()
         self.stay()
@@ -692,6 +698,170 @@ class Supervise(unittest.TestCase):
         self.change_card()
         self.assertEqual(self.process.wait(timeout=10), 0)
         self.assertEqual(self.lines('reborn.log'), [self.REPAIR, 'run'])
+
+    # ---- copies for the player ------------------------------------------------------------------------
+
+    def looks(self, then='exit 101'):
+        """Reborn notes at each start the names in /run/y2 (its own folder may come later), and the mode
+        and first line of each copy."""
+        self.tool('usr/bin/reborn', 'cd %s\necho run >> %s\n{ echo $(ls -A | grep -vx player)\n'
+                  'for f in lastfm-api.json bluetooth-enabled; do\n'
+                  '[ -f $f ] && echo "$(stat -c %%a $f) $(head -n 1 $f)" || echo none\ndone; } >> %s\n%s\n'
+                  % (self.root / 'run/y2', self.root / 'reborn.log', self.root / 'looks.log', then))
+
+    def looked(self):
+        """For each start: the names, the key's copy, the switch's copy."""
+        lines = self.lines('looks.log')
+        return [tuple(lines[n:n + 3]) for n in range(0, len(lines), 3)]
+
+    def key(self, more=''):
+        text = json.dumps({'api_key': KEY, 'shared_secret': KEY + more}) + '\n'
+        self.put('usr/share/reborn/lastfm-api.json', text)
+        (self.root / 'usr/share/reborn/lastfm-api.json').chmod(0o600)
+        return text
+
+    def once(self):
+        (self.root / 'looks.log').unlink(missing_ok=True)
+        self.looks('exit 0')
+        self.begin()
+        self.assertEqual(self.process.wait(timeout=10), 0)
+        return self.looked()[0]
+
+    def broken(self, command, tool):
+        """`command` in the script is a tool that does `tool` instead."""
+        self.tool('stand/broken', tool + '\n')
+        text = self.script.read_text()
+        self.assertIn(command, text)
+        self.script.write_text(text.replace(command, str(self.root / 'stand/broken')))
+
+    def holders(self):
+        """The files below the root that hold the key."""
+        return sorted(str(p.relative_to(self.root)) for p in self.root.rglob('*')
+                      if p.is_file() and KEY.encode() in p.read_bytes())
+
+    def test_the_last_fm_key_is_copied_for_the_player(self):
+        text = self.key()
+        self.assertEqual(self.once(), ('lastfm-api.json', '640 ' + text.strip(), 'none'))
+        self.assertEqual((self.root / 'run/y2/lastfm-api.json').read_text(), text)
+        # The group comes first, while the file is still root's alone.
+        self.assertEqual(self.lines('chgrp.log'), ['991 .lastfm-api.json.tmp 600'])
+        source = self.root / 'usr/share/reborn/lastfm-api.json'
+        self.assertEqual((source.read_text(), source.stat().st_mode & 0o7777), (text, 0o600))
+
+    def test_without_a_key_there_is_no_copy_and_an_old_one_goes(self):
+        source, elsewhere = self.root / 'usr/share/reborn/lastfm-api.json', self.root / 'elsewhere'
+        elsewhere.write_text(KEY)
+        for name, make in (('none', lambda: None), ('a folder', source.mkdir),
+                           ('a link', lambda: (source.rmdir(), source.symlink_to(elsewhere)))):
+            with self.subTest(name):
+                self.put('run/y2/lastfm-api.json', 'old')
+                make()
+                self.assertEqual(self.once(), ('', 'none', 'none'))
+
+    def test_the_bluetooth_switch_is_copied(self):
+        switch = self.root / 'data/bluetooth/enabled'
+        switch.write_text('1\n')
+        # Before every attempt: each start changes the switch, the last one takes it away.
+        self.looks('case $(wc -l < %s) in 1) echo 0 > %s ;; 2) rm %s ;; esac\nexit 101'
+                   % (self.root / 'reborn.log', switch, switch))
+        self.exhausted()
+        there = 'bluetooth-enabled'
+        self.assertEqual(self.looked(), [(there, 'none', '640 1'), (there, 'none', '640 0')] +
+                         [('', 'none', 'none')] * 3)
+        self.assertEqual(self.lines('chgrp.log'), ['991 .bluetooth-enabled.tmp 600'] * 2)
+
+    def test_a_failed_copy_does_not_stop_the_start(self):
+        self.key()
+        self.put('data/bluetooth/enabled', '1\n')
+        script = self.script.read_text()
+        run = self.root / 'run/y2'
+        chgrp = str(self.root / 'stand/chgrp')
+        self.assertEqual(self.once()[0], 'bluetooth-enabled lastfm-api.json')
+        for name, break_it in (
+                ('no group', lambda: self.broken(chgrp + ' 991', 'exit 1')),
+                ('no mode', lambda: self.broken('chmod 640', 'exit 1')),
+                ('no rename', lambda: self.broken('mv "$new"', 'exit 1')),
+                ('no reading', lambda: self.broken('cat "$1"', 'head -c 30 "$1"; exit 1'))):
+            with self.subTest(name):
+                self.script.write_text(script)
+                for copy in ('lastfm-api.json', 'bluetooth-enabled'):
+                    (run / copy).write_text('old')
+                break_it()
+                self.assertEqual(self.once(), ('', 'none', 'none'))
+                self.assertEqual(self.holders(), ['usr/share/reborn/lastfm-api.json'])
+        self.script.write_text(script)
+        for name in ('lastfm-api.json', '.lastfm-api.json.tmp'):
+            with self.subTest('a folder in the way', name=name):
+                (run / name / 'x').mkdir(parents=True)
+                names, key, switch = self.once()
+                self.assertEqual((key, switch), ('none', '640 1'))
+                self.assertEqual(os.listdir(run / name), ['x'])
+                self.assertEqual(self.holders(), ['usr/share/reborn/lastfm-api.json'])
+                shutil.rmtree(run / name)
+
+    def test_no_link_in_place_of_a_copy_is_followed(self):
+        text = self.key()
+        victim, folder = self.root / 'victim', self.root / 'victims'
+        victim.write_text('keep')
+        victim.chmod(0o604)
+        folder.mkdir()
+        for name in ('lastfm-api.json', '.lastfm-api.json.tmp'):
+            for target in (victim, folder, self.root / 'made'):
+                with self.subTest(name=name, target=target.name):
+                    path = self.root / 'run/y2' / name
+                    path.unlink(missing_ok=True)
+                    path.symlink_to(target)
+                    self.assertEqual(self.once(), ('lastfm-api.json', '640 ' + text.strip(), 'none'))
+                    self.assertEqual((victim.read_text(), victim.stat().st_mode & 0o7777), ('keep', 0o604))
+                    self.assertEqual(os.listdir(folder), [])
+                    self.assertFalse((self.root / 'made').exists())
+
+    @NAMESPACE
+    def test_a_half_written_key_does_not_stay(self):
+        self.put('data/bluetooth/enabled', '1\n')
+        self.key(more='x' * 100000)
+        self.looks('exit 0')
+        run = self.root / 'run/y2'
+        path = '%s:%s' % (self.root / 'stand', os.environ['PATH'])
+        self.process = subprocess.Popen(
+            ['unshare', '-rm', 'sh', '-ec', 'mount -t tmpfs -o size=32k t %s; echo old > %s/lastfm-api.json\n'
+             'exec "$@"' % (run, run), 'sh', *SH, str(self.script)],
+            start_new_session=True, env=dict(os.environ, PATH=path))
+        self.assertEqual(self.process.wait(timeout=10), 0)
+        self.assertEqual(self.looked(), [('bluetooth-enabled', 'none', '640 1')])
+
+    def test_a_stop_while_the_key_is_copied_leaves_no_part(self):
+        self.key()
+        self.tool('stand/chgrp', 'echo "$2" >> %s\nkill -TERM $PPID\n' % (self.root / 'chgrp.log'))
+        self.looks('exit 0')
+        self.begin()
+        self.assertEqual(self.process.wait(timeout=10), 0)
+        self.assertEqual(len(self.lines('chgrp.log')), 1)
+        self.assertEqual(self.lines('reborn.log'), [])
+        self.assertEqual(os.listdir(self.root / 'run/y2'), [])
+
+    def test_the_key_is_in_no_output(self):
+        self.key()
+        self.text_screen()
+        self.stay()
+        self.looks('cat /proc/$$/cmdline /proc/$$/environ /proc/$PPID/cmdline /proc/$PPID/environ >> %s\n'
+                   'echo failed >&2\nexit 101' % (self.root / 'process.log'))
+        # looks.log holds it on purpose: what the player could read.
+        allowed = ['looks.log', 'run/y2/lastfm-api.json', 'usr/share/reborn/lastfm-api.json']
+        for name, holders in (('copied', allowed), ('failed', allowed[2:])):
+            with self.subTest(name):
+                (self.root / 'looks.log').unlink(missing_ok=True)
+                if name == 'failed':
+                    self.broken(str(self.root / 'stand/chgrp') + ' 991', 'echo "$*" >&2; exit 1')
+                with open(self.root / 'output.log', 'wb') as output:
+                    # Traced, as somebody looking for a fault would run it.
+                    self.process = subprocess.Popen([*SH, '-x', str(self.script)], start_new_session=True,
+                                                    stdout=output, stderr=output)
+                self.addCleanup(self.end, self.process)
+                self.saved_screen()
+                self.stop()
+                self.assertIn(b'lastfm-api.json', (self.root / 'output.log').read_bytes())
+                self.assertEqual(self.holders(), holders)
 
     # ---- S90reborn ------------------------------------------------------------------------------------
 

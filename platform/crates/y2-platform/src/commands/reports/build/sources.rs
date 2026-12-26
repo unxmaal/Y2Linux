@@ -165,7 +165,7 @@ pub(super) fn never(path: &str) -> bool {
     static CELL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     pyre::lazy(
         &CELL,
-        r"^/(media|data/music|data/ssh|root/\.ssh)/|wpa_supplicant|lastfm\.json|scrobbles\.jsonl|library\.db|/bluez/|machine-id|entropy|/keys?/|\.pem\n?\z|\.key\n?\z|session\.json",
+        r"^/(media|data/music|data/ssh|root/\.ssh)/|wpa_supplicant|lastfm(-api)?\.json|scrobbles\.jsonl|library\.db|/bluez/|machine-id|entropy|/keys?/|\.pem\n?\z|\.key\n?\z|session\.json",
     )
     .is_match(path)
 }

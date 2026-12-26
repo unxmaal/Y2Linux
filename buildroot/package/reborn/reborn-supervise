@@ -26,6 +26,8 @@ RUN=/run/y2/player
 LOGS=/data/logs/player
 LOG=$LOGS/supervisor-last.json
 startup=/dev/null
+# A copy for the player that is still being written.
+new=
 LIGHT=/sys/class/backlight/y2-backlight/bl_power
 # Make folder $1; a link or file of that name is left alone.
 own() { [ ! -L "${1%/*}" ] && [ ! -L "$1" ] && mkdir -p "$1" && chmod 700 "$1"; } 2>/dev/null
@@ -34,6 +36,15 @@ record() {
     into=$1
     shift
     own "${into%/*}" && rm -f "$into" && (set -C; printf "$@" >"$into")
+} 2>/dev/null
+# Copy file $1, which the player cannot open, to /run/y2/$2 for its group (991). Without $1, or
+# when a step fails, no copy stays: neither an old one nor a part of one. Nothing is printed.
+lend() {
+    new=/run/y2/.$2.tmp
+    rm -f "$new" "/run/y2/$2" && [ -f "$1" ] && [ ! -L "$1" ] &&
+        (umask 077; set -C; cat "$1" >"$new") &&
+        chgrp 991 "$new" && chmod 640 "$new" && mv "$new" "/run/y2/$2" || rm -f "$new"
+    new=
 } 2>/dev/null
 stop_screen() {
     if [ -n "$screen" ]; then
@@ -53,6 +64,7 @@ cleanup() {
         kill -KILL "$child" 2>/dev/null || :
         # Do not wait forever on uninterruptible kernel I/O.
     fi
+    [ -z "$new" ] || rm -f "$new"
     [ -z "$napper" ] || kill "$napper" 2>/dev/null || :
     stop_screen
     # Also when the stop came before the screen had started.
@@ -85,6 +97,8 @@ repair() {
 run() {
     attempt=0
     while [ "$attempt" -lt "$1" ]; do
+        lend /usr/share/reborn/lastfm-api.json lastfm-api.json
+        lend /data/bluetooth/enabled bluetooth-enabled
         read started rest </proc/uptime; started=${started%%.*}
         # Y2DATA can be full or read-only: the log is in memory then, for the last start only.
         [ -L "$RUN" ] || rm -f "$RUN/startup-last.jsonl" 2>/dev/null
