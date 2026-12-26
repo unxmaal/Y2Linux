@@ -66,7 +66,8 @@ the reports crash signature and the reset plan confirmation hash Python's sorted
 the CRNG may not be ready at boot, `test_platform_records_do_not_need_the_random_pool`), `O_EXCL|O_NOFOLLOW|
 O_CLOEXEC`, mode set by `fchmod` (default 0600), compact `(',', ':')` separators, sorted keys, newline,
 `os.replace`; `durable=True` adds fsync of the file and then of the directory. `boot.private_directory` creates
-each missing parent 0700, refuses a non-directory and chmods the target 0700 on every call. `ctx.read` strips and
+each missing parent 0700, refuses a non-directory and chmods the target 0700 on every call; a target ending in
+`run/y2` gets group 991 (EPERM and EINVAL passed over) and 0710 instead. `ctx.read` strips and
 returns `None` above its limit (128 KiB); `ctx.json` returns the default when the type differs; `ctx.glob` sorts
 and stops at 256 and, unlike most Rust globs, matches dot-files. Journals (`power-journal.jsonl`,
 `sleep-diagnostics.jsonl`, `wifi-journal.jsonl`) are bounded appends with one `.previous` rotation under their lock.

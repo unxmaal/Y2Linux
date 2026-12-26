@@ -4,7 +4,10 @@
 use super::*;
 use crate::root::tests::tempdir::Dir;
 use serde_json::json;
-use std::os::unix::fs::MetadataExt;
+use std::{
+    fs::{self, Permissions},
+    os::unix::fs::{chown, MetadataExt, PermissionsExt},
+};
 
 #[test]
 fn platform_records_do_not_need_the_random_pool() {
@@ -28,4 +31,38 @@ fn platform_records_do_not_need_the_random_pool() {
         .filter(|n| n.starts_with(".record"))
         .collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn only_the_runtime_folder_can_be_passed_through_by_its_group() {
+    let dir = Dir::new();
+    let probe = dir.path().join("probe");
+    fs::create_dir(&probe).unwrap();
+    // Root alone (outside a user namespace without 991) can give a folder to group 991.
+    let may = chown(&probe, None, Some(991)).is_ok();
+    if !may {
+        eprintln!("cannot give a folder to group 991: the group is not checked");
+    }
+    let runtime = dir.path().join("run/y2");
+    let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o7777;
+    for before in [None, Some(0o700), Some(0o2755)] {
+        if let Some(before) = before {
+            fs::set_permissions(&runtime, Permissions::from_mode(before)).unwrap();
+        }
+        private_directory(&runtime).unwrap();
+        assert_eq!(mode(&runtime), 0o710, "before {before:?}");
+        if may {
+            assert_eq!(fs::metadata(&runtime).unwrap().gid(), 991);
+        }
+    }
+    for other in ["run/y2/leases", "run/y2-live", "run", "y2", "testrun/y2"] {
+        let folder = dir.path().join(other);
+        private_directory(&folder).unwrap();
+        assert_eq!(mode(&folder), 0o700, "{other}");
+    }
+    assert_eq!(
+        mode(&runtime),
+        0o710,
+        "a subfolder leaves its parent as it is"
+    );
 }
