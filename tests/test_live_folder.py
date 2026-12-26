@@ -51,7 +51,9 @@ class LiveFolder(unittest.TestCase):
         files = [path for folder in (INIT, PACKAGE) for path in folder.iterdir() if path.is_file()]
         names = sorted(path.name for path in files)
         self.assertLess(names.index('S02y2-data'), names.index('S90reborn'))
-        naming = [path for path in files if LIVE.encode() in path.read_bytes()]
+        # Only one makes it or changes it; others may name a state in it.
+        folder = re.compile(re.escape(LIVE.encode()) + rb'(?!/[\w-]+\.json\b)')
+        naming = [path for path in files if folder.search(path.read_bytes())]
         self.assertEqual(naming, [SCRIPT], MISSING)
 
     def test_the_lines_follow_the_other_folders(self):
