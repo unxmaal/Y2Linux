@@ -114,6 +114,8 @@ class KernelAndQuality(unittest.TestCase):
         text = text_of('quality-test')
         for part in ('platform/crates', '--from=reborn app $REBORN/app/',
                      '--from=reborn crates $REBORN/crates/', 'code-quality-baseline.json',
+                     # A pattern, so that a Reborn without the file is no error.
+                     '--from=reborn tools/code-quality-extra.jso[n] $REBORN/tools/',
                      'python3 $PROJECT/tools/development/code-quality.py'):
             self.assertIn(part, text)
 
