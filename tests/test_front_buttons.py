@@ -17,9 +17,11 @@ class FrontButtons(unittest.TestCase):
     def test_nothing_polls_them(self):
         self.assertIn('compatible = "gpio-keys";', self.node)
         self.assertNotIn('poll-interval', self.node)
-        config = (ROOT / 'kernel/config/production.config').read_text()
-        self.assertRegex(config, '(?m)^CONFIG_KEYBOARD_GPIO=y$')
-        self.assertNotIn('KEYBOARD_GPIO_POLLED', config)
+        # Both builds share this device tree.
+        for name in ('production', 'first-boot'):
+            config = (ROOT / f'kernel/config/{name}.config').read_text()
+            self.assertRegex(config, '(?m)^CONFIG_KEYBOARD_GPIO=y$')
+            self.assertNotIn('KEYBOARD_GPIO_POLLED', config)
 
     def test_keys_pins_and_stock_debounce(self):
         keys = re.findall(r'<&pio (\d+) GPIO_ACTIVE_LOW>; linux,code = <(\w+)>; debounce-interval = <(\d+)>;', self.node)
