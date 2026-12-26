@@ -433,7 +433,7 @@ echo passed > /stamp/platform-test
 SH
 
 # FFmpeg for this machine, which Reborn's tests link: the version and archive of the image's.
-FROM base AS ffmpeg-host
+FROM test-base AS ffmpeg-host
 COPY --parents --from=proj tools/production/ffmpeg9.py /in/
 RUN --network=none --mount=type=bind,from=dl,source=ffmpeg,target=/dl \
     --mount=type=tmpfs,target=/build <<SH
@@ -446,6 +446,8 @@ cd /build
 ./configure --prefix=/ffmpeg --enable-shared --disable-static --disable-programs --disable-doc \
     --disable-network --disable-x86asm --disable-debug >/build/configure.log ||
     { tail -n 40 /build/configure.log; exit 1; }
+# Left out without a word when zlib's headers are missing; covers and skins need it.
+grep -q 'CONFIG_PNG_DECODER 1' config_components.h || { echo 'FFmpeg without PNG'; exit 1; }
 nice make -j6 >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
 make install >/dev/null
 rm -rf /ffmpeg/share
@@ -471,7 +473,17 @@ cd $REBORN
 cargo fmt --all --check
 cargo clippy --offline --locked --workspace --all-targets -j6 -- -D warnings
 # mogrix's tests that need newuidmap and a range of users, which no step has, say SKIPPED.
-cargo test --offline --locked --workspace --no-fail-fast -j6
+# cargo starts programs in this step with signal 32 ignored, which glibc lets nobody undo. The one
+# test that looks at that is run by the shell instead.
+cargo test --offline --locked --workspace --no-fail-fast -j6 -- \
+    --skip no_signal_is_ignored_or_blocked
+if [ -e crates/mogrix-apphost/tests/spawn.rs ]; then
+    test=$(find target/debug/deps -name 'spawn-*' -type f -perm -u+x)
+    said=$(cd crates/mogrix-apphost && "$REBORN/$test" --exact no_signal_is_ignored_or_blocked 2>&1) ||
+        { echo "$said"; exit 1; }
+    echo "$said"
+    echo "$said" | grep -q '1 passed'
+fi
 node --test crates/reborn-platform/src/share/tests/page.test.mjs
 rm -rf /var/tmp/reborn
 echo passed > /stamp/reborn-test
