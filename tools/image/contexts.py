@@ -37,6 +37,7 @@ PROJECT = (
     ('tools/build/check_config.py', 'kernel'),
     ('tools/build/inputs.lock.json', 'arguments, package'),
     ('tools/build/connectivity-host.lock.json', 'arguments'),
+    ('tools/build/rust-toolchain.lock.json', 'rust, arguments'),
     ('tools/connectivity', 'small'),
     ('tools/graphics', 'programs small reborn-build'),
     ('tools/update', 'small rootfs'),

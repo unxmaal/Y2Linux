@@ -3,6 +3,7 @@
 # The Y2 system image from committed sources. tools/image/build.py makes the contexts and passes
 # every argument; nothing here asks git, and only the apt step has a network.
 #   locked-env -> linux-source -> kernel-source -> kernel
+#   base -> rust (mounted into platform and reborn-build)
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> keys -> images -> output
 #   keys -> package (run afterwards by tools/image/package.py, with the stock firmware)
@@ -192,6 +193,13 @@ RUN --network=none clang --target=arm-linux-gnueabi -mcpu=cortex-a7 -marm -mfloa
     -fuse-ld=lld -Wl,--build-id=none,-e,_start,--gc-sections,-z,max-page-size=4096 \
     -Wall -Wextra -Werror /project/initramfs/start.S /project/initramfs/init.c -o /y2-observer
 
+# The Rust toolchain of the official archives, in the layout of a rustup folder.
+FROM base AS rust
+COPY --from=proj tools/build/rust-toolchain.lock.json /in/
+COPY helpers/rust.py /usr/local/lib/
+RUN --network=none --mount=type=bind,from=rust-dist,target=/dist \
+    python3 /usr/local/lib/rust.py unpack /in/rust-toolchain.lock.json /dist /toolchain
+
 # Our packages, in three branches side by side. Each leaves in $OUT/carry what the root needs of
 # its packages: stamps, file lists and own files. At most 6 jobs in all: 1, 2 and 3.
 FROM codecs AS branch
@@ -220,8 +228,8 @@ COPY --chown=1000:1000 --from=br-config /platform/Config.in $PROJECT/buildroot/
 COPY --chown=1000:1000 --from=br-config /platform/y2_production_defconfig \
     $PROJECT/buildroot/configs/
 ARG PLATFORM_TREE
-RUN --network=none --mount=type=bind,from=rust,source=bin,target=/opt/rust/bin \
-    --mount=type=bind,from=rust,source=lib,target=/opt/rust/lib <<SH
+RUN --network=none --mount=type=bind,from=rust,source=/toolchain/bin,target=/opt/rust/bin \
+    --mount=type=bind,from=rust,source=/toolchain/lib,target=/opt/rust/lib <<SH
 set -eu
 export Y2_PLATFORM_CARGO=/opt/rust/bin/cargo Y2_PLATFORM_TREE=$PLATFORM_TREE
 sh /usr/local/lib/branch.sh platform 2 y2-platform
@@ -234,8 +242,8 @@ COPY --chown=1000:1000 --from=br-config /reborn/Config.in $PROJECT/buildroot/
 COPY --chown=1000:1000 --from=br-config /reborn/y2_production_defconfig $PROJECT/buildroot/configs/
 COPY --chown=1000:1000 --from=reborn . $REBORN/
 ARG REBORN_COMMIT
-RUN --network=none --mount=type=bind,from=rust,source=bin,target=/opt/rust/bin \
-    --mount=type=bind,from=rust,source=lib,target=/opt/rust/lib <<SH
+RUN --network=none --mount=type=bind,from=rust,source=/toolchain/bin,target=/opt/rust/bin \
+    --mount=type=bind,from=rust,source=/toolchain/lib,target=/opt/rust/lib <<SH
 set -eu
 export REBORN_CARGO=/opt/rust/bin/cargo Y2_REBORN_COMMIT=$REBORN_COMMIT
 sh /usr/local/lib/branch.sh reborn 3 reborn

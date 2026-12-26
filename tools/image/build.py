@@ -3,8 +3,9 @@
 
 The kernel is built first and alone, then everything else, so that no more than 6 jobs run.
 Everything the build is given comes from the commits (contexts.py) or from host folders. The
-commits lock the files of downloads and buildroot-dl by hash. Of the locked environment only the
-hash of its lock files is compared, and of Rust only the version: their files are not checked.
+commits lock the files of downloads and buildroot-dl by hash, and the Rust archives, which are
+fetched here and checked again inside. Of the locked environment only the hash of its lock files
+is compared: its files are not checked.
 """
 import argparse
 import hashlib
@@ -18,6 +19,7 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.image import contexts, package  # noqa: E402
+from tools.image.helpers import rust  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
@@ -63,7 +65,7 @@ def arguments(linux, linux_commit, reborn, reborn_commit):
     }
 
 
-def host_folders(linux, linux_commit, reborn, reborn_commit, cache, rustup):
+def host_folders(linux, linux_commit, reborn, reborn_commit, cache, rust_cache):
     """The named contexts that are host folders."""
     locks = b''.join(contexts.git(linux, 'show', f'{linux_commit}:tools/build/{name}')
                      for name in ('inputs.lock.json', 'connectivity-host.lock.json'))
@@ -73,10 +75,15 @@ def host_folders(linux, linux_commit, reborn, reborn_commit, cache, rustup):
     if not marker.is_file() or marker.read_text().strip() != fingerprint:
         raise contexts.Refused(f'{env}: run tools/build/prepare.py, the environment is not '
                                'the one this commit locks')
+    lock = json.loads(committed(linux, linux_commit, 'tools/build/rust-toolchain.lock.json'))
     channel = tomllib.loads(committed(reborn, reborn_commit, 'rust-toolchain.toml'))
-    rust = rustup / (channel['toolchain']['channel'] + '-x86_64-unknown-linux-gnu')
+    wanted = channel['toolchain']['channel']
+    if wanted != lock['version']:
+        raise contexts.Refused(f'Reborn asks for Rust {wanted}, the lock pins {lock["version"]}')
+    dist = rust_cache / lock['version']
+    rust.fetch(lock, dist)
     return {'downloads': cache / 'downloads', 'dl': cache / 'buildroot-dl', 'env': env,
-            'rust': rust}
+            'rust-dist': dist}
 
 
 def key_arguments(lastfm, report, label):
@@ -146,7 +153,8 @@ def parser():
                    'refused if it is of other commits')
     p.add_argument('--out', type=Path, required=True, help='new or empty folder')
     p.add_argument('--cache', type=Path, help="Y2Linux's .cache (default: in --linux)")
-    p.add_argument('--rustup', type=Path, help='default: ~/.rustup/toolchains')
+    p.add_argument('--rust-cache', type=Path, help='folder for the Rust archives (default: '
+                   'rust-dist in --cache)')
     p.add_argument('--work', help='folder inside the build that holds both source trees')
     p.add_argument('--name', help='output folder name inside the build (Y2Linux/out/NAME)')
     p.add_argument('--target', help='build this one stage only')
@@ -194,11 +202,12 @@ def main(argv=None):
         args['VARIANT'] = 'public' if a.public else 'private'
         args.update(keys)
         named = {'proj': a.contexts / 'proj', 'reborn': a.contexts / 'reborn'}
-        named.update(host_folders(a.linux, linux, a.reborn, reborn,
-                                  (a.cache or a.linux / '.cache').resolve(),
-                                  a.rustup or Path.home() / '.rustup/toolchains'))
-        for name in ('downloads', 'dl', 'env'):
-            contexts.check_folder(named[name])
+        cache = (a.cache or a.linux / '.cache').resolve()
+        folders = host_folders(a.linux, linux, a.reborn, reborn, cache,
+                               (a.rust_cache or cache / 'rust-dist').resolve())
+        named.update(folders)
+        for folder in folders.values():
+            contexts.check_folder(folder)
     except contexts.Refused as error:
         raise SystemExit(f'refused: {error}') from None
     def docker(target, out=None, tag=None):
