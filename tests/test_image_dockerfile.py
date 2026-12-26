@@ -229,6 +229,15 @@ class LaterQueries(unittest.TestCase):
         self.helper('codecs.sh')
 
 
+class KeyImports(unittest.TestCase):
+    def test_the_old_ways_key_functions_find_reborns_ffmpeg_version(self):
+        # tools/production/build.py, imported for them, reads it when it is loaded.
+        self.assertIn('FFMPEG_VERSION /tmp/reborn/', text_of('br-source'))
+        script = (IMAGE / 'helpers/keys.sh').read_text()
+        self.assertIn('export Y2_REBORN_SOURCE=/tmp/reborn\n', script)
+        self.assertLess(script.index('Y2_REBORN_SOURCE'), script.index('keys.py'))
+
+
 class Variant(unittest.TestCase):
     """The public codec set: the defconfigs cfg.py writes."""
 
