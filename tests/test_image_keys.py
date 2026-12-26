@@ -102,3 +102,36 @@ class Helper(Folder):
         with mock.patch.dict(os.environ, {'HOME': str(home)}):
             out, _ = self.install(self.folder / 'gone', self.folder / 'gone2')
         self.assertEqual(list(out.iterdir()), [])
+
+
+class Command(Folder):
+    """build.py with keys: nothing that could share the key stage's layer."""
+
+    def test_a_cache_export_is_refused_with_keys(self):
+        lastfm = key_file(self.folder, 'a', LASTFM)
+        with mock.patch.object(build.subprocess, 'Popen') as started, \
+                self.assertRaisesRegex(SystemExit, 'cache'):
+            build.main(['--linux', '.', '--reborn', '.', '--contexts', str(self.folder / 'c'),
+                        '--out', str(self.folder / 'o'), '--min-free-gb', '0',
+                        '--lastfm-key', str(lastfm), '--keys-label', 'x',
+                        '--', '--cache-to', 'type=local,dest=/x'])
+        started.assert_not_called()
+
+
+class PackageArguments(Folder):
+    def main(self, *more):
+        with mock.patch.object(build.subprocess, 'Popen') as started:
+            try:
+                build.main(['--linux', '.', '--reborn', '.', '--contexts',
+                            str(self.folder / 'c'), '--out', str(self.folder / 'o'),
+                            '--min-free-gb', '0', *more])
+            finally:
+                started.assert_not_called()
+
+    def test_packaging_without_the_stock_firmware_starts_nothing(self):
+        with self.assertRaisesRegex(SystemExit, 'stock'):
+            self.main('--package', str(self.folder / 'p'))
+
+    def test_a_private_package_without_a_public_key_starts_nothing(self):
+        with self.assertRaisesRegex(SystemExit, 'pub'):
+            self.main('--package', str(self.folder / 'p'), '--stock', str(self.folder))
