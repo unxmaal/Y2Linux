@@ -116,6 +116,14 @@ class Main(unittest.TestCase):
             self.assertIn(f'GIT_COMMIT={self.first}', line)
             self.assertIn(f'REBORN_COMMIT={self.first}', line)
 
+    def test_a_public_package_without_an_address_is_refused_before_anything_is_built(self):
+        stock = self.root / 'stock'
+        stock.mkdir()
+        with self.assertRaisesRegex(SystemExit, 'names its source'):
+            self.run_main('--public', '--package', str(self.root / 'package'),
+                          '--stock', str(stock))
+        self.assertEqual(self.lines, [])
+
     def test_a_filled_output_folder_is_refused(self):
         (self.root / 'out').mkdir()
         self.run_main()
