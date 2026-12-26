@@ -386,8 +386,8 @@ pub(super) fn provision_with(
         return Ok(refused);
     }
     let state = {
-        let _lock = lock_runtime(root)?;
-        mount_locked(root)?
+        let lock = lock_runtime(root)?;
+        mount_locked(root, &lock)?
     };
     if !state.ready() {
         return Ok(state);

@@ -156,12 +156,14 @@ impl Runner for Answering {
         limit: usize,
         hold: BorrowedFd<'_>,
     ) -> Written {
-        if self.fake.lock().unwrap().lives.is_some() {
-            self.fake.lock().unwrap().held = Some(hold.try_clone_to_owned().unwrap());
-        }
+        let lives = self.fake.lock().unwrap().lives;
+        self.fake.lock().unwrap().held = lives.map(|_| hold.try_clone_to_owned().unwrap());
         let (outcome, exit) = self.run_status_with(argv, timeout, limit, true);
+        if outcome.ok {
+            self.fake.lock().unwrap().held = None;
+        }
         let clock = Arc::clone(&self.clock);
-        let living = self.fake.lock().unwrap().lives.map(|lives| {
+        let living = lives.filter(|_| !outcome.ok).map(|lives| {
             let until = clock.monotonic() + lives.as_secs_f64();
             let fake = Arc::clone(&self.fake);
             Box::new(Stuck { until, clock, fake }) as Box<dyn Living>
@@ -1202,8 +1204,10 @@ fn format_repartitions_wipes_stale_metadata_and_mounts_the_new_filesystem() {
     assert!(data[512..start].iter().all(|b| *b == 0));
     let tail = WIPE_TAIL_SECTORS as usize * 512;
     assert!(data[data.len() - tail..].iter().all(|b| *b == 0));
-    // The partition interior is not written by the platform: mkfs owns it.
-    assert!(data[start..start + 512].iter().all(|b| *b == 0xa5));
+    // Of the partition only the old filesystem's first sectors: a killed mkfs may not reach them.
+    let head = start + 64 * 512;
+    assert!(data[start..head].iter().all(|b| *b == 0));
+    assert!(data[head..head + 512].iter().all(|b| *b == 0xa5));
     assert_eq!(card.rereads.get(), 1);
     let mkfs = card
         .argvs()
@@ -1231,13 +1235,7 @@ fn large_cards_get_a_bounded_journal() {
         .unwrap()
         .set_len(big * 512)
         .unwrap();
-    let mut state = crate::commands::storage::records::MediaRecord {
-        state: Some("Starting".into()),
-        ..Default::default()
-    };
-    state.sectors = Some(big);
-    let seen = cards_in_slot(card.root());
-    format_steps(card.root(), &mut state, "/dev/mmcblk1", &seen, &|_| Ok(()));
+    assert_eq!(card.change_card("format", Some(CID))["state"], "Ready");
     let mkfs = card
         .argvs()
         .into_iter()
@@ -1738,6 +1736,8 @@ fn damaged_state_files_never_keep_a_good_card_from_mounting() {
 #[path = "media_own_tests.rs"]
 mod own_tests;
 
+#[path = "media_change_tests.rs"]
+mod change_tests;
 #[path = "media_repair_tests.rs"]
 mod repair_tests;
 
