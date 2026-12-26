@@ -159,7 +159,9 @@ class Remaining(unittest.TestCase):
         self.assertFalse([a for a in arguments if 'api_key' in a or 'HASH' in a])
 
     def test_what_holds_the_keys_gives_only_the_final_image(self):
-        self.assertIn('rm -f $OUT/lastfm-api.json $OUT/report-upload.json', text_of('keys'))
+        self.assertIn('sh /usr/local/lib/keys.sh', text_of('keys'))
+        self.assertIn('rm -f $OUT/lastfm-api.json $OUT/report-upload.json',
+                      (IMAGE / 'helpers/keys.sh').read_text())
         for name in stages():
             for word, rest in stages()[name][1]:
                 if word == 'COPY' and '--from=keys' in rest:
@@ -187,6 +189,31 @@ class Remaining(unittest.TestCase):
         self.assertEqual(stages()['codecs'][0], 'third-party')
         for name in ('programs', 'branch', 'rootfs'):
             self.assertEqual(stages()[name][0], 'codecs')
+
+
+class LaterQueries(unittest.TestCase):
+    """The stages after BK4 must fail on their own unanswered git queries too."""
+
+    def fails_only_with_a_query(self, script):
+        with tempfile.TemporaryDirectory() as folder:
+            asked = Path(folder) / 'git-unknown'
+            script = 'set -eu\n' + script.replace('/tmp/git-unknown', str(asked))
+            self.assertEqual(subprocess.run(['sh', '-c', script]).returncode, 0)
+            asked.write_text('git what\n')
+            self.assertNotEqual(subprocess.run(['sh', '-c', script],
+                                               capture_output=True).returncode, 0)
+
+    def helper(self, name):
+        text = (IMAGE / 'helpers' / name).read_text()
+        self.assertLess(text.index('\nrm -f /tmp/git-unknown\n'), text.index('\nbr() {'))
+        block = re.search(r'^\[ ! -e /tmp/git-unknown \] \|\|\n.*$', text, re.M).group()
+        self.fails_only_with_a_query(block + '\ntrue')
+
+    def test_the_key_stage(self):
+        self.helper('keys.sh')
+
+    def test_the_codec_stage(self):
+        self.helper('codecs.sh')
 
 
 class Variant(unittest.TestCase):

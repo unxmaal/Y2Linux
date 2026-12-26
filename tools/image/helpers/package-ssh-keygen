@@ -1,0 +1,6 @@
+#!/bin/sh
+# The image has no OpenSSH. package.py only asks `ssh-keygen -lf <public key>`, which
+# tools/image/package.py runs on the build machine before it starts this container.
+[ "$#" -eq 2 ] && [ "$1" = -lf ] && [ -f "$2" ] && exit 0
+echo "package ssh-keygen stand-in: not expected: $*" >&2
+exit 99
