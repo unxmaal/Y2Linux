@@ -410,6 +410,11 @@ pub fn dir_names(directory: BorrowedFd<'_>, limit: usize) -> io::Result<Vec<CStr
     }
 }
 
+/// The owner of exactly what `fd` is open on, also an `O_PATH` descriptor.
+pub fn chown_open(_fd: BorrowedFd<'_>, _uid: u32, _gid: u32) -> io::Result<()> {
+    todo!()
+}
+
 /// `kill(pid, signal)`.
 pub fn kill(pid: libc::pid_t, signal: libc::c_int) -> io::Result<()> {
     // SAFETY: a plain signal; a pid that is gone answers ESRCH.
