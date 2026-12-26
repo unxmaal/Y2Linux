@@ -3,22 +3,16 @@
 use super::super::owner::{self, Given};
 use super::super::records::MediaRecord;
 use super::super::sys::{lock_now, maintenance, mkdir};
-use super::change::detach_for_change;
+use super::away::Away;
 use super::check::read_only_check;
-use super::lend::{ask_for_admission, LIFECYCLE};
-use super::{candidates, lifecycle, operation_locked, runtime, Card, SD};
+use super::{candidates, runtime, Card};
 use crate::commands::storage::records::OnPlayer;
 use crate::reply::{atomic_json, Failure};
 use serde::Serialize;
-use std::time::Duration;
 use y2p_core::{command, lenient::Shaped, mounts::mounts_at, Root};
 
 /// Where the card is mounted for the work.
 pub(super) const PLACE: &str = "/run/y2/card";
-
-/// How long the card stays away after a change. The player sees a card come back only by another
-/// mount id; it looks every 10 s with a dark screen, and the kernel gives a freed id out again.
-pub(super) const AWAY: Duration = Duration::from_secs(12);
 
 /// A mount may have to replay the journal, an unmount to write every changed inode.
 const MOUNT_SECONDS: f64 = 60.0;
@@ -65,48 +59,23 @@ pub(super) fn own_with(
         state.set_state("Ready", Some("filesystem_has_no_owners"));
         return Ok(unchanged(state));
     }
-    let before = lifecycle(root);
-    let mounted = !mounts_at(root, SD).is_empty();
-    // Killed from here on, the service brings the card back.
-    ask_for_admission(root)?;
-    if !detach_for_change(root, &mut state)? {
+    let mut away = Away::new(root);
+    away.ask()?;
+    if !away.detach(&mut state)? {
         atomic_json(&runtime.join("media.json"), &state, false)?;
-        restore(root, &before)?;
+        away.back(&mut state)?;
         return Ok(unchanged(state));
     }
-    let clock = root.clock();
-    let away_since = clock.monotonic();
     let owner = walked(root, &mut state, card, &available, walk)?;
-    if state.reason.as_deref() == Some(STILL_MOUNTED) {
-        atomic_json(&runtime.join("media.json"), &state, false)?;
-        return Ok(Owned {
-            record: state,
-            owner,
-        });
-    }
-    if mounted && owner.as_ref().is_some_and(|owner| owner.given > 0) {
-        let away = Duration::from_secs_f64((clock.monotonic() - away_since).max(0.0));
-        let rest = AWAY.saturating_sub(away);
-        if !rest.is_zero() {
-            tell(&format!(
-                "The card comes back in {} s, so that the player looks at it anew. Leave it in.",
-                rest.as_secs_f64().ceil()
-            ));
-            clock.sleep(rest);
-        }
-    }
-    let worked = state.state_is("Starting");
-    if !worked {
+    if !state.state_is("Starting") {
         atomic_json(&runtime.join("media.json"), &state, false)?;
     }
-    if worked || mounted {
-        let back = operation_locked(root, &runtime, "mount")?;
-        if worked {
-            state.absorb(back);
-            state.action = Some("own".into());
+    if state.reason.as_deref() != Some(STILL_MOUNTED) {
+        if owner.as_ref().is_some_and(|owner| owner.given > 0) {
+            away.wait(tell)?;
         }
+        away.back(&mut state)?;
     }
-    restore(root, &before)?;
     Ok(Owned {
         record: state,
         owner,
@@ -118,11 +87,6 @@ fn unchanged(record: MediaRecord) -> Owned {
         record,
         owner: None,
     }
-}
-
-/// What `reconcile` last did, as it was before the command.
-fn restore(root: &Root, before: &MediaRecord) -> Result<(), Failure> {
-    atomic_json(&root.path(LIFECYCLE), before, false)
 }
 
 /// Check the card, mount it at `PLACE`, walk it and unmount it; `state` stays `Starting` when all

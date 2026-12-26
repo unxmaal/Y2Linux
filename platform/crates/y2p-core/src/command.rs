@@ -53,6 +53,18 @@ pub fn run_status(root: &Root, argv: &[&str], timeout: f64) -> (Outcome, Option<
     root.runner().run_status(argv, timeout)
 }
 
+/// `run_with` with the exit status.
+pub fn run_status_with(
+    root: &Root,
+    argv: &[&str],
+    timeout: f64,
+    limit: usize,
+    failure_output: bool,
+) -> (Outcome, Option<i32>) {
+    let runner = root.runner();
+    runner.run_status_with(argv, timeout, limit, failure_output)
+}
+
 /// Who answers a root's subprocess requests.
 pub trait Runner: Send + Sync {
     /// One request: `argv` with its deadline, output bounded by `limit`, the output kept on a
@@ -61,7 +73,18 @@ pub trait Runner: Send + Sync {
 
     /// `run` with the exit status of a command that ended by itself, where the runner knows it.
     fn run_status(&self, argv: &[&str], timeout: f64) -> (Outcome, Option<i32>) {
-        let outcome = self.run(argv, timeout, LIMIT, false);
+        self.run_status_with(argv, timeout, LIMIT, false)
+    }
+
+    /// `run_status` with the output of `run`.
+    fn run_status_with(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        failure_output: bool,
+    ) -> (Outcome, Option<i32>) {
+        let outcome = self.run(argv, timeout, limit, failure_output);
         let status = outcome.ok.then_some(0);
         (outcome, status)
     }
@@ -80,8 +103,14 @@ impl Runner for Processes {
         real(argv, timeout, limit, failure_output, None)
     }
 
-    fn run_status(&self, argv: &[&str], timeout: f64) -> (Outcome, Option<i32>) {
-        real_status(argv, timeout, LIMIT, false, None)
+    fn run_status_with(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        failure_output: bool,
+    ) -> (Outcome, Option<i32>) {
+        real_status(argv, timeout, limit, failure_output, None)
     }
 }
 
@@ -440,6 +469,9 @@ mod tests {
             let (outcome, exit) = run_status(&root, &["/bin/sh", "-c", script], timeout);
             assert_eq!((outcome.ok, exit), (status == Some(0), status), "{script}");
         }
+        let script = ["/bin/sh", "-c", "echo out; exit 4"];
+        let (outcome, exit) = run_status_with(&root, &script, 2.0, LIMIT, true);
+        assert_eq!((outcome.output.as_deref(), exit), (Some("out"), Some(4)));
     }
 
     #[test]

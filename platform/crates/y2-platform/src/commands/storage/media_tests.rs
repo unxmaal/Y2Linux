@@ -55,6 +55,8 @@ struct Fake {
     filesystem: &'static str,
     /// MediaChange: umount succeeds and clears the mount, every mount is rw.
     changes: bool,
+    /// How a repairer ends (none: not known).
+    exit: Option<i32>,
     special: Option<Special>,
 }
 
@@ -110,6 +112,17 @@ impl Runner for Answering {
         self.fake.lock().unwrap().answer(argv, timeout)
     }
 
+    fn run_status_with(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        failure_output: bool,
+    ) -> (Outcome, Option<i32>) {
+        let outcome = self.run(argv, timeout, limit, failure_output);
+        (outcome, self.fake.lock().unwrap().exit)
+    }
+
     fn calls(&self) -> Vec<(Vec<String>, f64)> {
         let requests = self.requests.lock().unwrap();
         requests.iter().map(|(a, t, _)| (a.clone(), *t)).collect()
@@ -148,6 +161,7 @@ impl Card {
             mountinfo: fixture.path("/proc/self/mountinfo"),
             filesystem,
             changes: false,
+            exit: None,
             special: None,
         }));
         let clock = Arc::new(Manual::at(1_000_000_000_000, 1_000_000_000_000));
@@ -1670,3 +1684,6 @@ fn damaged_state_files_never_keep_a_good_card_from_mounting() {
 
 #[path = "media_own_tests.rs"]
 mod own_tests;
+
+#[path = "media_repair_tests.rs"]
+mod repair_tests;
