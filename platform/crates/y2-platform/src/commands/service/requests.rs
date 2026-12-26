@@ -112,7 +112,7 @@ fn accept(service: &Arc<Service>, listener: &UnixListener) {
 }
 
 /// Root's and the player's processes; `own` is the daemon's user.
-fn admitted(uid: u32, own: u32) -> bool {
+pub(super) fn admitted(uid: u32, own: u32) -> bool {
     uid == own || uid == unix::PLAYER
 }
 
