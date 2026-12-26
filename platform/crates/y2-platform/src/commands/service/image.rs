@@ -614,3 +614,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "image_tests.rs"]
+mod image_tests;
