@@ -12,8 +12,8 @@ use serde_json::Value;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
-    os::unix::fs::OpenOptionsExt,
-    time::Instant,
+    os::{fd::AsFd, unix::fs::OpenOptionsExt},
+    time::{Duration, Instant},
 };
 use y2p_core::py::strerror;
 use y2p_core::{
@@ -35,6 +35,11 @@ const REPAIR_BACKUP_MAX: u64 = 256 << 20; // the tables of a 512 GB FAT32 card a
 const REPAIR_DATA_RESERVE: u64 = 64 << 20; // Y2DATA keeps this much free after the copy
 const REPAIR_MINIMUM_PERCENT: i64 = 30;
 const REPAIR_SECONDS: f64 = 1800.0; // never kill a repair half way unless it hangs
+
+/// How long a killed repairer may take to end: it can wait in the kernel for the card.
+const ENDS_SECONDS: u32 = 30;
+/// The reason while it has not. It holds the media lock, so nobody mounts the card.
+const STILL_WORKS: &str = "repairer_still_in_progress";
 
 fn repairer(filesystem: &str) -> Option<&'static [&'static str]> {
     Some(match filesystem {
@@ -203,14 +208,18 @@ pub(super) fn repair_with(root: &Root, tell: &mut dyn FnMut(&str)) -> Result<Med
     }
     let _lease = maintenance(root)?;
     let runtime = runtime(root)?;
-    let Some(_lock) = try_lock(&runtime.join("media.lock"))? else {
+    let Some(lock) = try_lock(&runtime.join("media.lock"))? else {
         state.set_state("Failed", Some("media_operation_in_progress"));
         return Ok(state);
     };
     let mut away = Away::new(root);
-    let (record, changed) = repaired(root, &mut state, &mut away)?;
+    let (record, changed) = repaired(root, &mut state, &mut away, &lock)?;
     if let Some(record) = record {
         let _ = atomic_json(&root.path(REPAIR_LAST), &record, true);
+    }
+    if state.reason.as_deref() == Some(STILL_WORKS) {
+        away.leave()?;
+        return Ok(state);
     }
     if changed {
         away.wait(tell)?;
@@ -218,6 +227,18 @@ pub(super) fn repair_with(root: &Root, tell: &mut dyn FnMut(&str)) -> Result<Med
     // Admission after the repair: a clean check mounts it read-write.
     away.back(&mut state)?;
     Ok(state)
+}
+
+/// Whether a killed repairer ended in time. `fsck.fat` does not hold the card exclusively: a mount
+/// would succeed beside its last write.
+fn ends(root: &Root, mut living: Box<dyn command::Living>) -> bool {
+    for _ in 0..ENDS_SECONDS * 10 {
+        if living.gone() {
+            return true;
+        }
+        root.clock().sleep(Duration::from_millis(100));
+    }
+    living.gone()
 }
 
 /// Whether the repairer changed the card. Once it started only 0 tells that it did not: `e2fsck`
@@ -232,6 +253,7 @@ fn repaired(
     root: &Root,
     state: &mut MediaRecord,
     away: &mut Away,
+    lock: &File,
 ) -> Result<(Option<RepairRecord>, bool), Failure> {
     let (time, boot_id) = (wall_seconds(), root.boot_id());
     let Some(before) = marked_for_repair(root) else {
@@ -269,7 +291,11 @@ fn repaired(
     let started = Instant::now();
     let mut argv = repairer.to_vec();
     argv.push(&card.device);
-    let (result, exit) = command::run_status_with(root, &argv, REPAIR_SECONDS, 1 << 20, true);
+    let command::Written {
+        outcome: result,
+        exit,
+        living,
+    } = command::run_writer(root, &argv, REPAIR_SECONDS, 1 << 20, lock.as_fd());
     let run = RepairRun {
         ok: result.ok,
         reason: result.reason.clone(),
@@ -280,6 +306,9 @@ fn repaired(
     state.repair = serde_json::to_value(&run).ok();
     if result.reason.as_deref() == Some("command_timeout") {
         state.set_state("Failed", Some("repair_timed_out"));
+    }
+    if living.is_some_and(|living| !ends(root, living)) {
+        state.set_state("Failed", Some(STILL_WORKS));
     }
     let record = RepairRecord {
         schema: 1,

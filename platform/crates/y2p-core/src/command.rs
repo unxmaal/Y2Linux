@@ -12,7 +12,10 @@ use serde::Deserialize;
 use std::{
     env, fs,
     io::{Read, Write},
-    os::{fd::BorrowedFd, unix::process::CommandExt},
+    os::{
+        fd::{AsRawFd, BorrowedFd},
+        unix::process::CommandExt,
+    },
     process::{Command, Stdio},
     sync::mpsc,
     thread,
@@ -158,6 +161,16 @@ impl Runner for Processes {
         failure_output: bool,
     ) -> (Outcome, Option<i32>) {
         real_status(argv, timeout, limit, failure_output, None)
+    }
+
+    fn run_writer(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        hold: BorrowedFd<'_>,
+    ) -> Written {
+        real_child(argv, timeout, limit, true, Some(hold.as_raw_fd()))
     }
 }
 
@@ -321,14 +334,27 @@ fn real_status(
     failure_output: bool,
     keep_fd: Option<libc::c_int>,
 ) -> (Outcome, Option<i32>) {
-    let unavailable = (
-        Outcome {
+    let written = real_child(argv, timeout, limit, failure_output, keep_fd);
+    (written.outcome, written.exit)
+}
+
+/// `real_status`, and the child when it outlives its kill.
+fn real_child(
+    argv: &[&str],
+    timeout: f64,
+    limit: usize,
+    failure_output: bool,
+    keep_fd: Option<libc::c_int>,
+) -> Written {
+    let unavailable = Written {
+        outcome: Outcome {
             ok: false,
             reason: Some("command_unavailable".into()),
             output: None,
         },
-        None,
-    );
+        exit: None,
+        living: None,
+    };
     let Some((program, args)) = argv.split_first() else {
         return unavailable;
     };
@@ -418,10 +444,11 @@ fn real_status(
         kill_tree(pid);
         // As Python's 50 ms wait: a child stuck in D state is left behind.
         let until = Instant::now() + Duration::from_millis(50);
-        while Instant::now() < until && !matches!(child.try_wait(), Ok(Some(_))) {
+        while Instant::now() < until && !child.gone() {
             thread::sleep(Duration::from_millis(1));
         }
     }
+    let living = failure.is_some() && !child.gone();
     let ok = failure.is_none() && status.is_some_and(|s| s.success());
     let text = String::from_utf8_lossy(&output);
     let outcome = Outcome {
@@ -434,7 +461,11 @@ fn real_status(
         output: (ok || failure_output).then(|| crate::root::python_strip(&text).to_owned()),
     };
     let exit = status.filter(|_| failure.is_none()).and_then(|s| s.code());
-    (outcome, exit)
+    Written {
+        outcome,
+        exit,
+        living: living.then(|| Box::new(child) as Box<dyn Living>),
+    }
 }
 
 /// Every process below `pid`, also those that started their own session (`common.descendants`).
