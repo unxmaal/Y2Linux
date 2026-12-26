@@ -69,18 +69,18 @@ wait_for_music() {
         tries=$((tries - 1))
     done
 }
-folder() {
-    [ ! -L "$1" ] || exit 1
-    mkdir -p "$1" || exit 1
-    chmod 700 "$1"
-}
+# From inside: neither a link nor one the old player puts there meanwhile is followed.
+folder() (
+    mkdir -p "$1" && cd -P "$1" && [ "$(pwd -P)" = "$1" ] || exit 1
+    chmod 700 . || :
+)
 case "$1" in
  start)
     [ ! -e /data/system/platform/maintenance-pending ] || exit 1
     mountpoint -q /data || exit 1
     [ "$(cat /data/.y2data-schema 2>/dev/null)" = 1 ] || exit 1
     umask 077
-    folder "$OWN"
+    folder "$OWN" || exit 1
     starting=
     # In a subshell: a failed redirection must not end the script.
     ( echo "$$" >"$OWN/starting" ) 2>/dev/null && starting=1
@@ -88,15 +88,23 @@ case "$1" in
     read -r began _ </proc/uptime
     ready=1
     wait_for_old_player || ready=
+    broken=none
     for dir in /data/reborn /data/reborn/state /data/reborn/cache /data/reborn/logs \
             /data/reborn/diagnostics /run/reborn; do
-        folder "$dir"
+        case "$dir" in "$broken"/*) continue;; esac
+        folder "$dir" && continue
+        # As root the player would still write there: no start at all.
+        [ -e /etc/y2linux/player-user ] || exit 1
+        [ "$broken" != none ] || note "$dir is no folder of the player"
+        broken=$dir
+        ready=
     done
     # Reborn also starts without this one: the supervisor then keeps no log.
     [ -L /data/logs ] || [ -L /data/logs/player ] || ! mkdir -p /data/logs/player ||
         chmod 700 /data/logs/player
     # The player makes its control socket here.
-    chown 991:991 /run/reborn || note 'the run folder stays with root'
+    [ "$broken" = /run/reborn ] || chown 991:991 /run/reborn ||
+        note 'the run folder stays with root'
     [ -z "$ready" ] || repair || ready=
     read -r ended _ </proc/uptime
     ( printf '{"script":"data-owner","start_s":%s,"end_s":%s}\n' "$began" "$ended" \
