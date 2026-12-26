@@ -3,6 +3,8 @@
 pub(crate) mod daemon;
 mod download;
 mod image;
+#[allow(dead_code)]
+pub mod player;
 mod process;
 pub mod radiofw;
 mod requests;

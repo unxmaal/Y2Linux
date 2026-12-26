@@ -36,7 +36,7 @@ class Supervise(unittest.TestCase):
                   % (self.root / 'splash.log', self.root / 'splash.log'))
         # `report save` saves only onto the storage named in saves-on, like a mounted one.
         self.put('saves-on', 'internal\n')
-        self.tool('usr/sbin/y2-platform', 'echo "$*" >> %s\n'
+        self.tool('usr/sbin/y2-platform', self.player_start() + 'echo "$*" >> %s\n'
                   '[ "$1" = report ] || exit 0\n'
                   '[ "$4" = "$(cat %s)" ] && echo \'{"saved": true}\' || echo \'{"reason": "not_mounted", "saved": false}\'\n'
                   % (self.root / 'platform.log', self.root / 'saves-on'))
@@ -68,6 +68,11 @@ class Supervise(unittest.TestCase):
         path = self.root / name
         path.write_text('#!/bin/sh\n' + body)
         path.chmod(0o755)
+
+    def player_start(self):
+        """y2-platform's `player-start`: notes its pid and turns into the player."""
+        return '[ "$1" != player-start ] || { echo "$$ $*" >> %s; exec %s; }\n' % (
+            self.root / 'started.log', self.root / 'usr/bin/reborn')
 
     def reborn_exit(self, status):
         self.tool('usr/bin/reborn', 'echo run >> %s\nexit %d\n' % (self.root / 'reborn.log', status))
@@ -102,6 +107,65 @@ class Supervise(unittest.TestCase):
         self.assertEqual(self.lines('reborn.log'), ['run'])
         self.assertEqual(self.lines('splash.log'), [])
         self.assertEqual(self.lines('platform.log'), [])
+
+    def test_the_player_is_started_through_the_command(self):
+        self.start()
+        self.wait(lambda: self.lines('splash.log') == ['start --failed'])
+        self.assertEqual([line.split(' ', 1)[1] for line in self.lines('started.log')], ['player-start'] * 5)
+        self.assertEqual(self.lines('reborn.log'), ['run'] * 5)
+
+    def test_process_pid_is_the_players(self):
+        self.tool('usr/bin/reborn', 'echo $$ >> %s\nexec sleep 60\n' % (self.root / 'reborn.log'))
+        self.start()
+        self.wait(lambda: self.lines('reborn.log') and self.lines('run/y2/player/process.pid'))
+        pid = self.lines('reborn.log')
+        self.assertEqual(self.lines('run/y2/player/process.pid'), pid)
+        self.assertEqual(self.lines('started.log'), [pid[0] + ' player-start'])
+        # A stop reaches the player itself.
+        self.process.send_signal(signal.SIGTERM)
+        self.assertEqual(self.process.wait(timeout=5), 0)
+        self.wait(lambda: not Path('/proc', pid[0]).exists(), 1)
+
+    def wrong_rights(self):
+        """`player-start` could not make the player's user, as service/player.rs tells it."""
+        record = {'details': {'error': 'errno 1', 'step': 'groups'}, 'event': 'fatal', 'level': 'ERROR',
+                  'message': 'The app has the wrong rights.', 'reason': 'other', 'subsystem': 'startup'}
+        record = json.dumps(record, separators=(',', ':'))
+        self.tool('usr/sbin/y2-platform', 'echo "$*" >> %s\ncase "$1" in\n'
+                  'player-start) echo \'%s\' >&2; exit 125 ;;\nreport) echo \'{"saved": true}\' ;;\nesac\n'
+                  % (self.root / 'platform.log', record))
+        return record
+
+    def test_wrong_rights_are_not_tried_again(self):
+        self.text_screen()
+        self.stay()
+        record = self.wrong_rights()
+        self.begin()
+        self.assertEqual(self.saved_screen(), ["Couldn't Start", 'The app could not start.', '(The app has the wrong',
+                                               'rights.)', 'Report: Internal Storage', 'Connect to a computer.'])
+        self.assertEqual(self.lines('platform.log'), ['player-start', 'report save --to internal --topic crash'])
+        self.assertEqual(self.lines('data/logs/player/startup-last.jsonl'), [record])
+        self.assertEqual(self.lines('data/logs/player/supervisor-last.json'),
+                         ['{"event":"restart_budget_exhausted","attempts":1}'])
+        self.assertEqual(self.lines('reborn.log'), [])
+        # A card change starts it anew, once.
+        (self.root / 'sys/block/mmcblk1').mkdir()
+        self.wait(lambda: len(self.lines('ui.log')) == 3)
+        self.assertEqual(self.lines('platform.log').count('player-start'), 2)
+
+    def test_any_other_failure_is_tried_five_times(self):
+        for status in (1, 124, 126, 127):
+            with self.subTest(status):
+                for name in ('reborn.log', 'splash.log'):
+                    (self.root / name).unlink(missing_ok=True)
+                self.reborn_exit(status)
+                self.start()
+                self.wait(lambda: self.lines('splash.log') == ['start --failed'])
+                self.assertEqual(len(self.lines('reborn.log')), 5)
+                self.assertEqual(self.lines('data/logs/player/supervisor-last.json'),
+                                 ['{"event":"restart_budget_exhausted","attempts":5}'])
+                self.process.send_signal(signal.SIGTERM)
+                self.assertEqual(self.process.wait(timeout=5), 0)
 
     def test_exhausted_budget_shows_the_screen_and_a_card_change_retries(self):
         self.put('data/updates/state.json', '{"state": "PendingHealth"}')
@@ -259,7 +323,7 @@ class Supervise(unittest.TestCase):
                 self.assertEqual(self.shown(records=[])[-2], line)
         # While it is saved, then again later in the same boot.
         (self.root / 'run/y2/player/report-saved').unlink()
-        self.tool('usr/sbin/y2-platform', 'echo "$*" >> %s\n'
+        self.tool('usr/sbin/y2-platform', self.player_start() + 'echo "$*" >> %s\n'
                   'while [ ! -e %s ]; do sleep 0.02; done\necho \'{"saved": true}\'\n'
                   % (self.root / 'platform.log', self.root / 'go'))
         self.begin()
