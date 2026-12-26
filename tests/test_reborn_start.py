@@ -123,8 +123,8 @@ class Shell:
         self.put('etc/y2linux/player-user', 'reborn\n')
 
     def process(self, program, *arguments):
-        """A process that runs until the test ends or its input is closed."""
-        process = subprocess.Popen([str(program), *map(str, arguments)], stdin=subprocess.PIPE)
+        """A shell that runs until the test ends or its input is closed: BusyBox's is one by its name only."""
+        process = subprocess.Popen(['sh', *map(str, arguments)], executable=str(program), stdin=subprocess.PIPE)
         self.addCleanup(process.communicate)
         return process
 
