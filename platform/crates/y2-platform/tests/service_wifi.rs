@@ -136,13 +136,20 @@ fn clients_that_say_or_read_nothing_hold_up_nobody() {
     let fixture = Fixture::new();
     let daemon = Daemon::start(&fixture);
     supplicant(&fixture, false);
-    daemon.no_client_left(&fixture);
-    let mut asking = connect(&fixture).unwrap();
-    writeln!(asking, "{{\"op\":\"status\"}}").unwrap();
-    let mut watching = connect(&fixture).unwrap();
-    writeln!(watching, "{{\"op\":\"watch\"}}").unwrap();
-    let silent: Vec<_> = (0..6).map(|_| connect(&fixture).unwrap()).collect();
-    until("eight", || daemon.waits("wifi-client").len() == 8);
+    let mut clients = Vec::new();
+    // Again when a slow machine let the first two run out before the last came.
+    until("eight", || {
+        clients.clear();
+        daemon.no_client_left(&fixture);
+        clients.extend((0..8).map(|_| connect(&fixture).unwrap()));
+        writeln!(clients[0], "{{\"op\":\"status\"}}").unwrap();
+        writeln!(clients[1], "{{\"op\":\"watch\"}}").unwrap();
+        let soon = Instant::now() + Duration::from_secs(1);
+        while daemon.waits("wifi-client").len() != 8 && Instant::now() < soon {
+            thread::sleep(Duration::from_millis(5));
+        }
+        daemon.waits("wifi-client").len() == 8
+    });
     // The daemon's loop goes on with its passes.
     for _ in 0..2 {
         fs::remove_file(fixture.path("/run/y2/time-status.json")).unwrap_or_default();
@@ -150,7 +157,7 @@ fn clients_that_say_or_read_nothing_hold_up_nobody() {
             fixture.path("/run/y2/time-status.json").exists()
         });
     }
-    drop((asking, watching, silent));
+    drop(clients);
     daemon.no_client_left(&fixture);
 }
 
