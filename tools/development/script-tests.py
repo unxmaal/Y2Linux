@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The modules of tools/production/tests.sh that need no built image, side by side; for CI, before any build.
 
-    tools/development/script-tests.py    # needs busybox (the player's shell), clang, pyelftools, git and node
+    tools/development/script-tests.py    # needs busybox (the player's shell), clang, qemu-arm, pyelftools, git and node
 """
 # SPDX-License-Identifier: GPL-2.0-only
 from concurrent.futures import ThreadPoolExecutor
@@ -20,7 +20,7 @@ NEED_A_BUILD = set('''
     infra_pdn mmc_context mmc_transport power power03 production_handover production_storage release_tool
     sd_tuning speaker stock_msdos storage_ceiling storage_recovery suspend_audio watchdog_keepalive
 '''.split())
-TOOLS = ('busybox', 'clang', 'git', 'node')
+TOOLS = ('busybox', 'clang', 'git', 'node', 'qemu-arm')
 
 
 def modules():
