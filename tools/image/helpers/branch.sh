@@ -6,6 +6,8 @@ set -eu
 name=$1 jobs=$2; shift 2
 B=$OUT/buildroot C=$OUT/carry
 export CARGO_BUILD_JOBS=$jobs
+# The third-party step's list, printed there.
+rm -f /tmp/git-unknown
 br() { nice make -C $BRSRC O=$B BR2_EXTERNAL=$PROJECT/buildroot BR2_JLEVEL=$jobs "$@"; }
 run() {
     log=$OUT/logs/$1.log; shift
@@ -30,5 +32,5 @@ echo "$name: built:" $(cat $C/logs/$name.built)
 cmp /tmp/wanted $C/logs/$name.built || { echo "$name: built other packages than asked"; exit 1; }
 cp $OUT/logs/$name-*.log $C/logs/
 [ ! -e /tmp/git-unknown ] ||
-    { echo "$name GIT QUERIES WITHOUT ANSWER:"; sort /tmp/git-unknown | uniq -c; }
+    { echo "$name GIT QUERIES WITHOUT ANSWER:"; sort /tmp/git-unknown | uniq -c; exit 1; }
 du -sm $C/buildroot

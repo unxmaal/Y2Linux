@@ -147,10 +147,22 @@ def fresh(dest):
     (dest / MARKER).touch()
 
 
+def stamp(dest, *commits):
+    """Note in dest which commits its contexts were made of (Y2Linux, Reborn, builder)."""
+    (Path(dest) / MARKER).write_text(''.join(commit + '\n' for commit in commits))
+
+
+def check_stamp(dest, *commits):
+    marker = Path(dest) / MARKER
+    if not marker.is_file() or marker.read_text().split() != list(commits):
+        raise Refused(f'{dest}: made of other commits than the ones asked for')
+
+
 def make(linux, linux_commit, reborn, reborn_commit, builder, builder_commit, dest):
-    """The contexts proj, reborn and image under dest."""
+    """The contexts proj, reborn and image under dest; the commits are full hashes."""
     dest = Path(dest)
     fresh(dest)
     export(linux, linux_commit, [path for path, _ in PROJECT], dest / 'proj')
     export(reborn, reborn_commit, ['.'], dest / 'reborn')
     export(builder, builder_commit, ['tools/image'], dest / 'image', strip='tools/image/')
+    stamp(dest, linux_commit, reborn_commit, builder_commit)
