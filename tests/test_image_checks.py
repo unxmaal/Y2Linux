@@ -80,6 +80,12 @@ exit 101
         self.assertEqual(said, "test clock::utc ... FAILED\nthread 'clock::utc' (12) panicked at "
                          "src/clock.rs:383:9:\nwrong zone\n")
 
+    def test_a_test_that_skips_itself_fails(self):
+        done = self.run_helper('echo "a_b SKIPPED, it needs a range of users: none"\n')
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue(done.stdout.endswith('not left out by name:\na_b SKIPPED, it needs a '
+                                             'range of users: none\n'), done.stdout)
+
     def test_a_build_that_does_not_compile_fails(self):
         done = self.run_helper('echo "error[E0308]: mismatched types"\nexit 101\n')
         self.assertEqual(done.returncode, 1)
@@ -95,7 +101,7 @@ exit 101
             with self.subTest(stage):
                 text = text_of(stage)
                 self.assertNotIn('cargo test ', text)
-                self.assertRegex(text, r'sh /usr/local/lib/cargo_test\.sh \d+ --offline --locked')
+                self.assertRegex(text, r'cargo_test\.sh \d+ --offline --locked')
 
 
 class KernelAndQuality(unittest.TestCase):
@@ -123,6 +129,23 @@ class Platform(unittest.TestCase):
                        'reports', 'suspend'):
             self.assertIn(f'tests.test_platform_{module}', text)
 
+    def test_nothing_is_skipped_without_a_word(self):
+        text = text_of('platform-test')
+        self.assertIn('Y2_ALL_TESTS=1', text)
+        self.assertLessEqual({'mtools', 'e2fsprogs', 'dosfstools'}, set(text_of('test-base').split()))
+        # Of the recorded cases only the ones that need a user namespace may say skipped.
+        self.assertIn("grep -v 'no user namespace'", text)
+        self.assertIn('test_daemon_and_clients_match_the_golden', text)
+
+    def test_the_tests_for_root_run_as_root(self):
+        text = text_of('platform-test')
+        self.assertIn('Y2_ROOT_TESTS=1', text)
+        # The stock firmware is given to no step; no step has real-time priority.
+        stock = 'the_real_stock_system_image'
+        self.assertEqual(re.findall(r'--skip (\w+)', text),
+                         [stock, stock, 'the_started_program_is_991_without_capabilities'])
+        self.assertRegex(text, r'y2-platform the_started_program_is_991_without_capabilities')
+
     def test_at_most_six_jobs(self):
         text = text_of('platform-test')
         self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
@@ -139,18 +162,25 @@ class Reborn(unittest.TestCase):
             self.assertIn(part, text)
         self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
 
-    def test_no_test_is_left_out(self):
-        # Those that need a range of users say SKIPPED by themselves; the step may not insist.
+    def test_what_a_step_cannot_have_is_left_out_by_name(self):
         text = text_of('reborn-test')
-        self.assertNotIn('MOGRIX_NEED_USER_RANGE', text)
-        # The one cargo cannot start as it needs is run by itself, and must have run.
-        self.assertEqual(re.findall(r'--skip (\w+)', text), ['no_signal_is_ignored_or_blocked'])
+        self.assertIn('REBORN_ALL_TESTS=1', text)
+        card = ['a_case_only_rename_is_not_a_taken_name', 'a_card_that_fills_up_is_told_at_once',
+                'a_full_card_takes_the_copies_before_a_save_fails']
+        users = ['install_as_root_gives_state_to_user_990',
+                 'state_folder_belongs_to_user_990_when_root', 'a_full_disk_does_not_stop_the_app',
+                 'app_runs_as_user_990_and_nothing_more', 'limits_apply_as_user_990',
+                 'app_as_user_990_dies_with_the_thread_that_started_it',
+                 'a_file_can_be_given_to_user_990']
+        # The last is one cargo cannot start as it needs: run by itself, and must have run.
+        self.assertEqual(re.findall(r'--skip (\w+)', text),
+                         card + users + ['no_signal_is_ignored_or_blocked'])
         self.assertIn('--exact no_signal_is_ignored_or_blocked', text)
         self.assertIn("grep -q '1 passed'", text)
 
     def test_what_the_launchers_tests_start_is_there(self):
         packages = text_of('test-base').split()
-        self.assertLessEqual({'busybox', 'openssl', 'curl'}, set(packages))
+        self.assertLessEqual({'busybox', 'openssl', 'curl', 'zbar-tools'}, set(packages))
 
     def test_temporary_files_are_on_a_disk(self):
         # One of the launcher's tests depends on the order of a folder on ext4.
@@ -162,6 +192,11 @@ class Reborn(unittest.TestCase):
     def test_ffmpeg_is_the_locked_archive(self):
         text = text_of('ffmpeg-host')
         self.assertIn('ARCHIVE_SHA256', text)
+
+    def test_the_fonts_are_the_images(self):
+        text = text_of('reborn-test')
+        self.assertIn('--from=dl y2-font-noto-*', text)
+        self.assertIn('tools/development/test-fonts.py', text)
 
     def test_ffmpeg_can_decode_png(self):
         # configure leaves the decoder out without a word where zlib's headers are missing.
