@@ -66,3 +66,29 @@ fn only_the_runtime_folder_can_be_passed_through_by_its_group() {
         "a subfolder leaves its parent as it is"
     );
 }
+
+#[test]
+fn a_shared_record_is_0640_and_otherwise_as_atomic_json() {
+    let dir = Dir::new();
+    let (private, shared) = (
+        dir.path().join("private.json"),
+        dir.path().join("shared.json"),
+    );
+    let value = json!({"state": "Normal", "v": 4.2});
+    for durable in [true, false] {
+        atomic_json(&private, &value, durable, 0o600).unwrap();
+        shared_json(&shared, &value, durable).unwrap();
+        assert_eq!(fs::read(&shared).unwrap(), fs::read(&private).unwrap());
+        let meta = fs::metadata(&shared).unwrap();
+        assert_eq!(meta.mode() & 0o7777, 0o640);
+        // No root: the group cannot be given, and so is not checked.
+        if chown(&private, None, Some(991)).is_ok() {
+            assert_eq!(meta.gid(), 991);
+        }
+    }
+    assert_eq!(
+        fs::read_dir(dir.path()).unwrap().count(),
+        2,
+        "no temporary file left"
+    );
+}

@@ -30,7 +30,7 @@
      "schema": 1,
      "state": "Failed"
     },
-    "mode": "0o600",
+    "mode": "0o640",
     "type": "file"
    },
    "/run/y2/internal-media.lock": {
