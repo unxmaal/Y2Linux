@@ -12,7 +12,7 @@ use serde::Deserialize;
 use std::{
     env, fs,
     io::{Read, Write},
-    os::unix::process::CommandExt,
+    os::{fd::BorrowedFd, unix::process::CommandExt},
     process::{Command, Stdio},
     sync::mpsc,
     thread,
@@ -26,6 +26,25 @@ pub struct Outcome {
     /// `command_failed` (or a fixture's own reason).
     pub reason: Option<String>,
     pub output: Option<String>,
+}
+
+/// A killed command that may still be under way in the kernel.
+pub trait Living: Send {
+    fn gone(&mut self) -> bool;
+}
+
+impl Living for std::process::Child {
+    fn gone(&mut self) -> bool {
+        matches!(self.try_wait(), Ok(Some(_)))
+    }
+}
+
+/// How a command that writes to a card ended.
+pub struct Written {
+    pub outcome: Outcome,
+    pub exit: Option<i32>,
+    /// It was killed and has not ended yet.
+    pub living: Option<Box<dyn Living>>,
 }
 
 /// `common.command` defaults: 1 s, 64 KiB, no output on failure.
@@ -65,6 +84,18 @@ pub fn run_status_with(
     runner.run_status_with(argv, timeout, limit, failure_output)
 }
 
+/// `run_status_with` for a command that writes: it inherits the locked `hold`, so that the lock
+/// lasts until it is gone, whatever becomes of its caller.
+pub fn run_writer(
+    root: &Root,
+    argv: &[&str],
+    timeout: f64,
+    limit: usize,
+    hold: BorrowedFd<'_>,
+) -> Written {
+    root.runner().run_writer(argv, timeout, limit, hold)
+}
+
 /// Who answers a root's subprocess requests.
 pub trait Runner: Send + Sync {
     /// One request: `argv` with its deadline, output bounded by `limit`, the output kept on a
@@ -87,6 +118,22 @@ pub trait Runner: Send + Sync {
         let outcome = self.run(argv, timeout, limit, failure_output);
         let status = outcome.ok.then_some(0);
         (outcome, status)
+    }
+
+    /// See the function `run_writer`.
+    fn run_writer(
+        &self,
+        argv: &[&str],
+        timeout: f64,
+        limit: usize,
+        _hold: BorrowedFd<'_>,
+    ) -> Written {
+        let (outcome, exit) = self.run_status_with(argv, timeout, limit, true);
+        Written {
+            outcome,
+            exit,
+            living: None,
+        }
     }
 
     /// The requests made so far (argv, timeout), for a runner that records them.
@@ -447,6 +494,10 @@ pub fn kill_tree(pid: libc::pid_t) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "command_writer_tests.rs"]
+mod command_writer_tests;
 
 #[cfg(test)]
 #[path = "command_timeout_tests.rs"]

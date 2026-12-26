@@ -228,3 +228,98 @@ fn a_repair_that_never_started_brings_the_card_back_at_once() {
     assert_eq!((run.waited, run.told.len()), (Duration::ZERO, 0));
     assert!(!card.fixed());
 }
+
+/// `cut_short` at the limit, where the killed repairer lives on for `lives` seconds.
+fn stuck(lives: u64) -> Card {
+    let card = cut_short("command_timeout", 1800);
+    card.fake().lives = Some(Duration::from_secs(lives));
+    card
+}
+
+fn mounts(card: &Card) -> usize {
+    card.names().iter().filter(|name| *name == "mount").count()
+}
+
+#[test]
+fn a_killed_repairer_is_gone_before_the_card_comes_back() {
+    let card = stuck(9);
+    let mountinfo = card.path("/proc/self/mountinfo");
+    let away = Arc::new(AtomicBool::new(false));
+    let saw = Arc::clone(&away);
+    let run = repair_during(&card, move || {
+        saw.store(
+            fs::read_to_string(mountinfo).unwrap().is_empty(),
+            Ordering::SeqCst,
+        );
+    });
+    assert_eq!(run.result.unwrap()["reason"], "repair_timed_out");
+    assert!(run.waited >= Duration::from_secs(9), "{:?}", run.waited);
+    assert!(run.waited < Duration::from_secs(10), "{:?}", run.waited);
+    assert!(away.load(Ordering::SeqCst));
+    assert_eq!((mounts(&card), place(&card, "/media/sd")), (1, 1));
+    assert!(!wanted(card.root()));
+}
+
+#[test]
+fn a_card_is_not_mounted_under_a_repairer_that_lives_on() {
+    let card = stuck(1 << 20);
+    let run = repair_during(&card, || ());
+    let result = run.result.unwrap();
+    assert_eq!(
+        pair(&result, "state", "reason"),
+        json!(["Failed", "repairer_still_in_progress"])
+    );
+    assert_eq!(result["repair"]["reason"], "command_timeout");
+    assert_eq!(run.waited, Duration::from_secs(30));
+    assert_eq!((mounts(&card), place(&card, "/media/sd")), (0, 0));
+    // The service wants the card and does not get it before the repairer is gone.
+    assert!(wanted(card.root()));
+    assert!(reconcile(card.root()).is_err());
+    assert!(operation(card.root(), "mount").is_err());
+    assert_eq!((mounts(&card), place(&card, "/media/sd")), (0, 0));
+    card.fake().held = None;
+    reconcile(card.root()).unwrap();
+    assert_eq!((mounts(&card), place(&card, "/media/sd")), (1, 1));
+    assert!(!wanted(card.root()));
+}
+
+#[test]
+fn nobody_mounts_the_card_under_the_repairer_of_a_killed_command() {
+    let card = stuck(1 << 20);
+    card.special(|argv, _| {
+        if argv.starts_with(&["fsck.fat", "-a"]) {
+            panic!("killed");
+        }
+        argv.starts_with(&["umount"]).then(|| done(""))
+    });
+    fs::write(card.path("/proc/self/mountinfo"), "").unwrap();
+    card.fixture
+        .put_json("/run/y2/media.json", &refused_card(&card));
+    let run = repair_during(&card, || ());
+    assert!(run.result.is_err());
+    card.fake.clear_poison();
+    assert!(operation(card.root(), "mount").is_err());
+    card.fake().held = None;
+    card.fake().special = None;
+    assert_eq!(card.operation("mount")["state"], "Ready");
+}
+
+#[test]
+fn a_refused_card_under_a_living_repairer_is_left_out() {
+    let card = stuck(1 << 20);
+    fs::write(card.path("/proc/self/mountinfo"), "").unwrap();
+    card.fixture
+        .put_json("/run/y2/media.json", &refused_card(&card));
+    let run = repair_during(&card, || ());
+    assert_eq!(run.result.unwrap()["reason"], "repairer_still_in_progress");
+    assert!(!wanted(card.root()), "it was not in the player before");
+}
+
+/// The record of a mount that refused this card.
+fn refused_card(card: &Card) -> Value {
+    let mut record: Value =
+        serde_json::from_str(&card.fixture.read("/run/y2/media-mount.json")).unwrap();
+    record["state"] = json!("Degraded");
+    record["reason"] = json!("filesystem_check_failed");
+    record
+}
