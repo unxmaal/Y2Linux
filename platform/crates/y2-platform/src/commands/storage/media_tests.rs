@@ -1667,3 +1667,6 @@ fn damaged_state_files_never_keep_a_good_card_from_mounting() {
         }
     }
 }
+
+#[path = "media_own_tests.rs"]
+mod own_tests;

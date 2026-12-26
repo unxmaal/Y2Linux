@@ -149,6 +149,8 @@ cat /etc/y2linux/versions.json
   music there.
 - **SD card:** FAT, exFAT and ext4 cards mount at `/media/sd`. `y2-media status` shows the
   card; `y2-media format --confirm-cid <CID>` reformats it as ext4 (it erases the card).
+  If songs on an ext4 card used with an earlier image are missing, `y2-media own` gives the player
+  the files that only root may read.
 
 ### Internal Storage
 
