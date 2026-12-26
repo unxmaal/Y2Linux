@@ -496,12 +496,15 @@ FROM base AS root-test
 COPY --parents --from=proj tools/production/verify-ffmpeg.py tools/connectivity/provision.py \
     docs/knowledge/evidence/m5-firmware-inventory.json /project/
 COPY helpers/check_root.py /usr/local/lib/
+# Not the whole Buildroot folder: BuildKit reads every file of a mount to know whether it changed.
+COPY --parents --from=rootfs $OUT/buildroot/./build/ffmpeg-*/config*.h /built/
 ARG VARIANT=private
 ARG TEST_RUN=
-RUN --network=none --mount=type=bind,from=rootfs,source=$OUT/buildroot,target=/built <<SH
+RUN --network=none --mount=type=bind,from=rootfs,source=$OUT/buildroot/target,target=/built/target \
+    --mount=type=bind,from=rootfs,source=$OUT/buildroot/images/rootfs.tar,target=/rootfs.tar <<SH
 set -eu
 python3 /project/tools/production/verify-ffmpeg.py --buildroot-output /built
-python3 /usr/local/lib/check_root.py /built/images/rootfs.tar $VARIANT /project
+python3 /usr/local/lib/check_root.py /rootfs.tar $VARIANT /project
 echo passed > /root-test
 SH
 
