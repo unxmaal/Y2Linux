@@ -17,7 +17,7 @@ import time
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.image import contexts  # noqa: E402
+from tools.image import contexts, package  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
@@ -79,7 +79,25 @@ def host_folders(linux, linux_commit, reborn, reborn_commit, cache, rustup):
             'rust': rust}
 
 
-def command(folder, target, args, named, out):
+def key_arguments(lastfm, report, label):
+    """The build argument and docker options for the owner's keys. The files are only looked at
+    from outside (their mode); BuildKit reads them, and checks their content in the key stage."""
+    given = [(name, Path(path).resolve()) for name, path in
+             (('lastfm', lastfm), ('report', report)) if path]
+    if bool(given) != bool(label):
+        raise SystemExit('keys and --keys-label go together: the label, chosen by hand, is what '
+                         'says that a key changed')
+    flags = []
+    for name, path in given:
+        if not path.is_file():
+            raise SystemExit(f'{path}: no such key file')
+        if path.stat().st_mode & 0o077:
+            raise SystemExit(f'{path} must be readable by its owner only (chmod 600)')
+        flags += ['--secret', f'id={name},src={path}']
+    return ({'KEYS_LABEL': label} if label else {}), flags
+
+
+def command(folder, target, args, named, out, tag=None):
     """The docker command for one target of the contexts under folder."""
     line = ['docker', '--context', 'rootless', 'build', '--progress=plain',
             '-f', str(folder / 'image/Dockerfile'), '--target', target]
@@ -87,6 +105,8 @@ def command(folder, target, args, named, out):
         line += ['--build-context', f'{name}={path}']
     for name, value in args.items():
         line += ['--build-arg', f'{name}={value}']
+    if tag:
+        return line + ['--load', '--tag', tag]
     line += ['--output', f'type=local,dest={out}' if out else 'type=cacheonly']
     return line
 
@@ -130,6 +150,14 @@ def parser():
     p.add_argument('--work', help='folder inside the build that holds both source trees')
     p.add_argument('--name', help='output folder name inside the build (Y2Linux/out/NAME)')
     p.add_argument('--target', help='build this one stage only')
+    p.add_argument('--public', action='store_true', help='public codec set (no aptX); with '
+                   '--package also the public package (no SSH key, no local paths)')
+    p.add_argument('--lastfm-key', type=Path, help="Last.fm app key file, mode 600")
+    p.add_argument('--report-key', type=Path, help='error report upload key file, mode 600')
+    p.add_argument('--keys-label', help='chosen by hand; change it when a key changed')
+    p.add_argument('--package', type=Path, help='also package into this new or empty folder')
+    p.add_argument('--stock', type=Path, help='unpacked stock firmware folder, for --package')
+    p.add_argument('--public-key', type=Path, help="owner's SSH public key, for --package")
     p.add_argument('--min-free-gb', type=float, default=12)
     p.add_argument('--stop-free-gb', type=float, default=8)
     return p
@@ -143,6 +171,15 @@ def main(argv=None):
         raise SystemExit(f'under {a.min_free_gb:g} GB free at {a.contexts}: not started')
     if a.out.exists() and any(a.out.iterdir()):
         raise SystemExit(f'{a.out}: not empty; old files would stay beside the new ones')
+    keys, secrets = key_arguments(a.lastfm_key, a.report_key, a.keys_label)
+    if secrets and any(part.startswith('--cache-to') for part in extra):
+        raise SystemExit('no cache export with keys: the key stage must stay on this machine')
+    if a.package:
+        if not a.stock or not a.stock.is_dir():
+            raise SystemExit('--package needs --stock, the stock firmware folder')
+        package.check_key(a.public_key, a.public)
+        if a.package.exists() and any(a.package.iterdir()):
+            raise SystemExit(f'{a.package}: not empty')
     # Each name is looked up once: a commit made while this runs must not name the build.
     linux, reborn, builder = (resolved(repo, commit) for repo, commit in (
         (a.linux, a.linux_commit), (a.reborn, a.reborn_commit), (HERE, a.builder_commit)))
@@ -154,6 +191,8 @@ def main(argv=None):
         args = arguments(a.linux, linux, a.reborn, reborn)
         args.update({key: value for key, value in (('WORK', a.work), ('NAME', a.name))
                      if value})
+        args['VARIANT'] = 'public' if a.public else 'private'
+        args.update(keys)
         named = {'proj': a.contexts / 'proj', 'reborn': a.contexts / 'reborn'}
         named.update(host_folders(a.linux, linux, a.reborn, reborn,
                                   (a.cache or a.linux / '.cache').resolve(),
@@ -162,11 +201,25 @@ def main(argv=None):
             contexts.check_folder(named[name])
     except contexts.Refused as error:
         raise SystemExit(f'refused: {error}') from None
+    def docker(target, out=None, tag=None):
+        line = command(a.contexts, target, args, named, out, tag) + secrets + extra
+        line.append(str(a.contexts / 'image'))
+        print(' '.join(line), flush=True)
+        watch(line, a.contexts, a.stop_free_gb * GIB)
+
     for target in [a.target] if a.target else ['kernel-out', 'output']:
-        out = a.out if a.target or target == 'output' else None
-        line = command(a.contexts, target, args, named, out)
-        print(' '.join(line + extra), str(a.contexts / 'image'), flush=True)
-        watch(line + extra + [str(a.contexts / 'image')], a.contexts, a.stop_free_gb * GIB)
+        docker(target, a.out if a.target or target == 'output' else None)
+    if a.package:
+        if not a.public:
+            subprocess.run(['ssh-keygen', '-lf', str(a.public_key)], check=True)
+        image = 'y2-package:' + args['GIT_COMMIT'][:12]
+        docker('package', tag=image)
+        a.package.mkdir(parents=True, exist_ok=True)
+        try:
+            watch(package.command(image, a.stock, a.package, a.public_key, a.public),
+                  a.contexts, a.stop_free_gb * GIB)
+        finally:
+            subprocess.run(['docker', '--context', 'rootless', 'rmi', image], check=False)
 
 
 if __name__ == '__main__':

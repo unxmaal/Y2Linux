@@ -1,9 +1,11 @@
 """What the image's Dockerfile must keep to, read as text, and its two rsync workarounds."""
+import ast
 import fnmatch
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -115,6 +117,198 @@ class Pins(unittest.TestCase):
         self.assertEqual(where.get('PLATFORM_TREE'), {'platform', 'rootfs'})
 
 
+def stages():
+    """name -> (its FROM's base, [(word, rest)])."""
+    out = {}
+    for word, rest in instructions():
+        if word == 'FROM':
+            parts = rest.split()
+            name = parts[-1]
+            out[name] = (parts[0], [])
+        elif out:
+            out[name][1].append((word, rest))
+    return out
+
+
+def text_of(stage):
+    return '\n'.join(f'{word} {rest}' for word, rest in stages()[stage][1])
+
+
+class Remaining(unittest.TestCase):
+    """The stages above the root: codecs, keys, image files, packaging."""
+
+    def test_the_kernel_gives_its_files_by_their_paths(self):
+        kernel = text_of('kernel')
+        for name in ('arch/arm/boot/compressed/vmlinux', 'modules.order',
+                     'include/config/kernel.release'):
+            self.assertIn(name, kernel)
+        self.assertNotIn("-exec cp {} /out/", kernel)
+
+    def test_secrets_are_mounted_in_the_key_stage_alone(self):
+        holders = [name for name in stages() if 'type=secret' in text_of(name)]
+        self.assertEqual(holders, ['keys'])
+        for secret in ('id=lastfm', 'id=report'):
+            self.assertIn(secret, text_of('keys'))
+        self.assertEqual(stages()['keys'][0], 'rootfs')
+
+    def test_a_hand_chosen_label_marks_a_new_key(self):
+        declared = [name for name in stages()
+                    if any(word == 'ARG' and 'KEYS_LABEL' in rest
+                           for word, rest in stages()[name][1])]
+        self.assertEqual(declared, ['keys'])
+        arguments = [rest for word, rest in instructions() if word == 'ARG']
+        self.assertFalse([a for a in arguments if 'api_key' in a or 'HASH' in a])
+
+    def test_what_holds_the_keys_gives_only_the_final_image(self):
+        self.assertIn('sh /usr/local/lib/keys.sh', text_of('keys'))
+        self.assertIn('rm -f $OUT/lastfm-api.json $OUT/report-upload.json',
+                      (IMAGE / 'helpers/keys.sh').read_text())
+        for name in stages():
+            for word, rest in stages()[name][1]:
+                if word == 'COPY' and '--from=keys' in rest:
+                    self.assertIn(name, ('output', 'package'))
+                    self.assertNotIn('logs', rest)
+                    if name == 'output':
+                        self.assertIn('buildroot/images/', rest)
+
+    def test_images_and_package_come_from_the_root_with_the_keys(self):
+        self.assertIn('from=keys', text_of('images'))
+        self.assertNotIn('from=rootfs', text_of('images'))
+        self.assertIn('--from=keys', text_of('package'))
+        self.assertNotIn('from=rootfs', text_of('package'))
+        output = text_of('output')
+        self.assertIn('--from=images', output)
+        self.assertIn('--from=keys', output)
+        self.assertNotIn('rootfs.ext2', '\n'.join(
+            line for line in output.splitlines() if '--from=rootfs' in line))
+
+    def test_the_packaging_image_is_small(self):
+        # It is loaded into docker's image store: not the whole Buildroot tree.
+        self.assertEqual(stages()['package'][0], 'base')
+        copied = [rest for word, rest in stages()['package'][1]
+                  if word == 'COPY' and '--from=keys' in rest]
+        self.assertTrue(copied)
+        for rest in copied:
+            self.assertNotIn('per-package', rest)
+            self.assertNotRegex(rest, r'buildroot/(build|host)/? ')
+
+    def test_the_packaging_image_holds_the_keys_only_inside_the_images(self):
+        script = (IMAGE.parents[1] / 'buildroot/board/y2/post-build-production.sh').read_text()
+        installed = set(re.findall(r'"\$target/(usr/share/[\w/-]+\.json)"', script))
+        self.assertEqual(len(installed), 2)
+        copies = [rest.split() for word, rest in stages()['package'][1]
+                  if word == 'COPY' and '$OUT/buildroot/target' in rest.split()]
+        self.assertEqual(len(copies), 1)
+        for name in installed:
+            self.assertIn('--exclude=' + name, copies[0])
+
+    def test_the_stock_firmware_is_never_given_to_buildkit(self):
+        text = (IMAGE / 'Dockerfile').read_text()
+        self.assertNotIn('from=stock', text)
+
+    def test_the_variant_leaves_the_third_party_stage_alone(self):
+        for name in ('third-party', 'br-source', 'apt', 'base'):
+            self.assertNotIn('VARIANT', text_of(name))
+        self.assertEqual(stages()['codecs'][0], 'third-party')
+        for name in ('programs', 'branch', 'rootfs'):
+            self.assertEqual(stages()[name][0], 'codecs')
+
+
+class LaterQueries(unittest.TestCase):
+    """The stages after BK4 must fail on their own unanswered git queries too."""
+
+    def fails_only_with_a_query(self, script):
+        with tempfile.TemporaryDirectory() as folder:
+            asked = Path(folder) / 'git-unknown'
+            script = 'set -eu\n' + script.replace('/tmp/git-unknown', str(asked))
+            self.assertEqual(subprocess.run(['sh', '-c', script]).returncode, 0)
+            asked.write_text('git what\n')
+            self.assertNotEqual(subprocess.run(['sh', '-c', script],
+                                               capture_output=True).returncode, 0)
+
+    def helper(self, name):
+        text = (IMAGE / 'helpers' / name).read_text()
+        self.assertLess(text.index('\nrm -f /tmp/git-unknown\n'), text.index('\nbr() {'))
+        block = re.search(r'^\[ ! -e /tmp/git-unknown \] \|\|\n.*$', text, re.M).group()
+        self.fails_only_with_a_query(block + '\ntrue')
+
+    def test_the_key_stage(self):
+        self.helper('keys.sh')
+
+    def test_the_codec_stage(self):
+        self.helper('codecs.sh')
+
+
+class KeyImports(unittest.TestCase):
+    def test_the_old_ways_key_functions_find_reborns_ffmpeg_version(self):
+        # tools/production/build.py, imported for them, reads it when it is loaded.
+        self.assertIn('FFMPEG_VERSION /tmp/reborn/', text_of('br-source'))
+        script = (IMAGE / 'helpers/keys.sh').read_text()
+        # For that one program only: make would take another source folder as a changed Reborn
+        # and build it again.
+        self.assertIn('Y2_REBORN_SOURCE=/tmp/reborn python3 /usr/local/lib/keys.py', script)
+        self.assertEqual(script.count('Y2_REBORN_SOURCE'), 1)
+
+    def test_the_key_stage_builds_none_of_our_packages_again(self):
+        script = (IMAGE / 'helpers/keys.sh').read_text()
+        block = re.search(r'^if grep .*\n(?:    .*\n)+fi$', script, re.M).group()
+        for built, code in (('busybox\nhost-fakeroot', 0), ('reborn', 1), ('y2-mtp', 1)):
+            with tempfile.TemporaryDirectory() as folder, self.subTest(built):
+                log = Path(folder) / 'log'
+                log.write_text(''.join(f'>>> {name}  Building\n' for name in built.split('\n')))
+                done = subprocess.run(['sh', '-c', f'set -eu\nlog={log}\n{block}\n'],
+                                      capture_output=True)
+                self.assertEqual(done.returncode != 0, bool(code), done.stderr)
+
+
+class PublicCodecs(unittest.TestCase):
+    def test_the_check_names_the_library_and_not_kconfigs_record_of_the_option(self):
+        script = (IMAGE / 'helpers/codecs.sh').read_text()
+        block = re.search(r'^if find .*\n(?:    .*\n)+fi$', script, re.M).group()
+        record = 'build/buildroot-config/br2/package/libfreeaptx.h'
+        library = 'per-package/bluez-alsa/target/usr/lib/libfreeaptx.so.0.2.2'
+        source = 'build/libfreeaptx-0.2.2/Makefile'
+        for names, fails in (((record,), False), ((record, library), True), ((source,), True)):
+            with tempfile.TemporaryDirectory() as folder, self.subTest(names):
+                (Path(folder) / 'per-package').mkdir()
+                for name in names:
+                    path = Path(folder) / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text('')
+                done = subprocess.run(['sh', '-c', f'set -eu\nB={folder}\n{block}\n'],
+                                      capture_output=True, text=True)
+                self.assertEqual(done.returncode != 0, fails, done.stdout)
+
+
+class Variant(unittest.TestCase):
+    """The public codec set: the defconfigs cfg.py writes."""
+
+    OFF = '# BR2_PACKAGE_Y2_CODEC_APTX is not set'
+
+    def configs(self, mode, variant):
+        with tempfile.TemporaryDirectory() as folder:
+            src, dst = Path(folder) / 'in', Path(folder) / 'out'
+            src.mkdir()
+            (src / 'Config.in').write_text('')
+            (src / 'y2_production_defconfig').write_text(
+                'BR2_arm=y\nBR2_JLEVEL=0\nBR2_PACKAGE_Y2_CODEC_EXPERIMENTS=y\n')
+            subprocess.run([sys.executable, str(IMAGE / 'helpers/cfg.py'), mode, str(src),
+                            str(dst), variant], check=True)
+            return (dst / 'y2_production_defconfig').read_text().splitlines()
+
+    def test_public_turns_aptx_off_above_the_third_party_stage(self):
+        for mode in ('codecs', 'full', 'small', 'platform', 'reborn'):
+            with self.subTest(mode):
+                self.assertIn(self.OFF, self.configs(mode, 'public'))
+                self.assertNotIn(self.OFF, self.configs(mode, 'private'))
+        self.assertNotIn(self.OFF, self.configs('third', 'public'))
+
+    def test_the_root_keeps_the_commits_job_level_in_its_configuration(self):
+        for mode, level in (('full', 'BR2_JLEVEL=0'), ('third', 'BR2_JLEVEL=3')):
+            found = [line for line in self.configs(mode, 'private') if 'JLEVEL' in line]
+            self.assertEqual(found, [level], mode)
+
+
 class Inputs(unittest.TestCase):
     def sources(self):
         out = []
@@ -129,6 +323,49 @@ class Inputs(unittest.TestCase):
         self.assertTrue(self.sources())
         for source in self.sources():
             self.assertTrue(contexts.listed(source), source)
+
+    def test_the_device_trees_get_every_header_they_name_by_path(self):
+        dts = IMAGE.parents[1] / 'kernel/dts'
+        named = sorted({name for path in dts.glob('*.dts')
+                        for name in re.findall(r'#include "/project/([^"]+)"', path.read_text())})
+        self.assertTrue(named)
+        taken = [part for word, rest in stages()['images'][1] if word == 'COPY'
+                 for part in rest.split()]
+        for name in named:
+            self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
+                            name)
+
+    def test_packaging_gets_every_module_it_imports(self):
+        root = IMAGE.parents[1]
+        seen, todo = set(), ['tools/production/package.py', 'tools/production/validate.py']
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            for node in ast.walk(ast.parse((root / name).read_text())):
+                modules = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    modules = [node.module] + [f'{node.module}.{a.name}' for a in node.names]
+                for module in modules:
+                    path = module.replace('.', '/') + '.py'
+                    if module.startswith('tools.') and (root / path).is_file():
+                        todo.append(path)
+        taken = [part for word, rest in stages()['package'][1]
+                 if word == 'COPY' and '--from=proj' in rest for part in rest.split()]
+        for name in sorted(seen):
+            self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
+                            name)
+
+    def test_packaging_gets_every_file_package_py_copies(self):
+        script = (IMAGE.parents[1] / 'tools/production/package.py').read_text()
+        named = set(re.findall(r"""'((?:docs|tools|tests|buildroot/inputs)[^'\s]*)'""", script))
+        self.assertIn('tools/build/inputs.lock.json', named)
+        taken = [part.rstrip('/') for word, rest in stages()['package'][1]
+                 if word == 'COPY' and '--from=proj' in rest for part in rest.split()]
+        for name in sorted(named):
+            self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
+                            name)
 
     def test_every_listed_project_input_is_taken(self):
         for path, stages in contexts.PROJECT:

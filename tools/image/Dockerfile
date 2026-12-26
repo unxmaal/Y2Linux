@@ -3,7 +3,9 @@
 # The Y2 system image from committed sources. tools/image/build.py makes the contexts and passes
 # every argument; nothing here asks git, and only the apt step has a network.
 #   locked-env -> linux-source -> kernel-source -> kernel
-#   base -> br-source -> third-party -> {small, platform, reborn-build} -> rootfs -> output
+#   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
+#   rootfs -> keys -> images -> output
+#   keys -> package (run afterwards by tools/image/package.py, with the stock firmware)
 # WORK holds the two source trees inside the build and NAME the output folder below Y2Linux/out.
 # Programs contain these paths: two builds compare byte for byte only with the same ones.
 ARG WORK=/work
@@ -76,8 +78,9 @@ python3 /project/tools/build/check_config.py /build/kernel/.config $config
 nice make -C /src O=/build/kernel -j$JOBS Image zImage modules
 mkdir /out /headers
 cd /build/kernel
-cp .config System.map vmlinux arch/arm/boot/Image arch/arm/boot/zImage /out/
-find . -name '*.ko' -exec cp {} /out/ \;
+tar -cf - .config System.map vmlinux arch/arm/boot/Image arch/arm/boot/zImage \
+    arch/arm/boot/compressed/vmlinux modules.order include/config/kernel.release \
+    $(find . -name '*.ko') | tar -xf - -C /out
 cp arch/arm/include/generated/uapi/asm/unistd-eabi.h /headers/
 cd /
 rm -rf /build/kernel
@@ -91,8 +94,9 @@ COPY --from=kernel /out/ /
 FROM base AS br-config
 COPY --from=proj buildroot/Config.in buildroot/configs/y2_production_defconfig /in/
 COPY helpers/cfg.py /
-RUN --network=none for m in third full small platform reborn; do python3 /cfg.py $m /in /$m || \
-    exit 1; done
+ARG VARIANT=private
+RUN --network=none for m in third codecs full small platform reborn; do \
+    python3 /cfg.py $m /in /$m $VARIANT || exit 1; done
 
 FROM base AS br-source
 ARG SOURCE_DATE_EPOCH
@@ -150,8 +154,15 @@ echo "third-party: built $(wc -l < $OUT/logs/third.built) packages"
     { echo 'THIRD-PARTY GIT QUERIES WITHOUT ANSWER:'; sort /tmp/git-unknown | uniq -c; }
 SH
 
-# The small programs post-build needs, made with the toolchain of the stage above.
-FROM third-party AS programs
+# The codec set. Third-party is the same for both; the public one is taken apart here.
+FROM third-party AS codecs
+COPY --chown=1000:1000 --from=br-config /codecs/y2_production_defconfig $PROJECT/buildroot/configs/
+COPY helpers/codecs.sh /usr/local/lib/
+ARG VARIANT=private
+RUN --network=none sh /usr/local/lib/codecs.sh $VARIANT
+
+# The small programs post-build needs, made with the toolchain of the stages above.
+FROM codecs AS programs
 COPY --chown=1000:1000 --parents --from=proj tools/development/fbtest.c \
     tools/development/abi-check.c tools/development/audio-fixtures.py \
     tools/production/usb-status.c tools/production/platform-start.c \
@@ -183,7 +194,7 @@ RUN --network=none clang --target=arm-linux-gnueabi -mcpu=cortex-a7 -marm -mfloa
 
 # Our packages, in three branches side by side. Each leaves in $OUT/carry what the root needs of
 # its packages: stamps, file lists and own files. At most 6 jobs in all: 1, 2 and 3.
-FROM third-party AS branch
+FROM codecs AS branch
 COPY helpers/branch.sh helpers/carry.py helpers/rsync_guard.sh /usr/local/lib/
 COPY --chown=1000:1000 --parents --from=proj buildroot/external.desc buildroot/external.mk $PROJECT/
 
@@ -231,7 +242,7 @@ sh /usr/local/lib/branch.sh reborn 3 reborn
 SH
 
 # The root takes the branches' install results and builds none of our packages again.
-FROM third-party AS rootfs
+FROM codecs AS rootfs
 COPY --chown=1000:1000 --parents --from=proj buildroot/external.desc buildroot/external.mk \
     buildroot/Config.in buildroot/package tools/production/application.py $PROJECT/
 COPY --chown=1000:1000 --from=br-config /full/y2_production_defconfig $PROJECT/buildroot/configs/
@@ -256,6 +267,7 @@ rm -f /tmp/git-unknown
 export Y2_GIT_COMMIT=$GIT_COMMIT Y2_GIT_TIME=$GIT_TIME Y2_GIT_DESCRIBE=$GIT_DESCRIBE
 export Y2_REBORN_COMMIT=$REBORN_COMMIT Y2_PLATFORM_TREE=$PLATFORM_TREE
 python3 /usr/local/lib/versions.py $PROJECT $REBORN $OUT/versions.json $GIT_COMMIT $REBORN_COMMIT
+echo $GIT_COMMIT > $OUT/kernel-source-commit
 export Y2_BUILD_ID=$BUILD_ID
 br() { nice make -C $BRSRC O=$OUT/buildroot BR2_EXTERNAL=$PROJECT/buildroot "$@"; }
 mkdir -p $OUT/logs
@@ -265,7 +277,8 @@ cp $OUT/buildroot/.config $OUT/config.full
 # The finalize copies need no hard links (today's rootfs has none), and across layers they fail.
 sh /usr/local/lib/rsync_guard.sh root $BRSRC/package/pkg-utils.mk
 log=$OUT/logs/rootfs.log
-br -j2 all > $log 2>&1 || { tail -n 120 $log; exit 1; }
+# BR2_JLEVEL is given here, not in the defconfig: the .config keeps the commit's own value.
+br -j2 BR2_JLEVEL=3 all > $log 2>&1 || { tail -n 120 $log; exit 1; }
 grep -h '>>> ' $log | sed 's/\x1b\[[0-9;]*m//g;s/\x1b(B//g' | awk '{print $2}' |
     sort -u > $OUT/logs/rootfs.built
 echo "rootfs: steps for:" $(cat $OUT/logs/rootfs.built)
@@ -277,13 +290,88 @@ python3 $PROJECT/tools/production/verify-ffmpeg.py --buildroot-output $OUT/build
     { echo 'ROOTFS GIT QUERIES WITHOUT ANSWER:'; sort /tmp/git-unknown | uniq -c; exit 1; }
 SH
 
+# The owner's keys, as secrets. A secret's bytes are not part of the step's cache key, so the
+# label (chosen by hand) is what says that they changed. Without a label nothing happens here.
+# With one, the root is put together again with the keys in it. This stage and those above it
+# are never exported as a cache or pushed; only the images made from them leave the build.
+FROM rootfs AS keys
+COPY --chown=1000:1000 --parents --from=proj tools/production/build.py \
+    tools/production/prepare.py tools/production/ffmpeg9.py \
+    tools/production/modernize_buildroot.py tools/production/application.py $PROJECT/
+COPY helpers/keys.py helpers/keys.sh /usr/local/lib/
+ARG KEYS_LABEL=
+RUN --network=none --mount=type=secret,id=lastfm,uid=1000,mode=0400 \
+    --mount=type=secret,id=report,uid=1000,mode=0400 sh /usr/local/lib/keys.sh
+
+# Rescue archive, device trees and boot images, in the locked environment as today.
+FROM locked-env AS images
+ARG WORK NAME KERNEL_EPOCH BUILD_USER BUILD_HOST VARIANT=private
+ENV LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1 ARCH=arm LLVM=1 CROSS_COMPILE=arm-linux-gnueabi-
+ENV Y2_ARTIFACT_DIR=/build SOURCE_DATE_EPOCH=$KERNEL_EPOCH KBUILD_BUILD_TIMESTAMP=@$KERNEL_EPOCH
+ENV KBUILD_BUILD_USER=$BUILD_USER KBUILD_BUILD_HOST=$BUILD_HOST KBUILD_BUILD_VERSION=1
+COPY --parents --from=proj tools/build/dev_initramfs.py tools/build/dtb.sh \
+    tools/build/bootimage.py tools/build/check_config.py tools/build/regulatory.py \
+    tools/build/run.py tools/validation tools/production/y2-status initramfs kernel/dts \
+    kernel/platform/clocks.h kernel/platform/mt6582-clk.h kernel/patches/manifest.json \
+    kernel/config/production.config /project/
+COPY --from=kernel /out/ /build/kernel/
+COPY --from=programs /tmp/prog/y2-* /build/
+COPY --from=observer /y2-observer /build/
+COPY helpers/images.sh /usr/local/lib/
+RUN --network=none \
+    --mount=type=bind,from=keys,source=$WORK/Y2Linux/out/$NAME/buildroot/target,target=/build/buildroot/target \
+    --mount=type=bind,from=kernel-source,source=/src,target=/src \
+    --mount=type=bind,from=dl,source=wireless-regdb,target=/project/.cache/buildroot-dl/wireless-regdb \
+    sh /usr/local/lib/images.sh $VARIANT
+
+# What packaging reads, and no more: package.py loads this into docker's image store. From the
+# Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
+# firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
+FROM base AS package
+COPY --from=keys $OUT/buildroot/.config $OUT/buildroot/
+COPY --from=keys $OUT/buildroot/images $OUT/buildroot/images
+# The key files are left out: packaging reads only etc/y2linux here, and they are in the images.
+COPY --from=keys --exclude=usr/share/reborn/lastfm-api.json \
+    --exclude=usr/share/y2linux/report-upload.json $OUT/buildroot/target $OUT/buildroot/target
+COPY --from=keys $OUT/buildroot/host/bin $OUT/buildroot/host/bin
+COPY --from=keys $OUT/buildroot/host/sbin $OUT/buildroot/host/sbin
+COPY --from=keys $OUT/buildroot/host/etc $OUT/buildroot/host/etc
+COPY --from=keys $OUT/buildroot/host/lib/libfakeroot* $OUT/buildroot/host/lib/libext2fs.so* \
+    $OUT/buildroot/host/lib/libcom_err.so* $OUT/buildroot/host/lib/libe2p.so* \
+    $OUT/buildroot/host/lib/libblkid.so* $OUT/buildroot/host/lib/libuuid.so* \
+    $OUT/buildroot/host/lib/
+COPY --from=keys $OUT/versions.json $OUT/kernel-source-commit $OUT/
+COPY --from=br-source $BRSRC/COPYING $BRSRC/
+COPY --from=dl wireless-regdb $PROJECT/.cache/buildroot-dl/wireless-regdb/
+COPY helpers/package-git /usr/local/bin/git
+COPY helpers/package-ssh-keygen /usr/local/bin/ssh-keygen
+COPY helpers/package.sh /usr/local/lib/
+COPY --chown=1000:1000 --parents --from=proj tools/production/package.py \
+    tools/production/validate.py tools/production/layout.py tools/production/owner_data.py \
+    tools/production/privacy.py tools/production/system_update.py tools/production/composition.py \
+    tools/production/boot_update.py tools/production/application.py tools/validation \
+    tools/connectivity \
+    tools/build/bootimage.py tools/build/check_config.py tools/build/dev_initramfs.py \
+    tools/build/regulatory.py tools/build/inputs.lock.json docs/INSTALL.md docs/RECOVERY-AND-UPDATES.md docs/architecture \
+    docs/knowledge/storage04-production-platform.md \
+    docs/knowledge/evidence/m5-firmware-inventory.json tests/fixtures/production \
+    buildroot/inputs.lock.json kernel/config/production.config $PROJECT/
+COPY --chown=1000:1000 --from=linux-source /src/COPYING $PROJECT/.cache/sources/linux-6.18/
+COPY --chown=1000:1000 --from=kernel /out/ $OUT/kernel/
+COPY --chown=1000:1000 --from=images /out/ $OUT/
+
+# The old output folder, file for file.
 FROM scratch AS output
 ARG WORK NAME
+COPY --link --from=images /out/ /
 COPY --link --from=kernel /out/ /kernel/
-COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/buildroot/images/rootfs.tar \
-    $WORK/Y2Linux/out/$NAME/buildroot/images/rootfs.ext2 /
+COPY --link --from=programs /tmp/prog/ /
+COPY --link --from=observer /y2-observer /
+COPY --link --from=keys $WORK/Y2Linux/out/$NAME/buildroot/images/rootfs.tar \
+    $WORK/Y2Linux/out/$NAME/buildroot/images/rootfs.ext2 /buildroot/images/
+COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/buildroot/.config /buildroot/.config
 COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/config.third $WORK/Y2Linux/out/$NAME/config.full \
-    $WORK/Y2Linux/out/$NAME/versions.json /
+    $WORK/Y2Linux/out/$NAME/versions.json $WORK/Y2Linux/out/$NAME/kernel-source-commit /
 COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/logs /logs
 COPY --link --from=small $WORK/Y2Linux/out/$NAME/carry/logs /logs
 COPY --link --from=platform $WORK/Y2Linux/out/$NAME/carry/logs /logs
