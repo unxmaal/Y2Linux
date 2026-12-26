@@ -8,7 +8,7 @@
 #   base -> rust (mounted into platform and reborn-build)
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> images -> output
-#   tests: kernel-check, quality-test, platform-test, reborn-test -> output, package
+#   tests: kernel-check, quality-test, platform-test, reborn-test, root-test -> output, package
 #   rootfs -> package (run afterwards by tools/image/package.py, with the stock firmware and the
 #   owner's keys: no stage is given a key)
 # WORK holds the two source trees inside the build and NAME the output folder below Y2Linux/out.
@@ -473,6 +473,20 @@ node --test crates/reborn-platform/src/share/tests/page.test.mjs
 echo passed > /stamp/reborn-test
 SH
 
+# The finished root: FFmpeg's components, no MediaTek radio file, libfreeaptx by variant.
+FROM base AS root-test
+COPY --parents --from=proj tools/production/verify-ffmpeg.py tools/connectivity/provision.py \
+    docs/knowledge/evidence/m5-firmware-inventory.json /project/
+COPY helpers/check_root.py /usr/local/lib/
+ARG VARIANT=private
+ARG TEST_RUN=
+RUN --network=none --mount=type=bind,from=rootfs,source=$OUT/buildroot,target=/built <<SH
+set -eu
+python3 /project/tools/production/verify-ffmpeg.py --buildroot-output /built
+python3 /usr/local/lib/check_root.py /built/images/rootfs.tar $VARIANT /project
+echo passed > /root-test
+SH
+
 # What packaging reads, and no more: package.py loads this into docker's image store. From the
 # Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
 # firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
@@ -484,6 +498,7 @@ COPY --link --from=kernel-check /kernel-check /checks/kernel-config
 COPY --link --from=quality-test /quality-test /checks/quality
 COPY --link --from=platform-test /stamp/platform-test /checks/platform
 COPY --link --from=reborn-test /stamp/reborn-test /checks/reborn
+COPY --link --from=root-test /root-test /checks/root
 COPY --from=rootfs $OUT/buildroot/.config $OUT/buildroot/
 COPY --from=rootfs $OUT/buildroot/images $OUT/buildroot/images
 COPY --from=rootfs $OUT/buildroot/target $OUT/buildroot/target
@@ -525,6 +540,7 @@ COPY --link --from=kernel-check /kernel-check /checks/kernel-config
 COPY --link --from=quality-test /quality-test /checks/quality
 COPY --link --from=platform-test /stamp/platform-test /checks/platform
 COPY --link --from=reborn-test /stamp/reborn-test /checks/reborn
+COPY --link --from=root-test /root-test /checks/root
 COPY --link --from=images /out/ /
 COPY --link --from=kernel /out/ /kernel/
 COPY --link --from=programs /tmp/prog/ /
