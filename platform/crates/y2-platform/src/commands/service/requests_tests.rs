@@ -369,7 +369,7 @@ fn ready_is_taken_only_from_the_player_that_was_started() {
     fixture
         .put("/proc/sys/kernel/random/boot_id", "one\n")
         .put("/usr/bin/reborn", "")
-        .mkdir("/run/reborn");
+        .mkdir("/run/y2/player");
     let another = me + 1;
     for (pid, ticks) in [(me, 900), (another, 800)] {
         let stat = format!("{pid} (reborn) S {} {ticks}", ["0"; 18].join(" "));
@@ -379,11 +379,11 @@ fn ready_is_taken_only_from_the_player_that_was_started() {
     }
     const RECORD: &str = "/run/y2/application-ready.json";
     assert_eq!(ask(&fixture, &op("ready")), failed("not_yet"));
-    fixture.put("/run/reborn/process.pid", &another.to_string());
+    fixture.put("/run/y2/player/process.pid", &another.to_string());
     assert_eq!(ask(&fixture, &op("ready")), failed("not_yet"));
     assert!(!fixture.exists(RECORD));
 
-    fixture.put("/run/reborn/process.pid", &me.to_string());
+    fixture.put("/run/y2/player/process.pid", &me.to_string());
     let before = fixture.root.clock().monotonic();
     assert_eq!(ask(&fixture, &op("ready")), done());
     let mut record = fixture.json(RECORD);
