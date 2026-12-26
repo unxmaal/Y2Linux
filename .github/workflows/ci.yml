@@ -61,7 +61,15 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             build-essential clang pkg-config nasm yasm python3 python3-pil zlib1g-dev dbus \
             libdbus-1-dev libsqlite3-dev libasound2-dev libdrm-dev libgbm-dev libegl-dev libgles-dev \
-            libblkid-dev libmount-dev uuid-dev
+            libblkid-dev libmount-dev uuid-dev dosfstools
+      # Tests that need a card: small, so that it fills up, and FAT, so that it ignores case.
+      - name: Test card
+        run: |
+          truncate -s 64M /tmp/card.img
+          mkfs.vfat -F 32 /tmp/card.img
+          sudo mkdir -p /mnt/test-card
+          sudo mount -o "loop,uid=$(id -u),shortname=mixed" /tmp/card.img /mnt/test-card
+          echo "REBORN_TEST_CARD=/mnt/test-card" >> "$GITHUB_ENV"
 
       # Reborn links FFmpeg, pinned in FFMPEG_VERSION (the archive's hash in Y2Linux's ffmpeg9.py). Built once
       # as shared libraries without programs, as devenv/Dockerfile does, and cached by version.
@@ -120,6 +128,9 @@ jobs:
       - name: Tests
         working-directory: Y2Reborn
         run: cargo test --workspace --no-fail-fast
+      - name: Wi-Fi Share page
+        working-directory: Y2Reborn
+        run: node --test crates/reborn-platform/src/share/tests/page.test.mjs
 
       # Keep the dependencies only: the workspace's own crates change with every pull request.
       - name: Prune build cache
@@ -160,7 +171,7 @@ jobs:
           sudo apt-get update -qq
           # No FFmpeg here; libblkid and libmount are linked by Reborn's platform crate (the contract test).
           sudo apt-get install -y -qq --no-install-recommends build-essential pkg-config python3 libdbus-1-dev \
-            libblkid-dev libmount-dev uuid-dev
+            libblkid-dev libmount-dev uuid-dev dosfstools mtools e2fsprogs
       - name: Rust toolchain
         working-directory: Y2Linux/platform
         run: rustup toolchain install   # 1.99.0 with the armv7 target, rustfmt and clippy
@@ -185,7 +196,20 @@ jobs:
       # the /data record compatibility and Reborn's contract test; prints GATE OK or GATE FAIL <stage>.
       - name: Platform gate
         working-directory: Y2Linux
-        run: tools/development/platform-gate.sh
+        env:
+          Y2_ALL_TESTS: '1'
+        run: |
+          # The power daemon's cases need a user namespace, which Ubuntu 24.04 refuses by default.
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          tools/development/platform-gate.sh
+      # Built as before, run as root: what drops root's rights does nothing without them.
+      - name: Platform tests as root
+        working-directory: Y2Linux/platform
+        env:
+          Y2_ALL_TESTS: '1'
+          Y2_ROOT_TESTS: '1'
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
+        run: cargo test --offline --locked -p y2-platform -p y2p-core
       # The gate prints only "GATE FAIL Reborn contract" when that last stage fails; this shows why.
       - name: Reborn contract test, in full
         if: failure()
