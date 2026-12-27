@@ -11466,7 +11466,7 @@
    "writes": [
     {
      "path": "/dev/<sd disk>",
-     "how": "os.open O_RDWR|O_SYNC; pwrite 512 zero bytes to sectors 1..2047 and last 64 sectors, then MBR at 0 (one type 0x83 partition from 2048, size min(sectors-2048, 0xFFFFFFFF), CHS fe ff ff), fsync, ioctl BLKRRPART 0x125F",
+     "how": "os.open O_RDWR|O_SYNC; pwrite 512 zero bytes to sectors 1..2111 (the old filesystem's head is in 2048..2111) and last 64 sectors, then MBR at 0 (one type 0x83 partition from 2048, size min(sectors-2048, 0xFFFFFFFF), CHS fe ff ff), fsync, ioctl BLKRRPART 0x125F",
      "shape": "raw"
     },
     {
@@ -11478,12 +11478,17 @@
      "path": "/run/y2/media.json",
      "how": "atomic_json when apply_change ended not 'Starting'; else via operation",
      "shape": "record"
+    },
+    {
+     "path": "/run/y2/media-lifecycle.json",
+     "how": "retry set right before mkfs.ext4 until the card is back, if it had been mounted, then as before: after a killed command the service looks at the card once the tool is gone; a half-made filesystem has no superblock and is refused",
+     "shape": "record"
     }
    ],
    "locks": [
     {
      "path": "/run/y2/media.lock",
-     "mode": "EX|NB in apply_change, released, then EX|NB again in operation('mount')",
+     "mode": "EX|NB until the card is mounted again; the tools inherit it, so it lasts until a killed one is gone too",
      "on_busy": "exception -> main.py error JSON"
     }
    ],
@@ -11503,6 +11508,10 @@
     {
      "what": "release_sd explicit",
      "seconds": 2
+    },
+    {
+     "what": "end of a killed tool, only after one was killed",
+     "seconds": 30
     }
    ],
    "subprocesses": [
@@ -11539,7 +11548,8 @@
    "env": [],
    "notes": [
     "MIN_CARD_SECTORS 16384; never automatic; explicit release_sd may drop the MTP view while a host is attached",
-    "Reborn does not call format"
+    "Reborn does not call format",
+    "A tool that writes to the card prints into a file without a name in /run/y2 (tmpfs), not into a pipe: when this command is killed the tool works on to its end. The file holds at most the output limit (1 MiB) and 4 KiB (RLIMIT_FSIZE with SIGXFSZ ignored; block devices are not limited by it)"
    ]
   },
   {
@@ -11610,12 +11620,17 @@
      "path": "/run/y2/media.json",
      "how": "atomic_json",
      "shape": "record"
+    },
+    {
+     "path": "/run/y2/media-lifecycle.json",
+     "how": "retry set from before the unmount until the card is back, if it had been mounted, then as before",
+     "shape": "record"
     }
    ],
    "locks": [
     {
      "path": "/run/y2/media.lock",
-     "mode": "EX|NB twice (change, then mount)",
+     "mode": "EX|NB until the card is mounted again; the tools inherit it, so it lasts until a killed one is gone too",
      "on_busy": "exception"
     }
    ],
@@ -11631,6 +11646,10 @@
     {
      "what": "umount",
      "seconds": 10
+    },
+    {
+     "what": "end of a killed tool, only after one was killed",
+     "seconds": 30
     }
    ],
    "subprocesses": [
@@ -11658,7 +11677,8 @@
    "f_numbers": [],
    "env": [],
    "notes": [
-    "disk-level checks (cid present, sectors >= 16384) still apply"
+    "disk-level checks (cid present, sectors >= 16384) still apply",
+    "A tool that writes to the card prints into a file without a name in /run/y2 (tmpfs), not into a pipe: when this command is killed the tool works on to its end. The file holds at most the output limit (1 MiB) and 4 KiB (RLIMIT_FSIZE with SIGXFSZ ignored; block devices are not limited by it)"
    ]
   },
   {
@@ -11851,7 +11871,7 @@
     ],
     "important_fields": {
      "failure": "only when state != Ready: 'errors_left' if Degraded and read_only truthy, else reason or 'repair_failed' (cli.py:376-377). Reborn sd_repair_error matches substrings: charger_or_battery, usb, unmount_busy/busy, not_marked, card_changed, not_repairable, timed_out/timeout, in_progress, errors_left (client.rs:388-414)",
-     "reason": "card_not_marked_for_repair | repair_needs_charger_or_battery | ambiguous_or_foreign_mount | usb_release_failed | unmount_busy | card_changed | filesystem_not_repairable | repair_timed_out | repairer_still_in_progress (killed, not ended: the card stays out) | media_operation_in_progress | mount reasons",
+     "reason": "card_not_marked_for_repair | repair_needs_charger_or_battery | ambiguous_or_foreign_mount | usb_release_failed | unmount_busy | card_changed | filesystem_not_repairable | repair_timed_out | repairer_still_in_progress (killed, not ended: the service brings the card back once it is gone) | media_operation_in_progress | mount reasons",
      "repair": "{ok, reason, changed:{files_shortened, entries_removed, shared_chains, clusters_freed, shapes:{shapes[<=12], path_lines}}, backup:{saved, bytes?, file?, reason?}, elapsed_ms}; Reborn reads repair.changed.{files_shortened,entries_removed,shared_chains}, repair.backup.saved, state=='Ready' (client.rs:365-386)"
     },
     "failure_shapes": [
@@ -11891,7 +11911,7 @@
     },
     {
      "path": "/run/y2/media-lifecycle.json",
-     "how": "retry set during that wait, then as before",
+     "how": "retry set from before the unmount until the card is back, if it had been mounted, then as before: after a killed command the service brings the card back once the repairer is gone",
      "shape": "record"
     }
    ],
@@ -11973,7 +11993,8 @@
    "env": [],
    "notes": [
     "repair exit status other than timeout does not stop the flow: the card is admitted again and the admission decides Ready/Degraded",
-    "REPAIR_MINIMUM_PERCENT 30"
+    "REPAIR_MINIMUM_PERCENT 30",
+    "A tool that writes to the card prints into a file without a name in /run/y2 (tmpfs), not into a pipe: when this command is killed the tool works on to its end. The file holds at most the output limit (1 MiB) and 4 KiB (RLIMIT_FSIZE with SIGXFSZ ignored; block devices are not limited by it)"
    ]
   },
   {
@@ -12276,7 +12297,7 @@
    "locks": [
     {
      "path": "/run/y2/internal-media.lock",
-     "mode": "flock EX|NB",
+     "mode": "flock EX|NB; e2fsck inherits it, so it lasts until a killed one is gone too",
      "on_busy": "exception -> main.py error JSON"
     }
    ],
@@ -12335,7 +12356,8 @@
    "env": [],
    "notes": [
     "already mounted from the same source -> Ready record without source_instance; foreign -> Failed",
-    "called from S02y2-media at boot"
+    "called from S02y2-media at boot",
+    "e2fsck prints into a file without a name in /run/y2 (tmpfs), not into a pipe: when this command is killed the tool works on to its end. The file holds at most the output limit (1 MiB) and 4 KiB (RLIMIT_FSIZE with SIGXFSZ ignored; block devices are not limited by it)"
    ]
   },
   {
@@ -12521,7 +12543,7 @@
    "locks": [
     {
      "path": "/run/y2/internal-media.lock",
-     "mode": "EX|NB for the format step, released, then again in mount()",
+     "mode": "EX|NB for the format step, released, then again in mount(); there e2fsck inherits it",
      "on_busy": "exception"
     }
    ],
@@ -12571,7 +12593,8 @@
    "env": [],
    "notes": [
     "migration reserve 64 MiB on target; raises migration_does_not_fit / migration_target_differs:<path> / migration_hash_mismatch:<path> / migration_refuses_symlink:<rel>",
-    "re-running on a valid Y2Media resumes migration"
+    "re-running on a valid Y2Media resumes migration",
+    "e2fsck prints into a file without a name in /run/y2 (tmpfs), not into a pipe: when this command is killed the tool works on to its end. The file holds at most the output limit (1 MiB) and 4 KiB (RLIMIT_FSIZE with SIGXFSZ ignored; block devices are not limited by it)"
    ]
   },
   {
@@ -12697,7 +12720,7 @@
    "locks": [
     {
      "path": "/run/y2/internal-media.lock",
-     "mode": "EX|NB for the whole setup",
+     "mode": "EX|NB for the whole setup; e2fsck inherits it, so it lasts until a killed one is gone too",
      "on_busy": "exception -> main.py error JSON"
     }
    ],
@@ -12807,7 +12830,8 @@
     "automatic never starts while update state in Queued|PendingHealth|RollbackPending",
     "leftover rules: LEFTOVER_DIRS/FILES/TREES and '._*' are not kept",
     "phases resume after power loss from the Y2DATA record; record must match device/start/size",
-    "confirmed case 3 erases what was too much to keep"
+    "confirmed case 3 erases what was too much to keep",
+    "e2fsck prints into a file without a name in /run/y2 (tmpfs), not into a pipe: when this command is killed the tool works on to its end. The file holds at most the output limit (1 MiB) and 4 KiB (RLIMIT_FSIZE with SIGXFSZ ignored; block devices are not limited by it)"
    ]
   },
   {

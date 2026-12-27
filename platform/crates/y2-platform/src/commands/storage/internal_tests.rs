@@ -17,6 +17,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, UNIX_EPOCH},
 };
+use y2p_core::command::{Runner, Written};
 
 /// A digest under which every copy reads back wrong.
 fn mismatching(path: &Path) -> Result<String, Failure> {
@@ -1147,6 +1148,53 @@ fn internal_storage_stays_unmounted_while_errors_are_left() {
         assert_eq!(player.mount()["reason"], "filesystem_check_failed");
         assert!(!player.ran("mount"), "e2fsck exit {status}");
     }
+}
+
+/// `e2fsck` is killed at its limit and lives on with what it was given.
+struct LivesOn {
+    before: Root,
+    held: Mutex<Option<std::os::fd::OwnedFd>>,
+}
+
+impl Runner for LivesOn {
+    fn run(&self, argv: &[&str], timeout: f64, limit: usize, failure_output: bool) -> Outcome {
+        let runner = self.before.runner();
+        runner.run(argv, timeout, limit, failure_output)
+    }
+
+    fn run_writer(
+        &self,
+        _argv: &[&str],
+        _timeout: f64,
+        _limit: usize,
+        hold: std::os::fd::BorrowedFd<'_>,
+    ) -> Written {
+        *self.held.lock().unwrap() = Some(hold.try_clone_to_owned().unwrap());
+        Written {
+            outcome: answer(false, Some("command_timeout"), None),
+            exit: None,
+            living: None,
+        }
+    }
+}
+
+#[test]
+fn internal_storage_is_not_mounted_under_a_check_that_lives_on() {
+    let mut player = Player::new();
+    player.provisioned();
+    let before = player.fixture.root.clone();
+    let lives = Arc::new(LivesOn {
+        before: before.clone(),
+        held: Mutex::default(),
+    });
+    player.fixture.root = before.clone().with_runner(lives.clone());
+    assert_eq!(player.mount()["reason"], "filesystem_check_failed");
+    assert!(lives.held.lock().unwrap().is_some());
+    player.fixture.root = before;
+    assert!(mount(&player.fixture.root).is_err());
+    assert!(!player.ran("mount"));
+    *lives.held.lock().unwrap() = None;
+    assert_eq!(player.mount()["state"], "Ready");
 }
 
 /// The copy's temporary name is `NAME.part`: the owner may have a file of that name, listed first.

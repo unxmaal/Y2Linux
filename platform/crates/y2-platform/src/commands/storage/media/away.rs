@@ -32,12 +32,20 @@ impl<'a> Away<'a> {
         }
     }
 
-    /// From here on the service brings the card back when the command is killed. Not while a
-    /// program that outlives the command writes to the card.
+    /// From here on the service brings the card back when the command is killed: it gets the media
+    /// lock once nobody works on the card.
     pub(super) fn ask(&mut self) -> Result<(), Failure> {
         if self.before.is_none() {
             self.before = Some(lifecycle(self.root));
             ask_for_admission(self.root)?;
+        }
+        Ok(())
+    }
+
+    /// `ask`, but a card that was not in the player stays out.
+    pub(super) fn ask_if_mounted(&mut self) -> Result<(), Failure> {
+        if self.mounted {
+            self.ask()?;
         }
         Ok(())
     }
@@ -50,27 +58,17 @@ impl<'a> Away<'a> {
     }
 
     /// After a change: keep the card away for as long as the player may not look.
-    pub(super) fn wait(&mut self, tell: &mut dyn FnMut(&str)) -> Result<(), Failure> {
+    pub(super) fn wait(&self, tell: &mut dyn FnMut(&str)) {
         let clock = self.root.clock();
         let away = Duration::from_secs_f64((clock.monotonic() - self.since).max(0.0));
         let rest = AWAY.saturating_sub(away);
         if self.mounted && !rest.is_zero() {
-            self.ask()?;
             tell(&format!(
                 "The card comes back in {} s, so that the player looks at it anew. Leave it in.",
                 rest.as_secs_f64().ceil()
             ));
             clock.sleep(rest);
         }
-        Ok(())
-    }
-
-    /// Leave the card to the service, which gets the media lock once nobody works on it.
-    pub(super) fn leave(mut self) -> Result<(), Failure> {
-        if self.mounted {
-            self.ask()?;
-        }
-        Ok(())
     }
 
     /// Admit the card after the work (`state` is `Starting`), or as it was before when that failed.
@@ -83,6 +81,11 @@ impl<'a> Away<'a> {
         } else if self.mounted && mounts_at(self.root, SD).is_empty() && mount().is_err() {
             return Ok(()); // the failure of the work is the answer
         }
+        self.restore()
+    }
+
+    /// The card stays as it is: nothing is left to do for the service.
+    pub(super) fn restore(&self) -> Result<(), Failure> {
         match &self.before {
             Some(before) => atomic_json(&self.root.path(LIFECYCLE), before, false),
             None => Ok(()),
