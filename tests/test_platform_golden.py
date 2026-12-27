@@ -66,7 +66,7 @@ class Counted(unittest.TestCase):
         for name in ('a', 'b', 'c'):
             (goldens/'group').mkdir(exist_ok=True)
             (goldens/'group'/f'{name}.json').write_text('{"n": 1}')
-        for target, value in (('GOLDENS', goldens), ('COMPARED', set())):
+        for target, value in (('GOLDENS', goldens), ('REPOSITORY', goldens), ('COMPARED', set())):
             patch = mock.patch.object(platform_golden, target, value)
             patch.start()
             self.addCleanup(patch.stop)

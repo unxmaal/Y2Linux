@@ -411,12 +411,14 @@ SH
 # Y2_ALL_TESTS and Y2_ROOT_TESTS make a test that lacks something fail instead of passing without
 # a word. Left out, by name, for what no step has:
 #   the_real_stock_system_image: the stock firmware
-#   test_daemon_and_clients_match_the_golden: a user namespace (unshare -r)
+#   test_daemon_and_clients_match_the_golden: a user namespace (unshare -r); its golden is
+#     power/power-conversation
 #   the real-time priority in the_started_program_is_991_without_capabilities; the rest of it runs
 FROM test-base AS platform-test
 # The crates' tests read files all over the repository, and two of Reborn's.
 # Of tests only what the recorded cases are: a change of any other test does not run all this again.
 COPY --chown=1000:1000 --parents --from=proj platform tests/platform_golden.py \
+    tests/platform_recorded.py \
     tests/platform_goldens tests/platform_cases tests/test_platform_differential.py \
     tests/test_platform_argparse.py tests/test_platform_devices.py \
     tests/test_platform_observation.py tests/test_platform_power_rpc.py \
@@ -446,12 +448,11 @@ user cargo build --offline --locked -j6
 cd $PROJECT
 # Six processors: the harness runs a case on each one it may use.
 export Y2_PLATFORM_RUST=$PROJECT/platform/target/debug/y2-platform PYTHONPATH=.:tests
-user taskset -c 0-5 python3 -m unittest -v tests.test_platform_differential \
-    tests.test_platform_argparse tests.test_platform_devices tests.test_platform_observation \
-    tests.test_platform_power_rpc tests.test_platform_reports tests.test_platform_suspend \
-    >/tmp/cases.log 2>&1 ||
-    { cat /tmp/cases.log; exit 1; }
-tail -n 4 /tmp/cases.log
+# It fails when a golden on disk was not compared with a run.
+user taskset -c 0-5 python3 tests/platform_recorded.py --without power/power-conversation \
+    >/tmp/cases.log 2>&1 || { cat /tmp/cases.log; exit 1; }
+grep -E '^(Ran|OK)' /tmp/cases.log
+grep 'recorded cases compared' /tmp/cases.log
 if grep -E '\.\.\. skipped' /tmp/cases.log | grep -v 'no user namespace'; then
     echo 'recorded cases that did not run, not left out by name'; exit 1
 fi

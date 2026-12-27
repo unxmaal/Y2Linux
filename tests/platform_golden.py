@@ -259,6 +259,7 @@ def check(testcase, group, name, result):
         return
     testcase.assertIsNotNone(golden, 'no golden %s: record it with %s=1 and review it'
                              % (golden_path(group, name).relative_to(REPOSITORY), RECORD_ENV))
+    COMPARED.add(f'{group}/{name}')
     testcase.assertEqual(differences(golden, json.loads(encode(result))), [])
 
 
@@ -294,6 +295,20 @@ def check_all(testcase, jobs, workers=None):
             if isinstance(result, Exception):
                 raise result
             check(testcase, group, name, result)
+
+
+COMPARED = set()  # "group/case" of every golden `check` held against a run
+
+
+def counted(without=()):
+    """(what to say, what is wrong) about the goldens on disk that were compared; `without`: left out by name."""
+    disk = {f'{path.parent.name}/{path.stem}' for path in GOLDENS.glob('*/*.json')}
+    without = set(without)
+    wrong = [f'{case}: not compared' for case in sorted(disk - COMPARED - without)]
+    wrong += [f'{case}: left out, but it ran' for case in sorted(without & COMPARED)]
+    wrong += [f'{case}: left out, but there is no such golden' for case in sorted(without - disk)]
+    said = f'{len(disk & COMPARED)} of {len(disk)} recorded cases compared'
+    return said + (', left out by name: ' + ', '.join(sorted(without)) if without else ''), wrong
 
 
 def prune(names):
