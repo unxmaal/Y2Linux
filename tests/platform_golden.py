@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import traceback
@@ -121,18 +122,21 @@ def normalise_text(text, root, volatile, patterns):
 def snapshot(root, volatile, patterns):
     """Every path under `root` with its type, mode and normalised content."""
     tree = {}
+    # Plain strings: pathlib took half of the suite's time here.
+    top = len(str(root))
     for directory, names, files in os.walk(root):
         for name in sorted(names + files):
-            path = Path(directory) / name
-            relative = '/' + str(path.relative_to(root))
-            info = path.lstat()
+            path = os.path.join(directory, name)
+            relative = path[top:]
+            info = os.lstat(path)
             mode = oct(info.st_mode & 0o7777)
-            if path.is_symlink():
+            if stat.S_ISLNK(info.st_mode):
                 tree[relative] = {'type': 'symlink', 'target': replace_paths(os.readlink(path), root)}
-            elif path.is_dir():
+            elif stat.S_ISDIR(info.st_mode):
                 tree[relative] = {'type': 'dir', 'mode': mode}
-            elif path.is_file():
-                data = path.read_bytes()
+            elif stat.S_ISREG(info.st_mode):
+                with open(path, 'rb') as file:
+                    data = file.read()
                 try:
                     content = normalise_text(data.decode('utf-8'), root, volatile, patterns)
                 except UnicodeDecodeError:
