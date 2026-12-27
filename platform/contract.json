@@ -521,7 +521,8 @@
      "health-ack",
      "auto-check",
      "probe-recovery",
-     "recovery-status"
+     "recovery-status",
+     "source"
     ],
     "default": null,
     "required": true,
@@ -557,6 +558,16 @@
     "required": false,
     "nargs": null,
     "help": "stage only: download only the release with this sequence (the approved one)"
+   },
+   {
+    "name": "--source",
+    "positional": false,
+    "type": "str",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "nargs": null,
+    "help": "source only: where updates come from (an id of update status's sources)"
    }
   ],
   "time-bootstrap": [],

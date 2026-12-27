@@ -796,6 +796,25 @@ impl Staging<'_> {
     }
 }
 
+/// The lock of a check or download, held while the file is open. A second one while one runs (the daily
+/// automatic check meeting the owner's) is refused before anything is written: the running one keeps
+/// its download.json.
+pub(super) fn stage_lock(directory: &Path) -> Result<File> {
+    let lock = directory.join(".stage.lock");
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&lock)
+        .map_err(|e| Raise::os(e, &lock))?;
+    if let Ok(false) = lock::try_fd(file.as_fd(), lock::Kind::Exclusive) {
+        return Err(Raise::value(IN_PROGRESS));
+    }
+    Ok(file)
+}
+
 /// Check the signed manifest, and unless `check_only` download the payloads and queue
 /// the package with the core; with `approved`, only the release of that sequence.
 pub(super) fn stage(
@@ -822,20 +841,7 @@ pub(super) fn stage(
     }
     let directory = root.path("/data/updates");
     private_directory(&directory)?;
-    let lock = directory.join(".stage.lock");
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&lock)
-        .map_err(|e| Raise::os(e, &lock))?;
-    // A second check or download while one runs (the daily automatic check meeting the owner's) is
-    // refused before anything is written: the running one keeps its download.json.
-    if let Ok(false) = lock::try_fd(file.as_fd(), lock::Kind::Exclusive) {
-        return Err(Raise::value(IN_PROGRESS));
-    }
+    let file = stage_lock(&directory)?;
     let token = io.token(root)?;
     let terminate = Terminate::save();
     CANCELLED.store(false, Ordering::SeqCst);

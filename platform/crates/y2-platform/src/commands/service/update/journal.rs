@@ -1,7 +1,9 @@
 //! The records an update reads besides its payloads: the native core's journal and answers
 //! (`status`, `core`) and download.json as the Software Update page sees it.
 // SPDX-License-Identifier: GPL-2.0-only
-use super::{channel, command, fs, sorted, string, truthy, Map, Path, Raise, Result, Root, Value};
+use super::{
+    channel, command, fs, sorted, sources, string, truthy, Map, Path, Raise, Result, Root, Value,
+};
 use super::{load_last_check, read_download};
 use serde::Deserialize;
 pub use y2p_contract::update::{CoreJournal, Download, Records, Status};
@@ -70,6 +72,7 @@ pub fn status(root: &Root) -> Status {
             download: download_record(root),
             last_check: load_last_check(root),
             channel: channel(root).name,
+            sources: sources(root),
             full_system: true,
             physical_qualification: false,
         }),
