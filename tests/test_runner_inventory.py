@@ -2,9 +2,12 @@
 from pathlib import Path
 import importlib.util
 import re
+import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT/'tools/production/tests.sh'
 RETIRED = {
     'test_artifacts': 'checks the D08 build of tools/build/build.sh, not a production build',
     'test_evdev': 'M2 observer, not in the production image; its fixture no longer compiles',
@@ -45,6 +48,40 @@ class RunnerInventory(unittest.TestCase):
 
     def test_a_comment_runs_nothing(self):
         self.assertEqual(named('python3 -m unittest tests.test_a -v\n  # tests.test_b is off for now\n'), {'test_a'})
+
+
+class EveryGroupRuns(unittest.TestCase):
+    """tests.sh with stand-ins for its programs; `fails` is a shell pattern of their arguments."""
+
+    def run_script(self, fails):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'bin').mkdir()
+            for name in ('python3', 'qemu-arm', 'make'):
+                program = root / 'bin' / name
+                program.write_text(f'#!/bin/sh\necho "{name} $*" >>{root}/calls\n'
+                                   f'case "{name} $*" in {fails}) exit 3 ;; esac\n')
+                program.chmod(0o755)
+            text = SCRIPT.read_text().replace('/project', temporary).replace('/build', temporary)
+            result = subprocess.run(['sh', '-c', text], capture_output=True, text=True,
+                                    env={'PATH': f'{root}/bin:/usr/bin:/bin'})
+            calls = (root / 'calls').read_text().splitlines()
+        return result, [call for call in calls if ' -m unittest ' in call], calls
+
+    def test_a_failed_group_hides_no_other(self):
+        whole, groups, everything = self.run_script('nothing')
+        self.assertEqual(whole.returncode, 0, whole.stderr)
+        self.assertGreater(len(groups), 5)
+        first = groups[0].split()[3]
+        result, ran, calls = self.run_script(f'*{first}*')
+        self.assertEqual((result.returncode, ran, calls), (1, groups, everything))
+        self.assertEqual(result.stdout.splitlines()[-1], f'FAILED: the group of {first}')
+
+    def test_a_failed_program_of_the_image_fails_the_run(self):
+        self.assertNotEqual(self.run_script('*y2-abi-check*')[0].returncode, 0)
+        result = self.run_script('*y2-abi-check*|*test_hardware_ceiling*')[0]
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('the group of tests.test_hardware_ceiling', result.stdout)
 
 
 if __name__ == '__main__':
