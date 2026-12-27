@@ -223,7 +223,7 @@ class Main(unittest.TestCase):
         def failing(line, *_, **__):
             target = line[line.index('--target') + 1]
             ended.append(target)
-            if target == 'output':
+            if target.startswith('output'):
                 raise SystemExit(1)
         with mock.patch.object(build, 'watch', failing), \
                 mock.patch.object(build, 'packaged') as packaged, \
@@ -231,7 +231,7 @@ class Main(unittest.TestCase):
             self.run_main('--package', str(self.root / 'package'), '--stock',
                           str(self.root / 'stock'), '--public-key', str(self.root / 'owner.pub'),
                           watching=False)
-        self.assertEqual(ended, TARGETS)
+        self.assertEqual(ended, [*TARGETS[:-1], 'output-and-package'])
         packaged.assert_not_called()
 
     def test_a_filled_output_folder_is_refused(self):

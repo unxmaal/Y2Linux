@@ -51,6 +51,14 @@ class Stamps(unittest.TestCase):
                     self.assertRegex(text_of(target), re.escape(
                         f'--from={stage} {path} /checks/{name}') + r'(\n|$)')
 
+    def test_with_a_package_its_stage_is_made_beside_the_checks(self):
+        # Its copies took a minute after everything else. What is written stays output's: the one file
+        # copied on top is a stamp output has from the same check.
+        base, words = stages()['output-and-package']
+        self.assertEqual(base, 'output')
+        self.assertEqual(words, [('COPY', '--link --from=package /checks/root /checks/root')])
+        self.assertNotIn('package', needs('output'))
+
     def test_every_check_stage_is_one_of_them(self):
         found = {name for name in stages() if name.endswith(('-check', '-test'))}
         self.assertEqual(found, set(STAMPS))
