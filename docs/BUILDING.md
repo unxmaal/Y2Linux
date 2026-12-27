@@ -115,8 +115,15 @@ The result is `out/y2-build/BOOTIMG.img` (kernel and rescue initramfs) and
 ### The build in containers (BuildKit)
 
 `tools/image/build.py` builds the same image from two commits with BuildKit, runs the checks and can
-package (`--help` lists the options). It needs a rootless docker under the context name `rootless`,
-and the folders `tools/build/prepare.py` fills. It makes four docker calls: the quality limits, before
+package (`--help` lists the options). It needs a rootless docker under the context name `rootless`, and
+the locked archives and the archives of all packages in `.cache`. In a clean checkout this gets them
+(about 5 minutes; it compiles nothing, and needs `make`, `gcc` and `wget` on the host):
+
+```sh
+python3 tools/image/fetch.py
+```
+
+The build makes four docker calls: the quality limits, before
 anything is compiled; the kernel; the short checks and the FFmpeg the tests use; then everything
 else, with the platform's and Reborn's checks beside it. The first check that fails ends the build and is named in its last line;
 then no output exists. An older output or package folder is refused and left as it is.
@@ -243,7 +250,9 @@ A release holds no MediaTek file, no libfreeaptx and no Last.fm or report-upload
 start while one of the key variables is set, and ends when one of these is in the root, naming its path.
 
 `build` can also take what the BuildKit build made, instead of building in `out/build`. Both runs of
-`tools/image/build.py` and `release.py` are of the same two commits, and neither has a key:
+`tools/image/build.py` and `release.py` are of the same two commits, and neither has a key. `.cache` is
+filled by `tools/image/fetch.py`. `$CTX`, `$IMAGE`, `$PACKAGE` and `$LEGAL` are four new folders outside
+both checkouts (about 1.5 GB together), `$STOCK` is the folder of step 3:
 
 ```sh
 python3 tools/image/build.py --linux . --reborn ../Y2Reborn --public --fresh-tests --contexts "$CTX" --out "$IMAGE" \
