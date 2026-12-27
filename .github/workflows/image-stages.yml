@@ -1,0 +1,69 @@
+# The image build's own checks (tools/image/Dockerfile), once a week from public downloads alone: do they still
+# build on a machine that has none of the build server's folders? ci.yml checks every change; this does not
+# replace it. No kernel and no Buildroot are built, no layer is shared and no result is kept.
+#
+# Every download is checked against a hash of this repository: the Rust archives by build.py, FFmpeg by
+# ffmpeg9.py, the fonts by test-fonts.py, and all of them again inside the build. Images are pinned by digest,
+# Ubuntu's packages by the day of the snapshot.
+name: Image stages
+
+on:
+  schedule:
+    - cron: '41 5 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  platform:
+    name: Code quality and Y2Linux platform (image build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: Y2Linux
+          # build.py describes the commit by the last tag.
+          fetch-depth: 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ format('{0}/Y2Reborn', github.repository_owner) }}
+          ref: main
+          path: Y2Reborn
+      - name: quality-test
+        run: |
+          python3 Y2Linux/tools/image/build.py --linux Y2Linux --reborn Y2Reborn --target quality-test \
+            --docker-context default --contexts "$RUNNER_TEMP/contexts" --out "$RUNNER_TEMP/out" \
+            --cache "$RUNNER_TEMP/cache" --min-free-gb 6 --stop-free-gb 2
+      - name: platform-test
+        run: |
+          python3 Y2Linux/tools/image/build.py --linux Y2Linux --reborn Y2Reborn --target platform-test \
+            --docker-context default --contexts "$RUNNER_TEMP/contexts" --out "$RUNNER_TEMP/out" \
+            --cache "$RUNNER_TEMP/cache" --min-free-gb 6 --stop-free-gb 2
+
+  reborn:
+    name: Y2Reborn (image build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: Y2Linux
+          # build.py describes the commit by the last tag.
+          fetch-depth: 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ format('{0}/Y2Reborn', github.repository_owner) }}
+          ref: main
+          path: Y2Reborn
+      # Laid out as in buildroot-dl, which the stage reads.
+      - name: Downloads
+        run: |
+          python3 Y2Linux/tools/development/test-fonts.py "$RUNNER_TEMP/cache/buildroot-dl/y2-font-noto-all"
+          Y2_REBORN_SOURCE=$PWD/Y2Reborn PYTHONPATH=Y2Linux python3 -c 'import pathlib, sys; from tools.production import ffmpeg9; ffmpeg9.ensure_archive(pathlib.Path(sys.argv[1]))' "$RUNNER_TEMP/cache/buildroot-dl"
+      - name: reborn-test
+        run: |
+          python3 Y2Linux/tools/image/build.py --linux Y2Linux --reborn Y2Reborn --target reborn-test \
+            --docker-context default --contexts "$RUNNER_TEMP/contexts" --out "$RUNNER_TEMP/out" \
+            --cache "$RUNNER_TEMP/cache" --min-free-gb 6 --stop-free-gb 2

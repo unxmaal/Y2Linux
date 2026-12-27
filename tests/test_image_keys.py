@@ -362,8 +362,23 @@ class Main(Folder):
         return said.getvalue()
 
     def packaged(self, environ):
-        return self.main(environ, '--package', str(self.export), '--stock', str(self.stock),
-                         '--public')
+        owner = self.folder / 'owner.pub'
+        owner.write_text('ssh-ed25519 AAAA made-up\n')
+        run = subprocess.run
+        with mock.patch.object(subprocess, 'run', lambda line, *a, **k:
+                               None if line[0] == 'ssh-keygen' else run(line, *a, **k)):
+            return self.main(environ, '--package', str(self.export), '--stock', str(self.stock),
+                             '--public-key', str(owner))
+
+    def test_a_public_package_with_a_key_starts_nothing(self):
+        for name in VALUES:
+            given = VALUES if 'LASTFM' in name else {name: VALUES[name]}
+            with self.subTest(name), self.assertRaisesRegex(SystemExit, name) as refused:
+                self.main(given, '--package', str(self.export), '--stock', str(self.stock), '--public')
+            no_values(self, str(refused.exception))
+        self.assertEqual(self.lines, [])
+        self.main({}, '--package', str(self.export), '--stock', str(self.stock), '--public')
+        self.assertEqual(json.loads(self.inputs[self.run_line()]), {})
 
     def run_line(self):
         found = [i for i, line in enumerate(self.lines) if line[3] == 'run']
