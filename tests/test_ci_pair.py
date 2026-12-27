@@ -1,6 +1,7 @@
 """The CI step that finds the other half of a pair (.github/workflows/ci.yml), run with a made-up gh."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -15,6 +16,7 @@ def steps():
     return [textwrap.dedent(part.split('        run: |\n', 1)[1].split('      - uses:', 1)[0]) for part in parts]
 
 
+@unittest.skipUnless(shutil.which('bash'), 'needs bash, as the CI has')
 class CiPair(unittest.TestCase):
     def ref(self, text, own='true', answer='92', fails=0):
         with tempfile.TemporaryDirectory() as folder:

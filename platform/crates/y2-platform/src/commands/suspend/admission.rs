@@ -300,6 +300,54 @@ impl SuspendStats {
     }
 }
 
+/// The platform entry's own counters (the SPM driver's state): what an attempt changed in them.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SpmEntries {
+    entries: Option<u64>,
+    resumes: Option<u64>,
+    aborts: Option<u64>,
+    restore_failures: Option<u64>,
+}
+
+impl SpmEntries {
+    pub fn read(root: &Root) -> SpmEntries {
+        SpmEntries::of(&spm_state(root))
+    }
+
+    fn of(spm: &Map<String, Value>) -> SpmEntries {
+        let count = |name: &str| field(spm, name).and_then(|value| value.parse().ok());
+        SpmEntries {
+            entries: count("entries"),
+            resumes: count("resumes"),
+            aborts: count("aborts"),
+            restore_failures: count("suspend_restore_failures"),
+        }
+    }
+
+    /// True when the attempt between `self` (read before the write) and now ended in the platform
+    /// entry with the write's own error: the player never slept and the driver put everything back.
+    ///
+    /// F87 (Y2Linux #197, Y2Reborn #326): the entry answered -ERANGE before the PCM started, and the
+    /// guard then refused every sleep until the next update (27.5 h awake). Exactly one entry and
+    /// one abort more, no resume, no failed restore and a driver that still trusts itself
+    /// (`broken`: -EIO, -ETIMEDOUT and every unproven return set it).
+    pub fn refused_since(&self, root: &Root, errno: i32) -> bool {
+        let spm = spm_state(root);
+        let now = SpmEntries::of(&spm);
+        let one_more = |before: Option<u64>, now: Option<u64>| {
+            before.is_some_and(|before| now == Some(before + 1))
+        };
+        one_more(self.entries, now.entries)
+            && one_more(self.aborts, now.aborts)
+            && self.resumes.is_some()
+            && self.resumes == now.resumes
+            && self.restore_failures.is_some()
+            && self.restore_failures == now.restore_failures
+            && field(&spm, "broken") == Some("0")
+            && field(&spm, "result").and_then(|value| value.parse().ok()) == Some(-errno)
+    }
+}
+
 /// `product-sleep-retry.json`: no product sleep on this boot before `not_before_ns` (CLOCK_BOOTTIME).
 #[derive(Serialize)]
 struct Retry {

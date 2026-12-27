@@ -200,7 +200,7 @@ report_line() {
     esac
 }
 write_screen() {
-    printf '%s\n' "Couldn't Start" "$reason" "$error" "$report" 'Connect to a computer.' \
+    printf '%s\n' "Couldn't Start (R1)" "$reason" "$error" "$report" 'Connect to a computer.' \
         >/run/y2/recovery-screen.tmp &&
         mv -f /run/y2/recovery-screen.tmp /run/y2/recovery-screen
 }

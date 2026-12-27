@@ -97,6 +97,7 @@ static dma_addr_t pcm_address, normal_address;
 static unsigned suspend_restore_failures;
 static bool suspend_cirq_pending;
 static unsigned entries, resumes, aborts, last_wake, last_ticks, last_debug, last_event, last_r13;
+static unsigned last_md_settle; /* raw SPM_CLK_SETTLE read of the last entry (F87) */
 static unsigned last_sleep_isr, last_cpu_wake;
 static int last_result;
 static struct generic_pm_domain y2_mfg_domain;
@@ -701,14 +702,13 @@ static int y2_spm_enter(suspend_state_t state)
 	y2_pmic_golden_capture();
 	/* 19: no AP PMIC access may follow until y2_pwrap_clock_ungate(). */
 	y2_pwrap_clock_gate();
-	ret = y2_spm_suspend_arm(&spm_io, pcm_address, infra, Y2_SPM_TICKS(armed_seconds));
+	ret = y2_spm_suspend_arm(&spm_io, pcm_address, infra, Y2_SPM_TICKS(armed_seconds), &last_md_settle);
 	if (ret == -EBUSY && y2_spm_uart_busy()) {
 		/* F47: one more request after the dump, then refuse as stock. */
 		uart_busy = true;
-		ret = y2_spm_suspend_arm(&spm_io, pcm_address, infra, Y2_SPM_TICKS(armed_seconds));
+		ret = y2_spm_suspend_arm(&spm_io, pcm_address, infra, Y2_SPM_TICKS(armed_seconds), &last_md_settle);
 		if (!ret) uart_busy_recoveries++;
 	}
-	if (ret == -EAGAIN) y2_pm_note("suspend_settle", (int)spm_read(spm_base, SPM_CLK_SETTLE));
 	y2_spm_journal_snapshot();
 	if (!ret) {
 		y2_pm_mark(Y2_PM_PCM_INSTALLED, 0);
@@ -774,8 +774,8 @@ unlock:
 		pr_warn("Y2SPM: UART busy (no clock-off ACK) peri_pdn=%#x rx_mode=%#x lcr=%#x ier=%#x lsr=%#x dma=%#x sleep_en=%#x usb_select=%#x retry=%d refusals=%u recoveries=%u\n",
 			uart_busy_pdn, uart_busy_rx_mode, uart_busy_lcr, uart_busy_ier, uart_busy_lsr,
 			uart_busy_dma, uart_busy_sleep, uart_busy_usb_select, ret, uart_busy_refusals, uart_busy_recoveries);
-	pr_info("Y2SPM: suspend result=%d resumes=%u wake=%#x ticks32k=%u event=%#x debug=%#x r13=%#x\n",
-		ret, resumes, last_wake, last_ticks, last_event, last_debug, last_r13);
+	pr_info("Y2SPM: suspend result=%d resumes=%u wake=%#x ticks32k=%u event=%#x debug=%#x r13=%#x md_settle=%u\n",
+		ret, resumes, last_wake, last_ticks, last_event, last_debug, last_r13, last_md_settle);
 	return ret;
 }
 static bool y2_spm_uart_busy(void)
@@ -1023,7 +1023,8 @@ static ssize_t state_show(struct device *dev, struct device_attribute *attr, cha
 		y2_infra_pdn_wanted() ? "SPM_CPU_SHUTDOWN_INFRA_PDN" : "SPM_CPU_SHUTDOWN_INFRA_RETAINED",
 		spm_broken, entries, resumes, aborts, last_result, last_wake, last_ticks,
 		last_event, last_debug, last_r13, spm_read(spm_base, 0x60c), spm_read(spm_base, 0x610));
-	ret += sysfs_emit_at(buf, ret, "suspend_restore_failures=%u\n", suspend_restore_failures);
+	ret += sysfs_emit_at(buf, ret, "suspend_restore_failures=%u md_settle=%u\n",
+		suspend_restore_failures, last_md_settle);
 	ret += sysfs_emit_at(buf, ret, "suspend_uart_busy=%u suspend_uart_recoveries=%u uart_busy_peri_pdn=%#x uart_busy_rx_mode=%#x uart_busy_lcr=%#x uart_busy_ier=%#x uart_busy_lsr=%#x uart_busy_dma=%#x uart_busy_sleep_en=%#x uart_busy_usb_select=%#x\n",
 		uart_busy_refusals, uart_busy_recoveries, uart_busy_pdn, uart_busy_rx_mode, uart_busy_lcr,
 		uart_busy_ier, uart_busy_lsr, uart_busy_dma, uart_busy_sleep, uart_busy_usb_select);

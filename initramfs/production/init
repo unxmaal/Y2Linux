@@ -89,9 +89,10 @@ rescue_words() {
 }
 rescue_screen() {
     {
-        echo "Couldn't Start"
-        rescue_words "$1"
-        echo "($1)" | /bin/busybox fold -s -w 28 | sed 's/ *$//' | /bin/busybox head -n 2
+        # The code stands here: the reason needs both of its lines.
+        echo "Couldn't Start ($(echo "$1" | /bin/busybox tr a-z A-Z))"
+        rescue_words "$2"
+        echo "($2)" | /bin/busybox fold -s -w 28 | sed 's/ *$//' | /bin/busybox head -n 2
         echo 'Connect the player'
         echo 'to a computer.'
     } > /run/y2/recovery-screen
@@ -99,20 +100,25 @@ rescue_screen() {
     /bin/busybox killall reborn-splash 2>/dev/null
     /sbin/y2-recovery-ui || /sbin/reborn-splash --failed
 }
+# rescue CODE REASON: CODE names the kind of failure for the start screen's
+# reason line (Reborn boot.rs BOOT_FAILURES, Y2Linux #187); docs/INSTALL.md
+# explains each to owners. s1 storage not found, s2 data partition, s3 root
+# partition, u1 update unfinished, b1 any other startup step.
 rescue() {
-    y2_stage rescue
-    echo "<3>Y2RESCUE: $*; staying in rescue" > /dev/kmsg
-    [ ! -c /dev/pmsg0 ] || echo "rescue $*" > /dev/pmsg0
+    code=$1; shift
+    y2_stage "rescue_$code"
+    echo "<3>Y2RESCUE $code: $*; staying in rescue" > /dev/kmsg
+    [ ! -c /dev/pmsg0 ] || echo "rescue $code $*" > /dev/pmsg0
     {
         printf '\033[2J\033[H'
-        echo 'Y2Linux STORAGE06 RESCUE'
+        echo "Y2Linux STORAGE06 RESCUE ($code)"
         echo "$*"
         echo 'No reboot / no SD fallback / no formatting'
         /sbin/y2-usb-status
         /sbin/y2-status storage
     } > /dev/tty0
     # The person who asked for the rescue wants its console, everyone else the reason.
-    case " $(cat /proc/cmdline) " in *' y2.rescue=1 '*) ;; *) rescue_screen "$*" & ;; esac
+    case " $(cat /proc/cmdline) " in *' y2.rescue=1 '*) ;; *) rescue_screen "$code" "$*" & ;; esac
     # As in the recovery: off after ten minutes without a charger.
     (
         idle=0
@@ -141,20 +147,20 @@ case " $(cat /proc/cmdline) " in
 esac
 case " $(cat /proc/cmdline) " in
     *' y2.rescue=1 '*)
-        echo 1 > /sys/firmware/y2_boot/normal_boot || rescue 'normal peripheral handover failed'
+        echo 1 > /sys/firmware/y2_boot/normal_boot || rescue b1 'normal peripheral handover failed'
         start_observer
-        rescue 'rescue requested by boot command line'
+        rescue b1 'rescue requested by boot command line'
         ;;
 esac
 # This process stays in the RAM rescue environment for a charger-triggered
 # boot. It cannot reach root/data discovery until intentional normal power-on.
-/sbin/y2-offline-charge || rescue 'offline charging decision failed'
-[ -z "$modules_missing" ] || rescue 'kernel modules not copied'
+/sbin/y2-offline-charge || rescue b1 'offline charging decision failed'
+[ -z "$modules_missing" ] || rescue b1 'kernel modules not copied'
 if [ -x /sbin/reborn-splash ]; then /sbin/reborn-splash --start || :; fi
-echo 1 > /sys/firmware/y2_boot/normal_boot || rescue 'normal peripheral handover failed'
+echo 1 > /sys/firmware/y2_boot/normal_boot || rescue b1 'normal peripheral handover failed'
 # Rescue charging uses the lowest OPP; the normal platform adapts to load.
 if [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ]; then
-    echo schedutil > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor || rescue 'CPU frequency policy failed'
+    echo schedutil > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor || rescue b1 'CPU frequency policy failed'
 fi
 start_observer
 echo 'Y2ROOT: Production Storage v1; internal-only discovery' > /dev/kmsg
@@ -189,28 +195,28 @@ while :; do
     sleep 0.05
 done
 [ -n "$datadev" ] ||
-    rescue "missing Y2DATA: $(y2_partition_problem Y2DATA 79324c69-6e75-4801-8000-000000000102 2104320 1638400)"
+    rescue s1 "missing Y2DATA: $(y2_partition_problem Y2DATA 79324c69-6e75-4801-8000-000000000102 2104320 1638400)"
 # Inspect the trusted data identity before requiring an intact root. An
 # interrupted update may have left a torn root; only the Y2 recovery image
 # installs or restores it (OTA-35), this rescue only routes there.
-mount -t ext4 -o ro,noload "$datadev" /newdata || rescue 'update data preflight mount'
-[ "$(cat /newdata/.y2data-schema 2>/dev/null)" = 1 ] || rescue 'update data schema'
+mount -t ext4 -o ro,noload "$datadev" /newdata || rescue s2 'update data preflight mount'
+[ "$(cat /newdata/.y2data-schema 2>/dev/null)" = 1 ] || rescue s2 'update data schema'
 update_record=0
 if [ -e /newdata/updates/state.json ] || [ -L /newdata/updates/state.json ]; then
     /sbin/y2-update-core boot-needed
     case "$?" in
         0) update_record=1 ;;
         10) : ;; # completed history does not add another fsck or mount
-        *) rescue 'update journal unreadable' ;;
+        *) rescue u1 'update journal unreadable' ;;
     esac
 fi
-umount /newdata || rescue 'update preflight unmount'
+umount /newdata || rescue b1 'update preflight unmount'
 if [ "$update_record" != 0 ]; then
     e2fsck -p "$datadev" > /run/y2/health-data-fsck.txt 2>&1
     data_fsck=$?
     cat /run/y2/health-data-fsck.txt > /dev/kmsg
-    [ "$data_fsck" -le 1 ] || rescue 'update data filesystem check'
-    mount -t ext4 -o rw,nosuid,nodev "$datadev" /newdata || rescue 'update data mount'
+    [ "$data_fsck" -le 1 ] || rescue s2 'update data filesystem check'
+    mount -t ext4 -o rw,nosuid,nodev "$datadev" /newdata || rescue s2 'update data mount'
     y2_stage rescue_update
     /sbin/y2-update-core boot-check > /run/y2/update-boot-check.json
     update_decision=$?
@@ -218,7 +224,7 @@ if [ "$update_record" != 0 ]; then
     health_boot=$(sed -n 's/.*"health_boots": *\([0-9]*\).*/\1/p' /run/y2/update-boot-check.json)
     y2_keep_previous_boot /newdata/updates/health "boot${health_boot:-x}" "$data_fsck"
     sync
-    umount /newdata || rescue 'update data unmount'
+    umount /newdata || rescue b1 'update data unmount'
     case "$update_decision" in
         10)
             # First boots of a new system are counted, then start normally.
@@ -240,37 +246,38 @@ if [ "$update_record" != 0 ]; then
             echo '<3>Y2RESCUE: update unfinished; recovery requested; power off' > /dev/kmsg
             sync
             poweroff -f
-            rescue 'power off failed' ;;
-        *) rescue 'update needs attention; update-boot-check.json' ;;
+            rescue u1 'power off failed' ;;
+        *) rescue u1 'update needs attention; update-boot-check.json' ;;
     esac
 fi
 [ -n "$rootdev" ] ||
     rootdev=$(y2_find_partition Y2ROOT 79324c69-6e75-4801-8000-000000000101 166912 1679360)
 [ -n "$rootdev" ] ||
-    rescue "missing Y2ROOT: $(y2_partition_problem Y2ROOT 79324c69-6e75-4801-8000-000000000101 166912 1679360)"
+    rescue s1 "missing Y2ROOT: $(y2_partition_problem Y2ROOT 79324c69-6e75-4801-8000-000000000101 166912 1679360)"
 
-/sbin/y2-abi-check > /dev/kmsg 2>&1 || rescue 'ABI preflight failed'
+/sbin/y2-abi-check > /dev/kmsg 2>&1 || rescue b1 'ABI preflight failed'
 y2_stage storage_preflight
 # Journal is not replayed until identity + layout markers + executable preflight pass.
-mount -t ext4 -o ro,noload "$rootdev" /newroot || rescue 'root read-only mount failed'
-mount -t ext4 -o ro,noload "$datadev" /newdata || rescue 'data read-only mount failed'
-[ "$(cat /newroot/etc/y2linux/layout-version 2>/dev/null)" = 1 ] || rescue 'root layout mismatch'
-[ "$(cat /newdata/.y2data-schema 2>/dev/null)" = 1 ] || rescue 'data schema mismatch'
-[ "$(cat /newroot/etc/y2linux/platform-contract 2>/dev/null)" = y2-platform-v1 ] || rescue 'root platform contract mismatch'
+mount -t ext4 -o ro,noload "$rootdev" /newroot || rescue s3 'root read-only mount failed'
+mount -t ext4 -o ro,noload "$datadev" /newdata || rescue s2 'data read-only mount failed'
+[ "$(cat /newroot/etc/y2linux/layout-version 2>/dev/null)" = 1 ] || rescue s3 'root layout mismatch'
+[ "$(cat /newdata/.y2data-schema 2>/dev/null)" = 1 ] || rescue s2 'data schema mismatch'
+[ "$(cat /newroot/etc/y2linux/platform-contract 2>/dev/null)" = y2-platform-v1 ] || rescue s3 'root platform contract mismatch'
 [ -x /newroot/sbin/init ] &&
-    chroot /newroot /bin/true || rescue 'root executable preflight failed'
-umount /newdata && umount /newroot || rescue 'preflight unmount failed'
+    chroot /newroot /bin/true || rescue s3 'root executable preflight failed'
+umount /newdata && umount /newroot || rescue b1 'preflight unmount failed'
 # e2fsck -p allows only safe automatic repairs on the two validated filesystems.
 # Uncorrectable/interactive repairs never trigger boot loops or autoformatting.
 y2_stage fsck_start
 for dev in "$rootdev" "$datadev"; do
     e2fsck -p "$dev" > /dev/kmsg 2>&1
     rc=$?
-    [ "$rc" -le 1 ] || rescue "filesystem check failed ($rc) on $dev"
+    if [ "$dev" = "$rootdev" ]; then part=s3; else part=s2; fi
+    [ "$rc" -le 1 ] || rescue "$part" "filesystem check failed ($rc) on $dev"
 done
 y2_stage fsck_complete
-mount -t ext4 -o rw "$rootdev" /newroot || rescue 'root writable mount failed'
-mount -t ext4 -o rw,nosuid,nodev "$datadev" /newroot/data || rescue 'data writable mount failed'
+mount -t ext4 -o rw "$rootdev" /newroot || rescue s3 'root writable mount failed'
+mount -t ext4 -o rw,nosuid,nodev "$datadev" /newroot/data || rescue s2 'data writable mount failed'
 # Credit this device's stored random seed now. Without it the kernel needs ~6 s
 # to gather entropy on this CPU and the first process that waits for randomness
 # (the platform helper's temporary file names) blocks until then. Same per-device
@@ -280,7 +287,7 @@ if [ -d /newroot/data/system/entropy ]; then
 fi
 y2_stage root_data_mounted
 mkdir -p /newroot/lib/modules
-mount --bind /run/y2/modules /newroot/lib/modules || rescue 'module handover failed'
+mount --bind /run/y2/modules /newroot/lib/modules || rescue b1 'module handover failed'
 printf '%s\n' "$rootdev" > /run/y2-root-device
 printf '%s\n' "$datadev" > /run/y2-data-device
 echo "Y2ROOT: verified $rootdev with Y2DATA=$datadev; switching to Buildroot" > /dev/kmsg
@@ -295,7 +302,7 @@ echo 10 > /proc/sys/kernel/panic 2>/dev/null
 handover_rescue() {
     [ -z "$panic_before" ] || echo "$panic_before" > /proc/sys/kernel/panic 2>/dev/null
     start_observer
-    rescue "$1"
+    rescue "$@"
 }
 moved=
 for fs in proc sys run tmp dev; do
@@ -304,7 +311,7 @@ for fs in proc sys run tmp dev; do
         moved="$fs $moved"
     else
         for undo in $moved; do mount --move "/newroot/$undo" "/$undo"; done
-        handover_rescue 'mount handover failed'
+        handover_rescue b1 'mount handover failed'
     fi
 done
 # BusyBox ash accepts -i only at shell startup, never through "set -i".
@@ -313,7 +320,7 @@ done
 handover_exec_failed() {
     trap - EXIT
     for undo in $moved; do mount --move "/newroot/$undo" "/$undo"; done
-    handover_rescue 'switch_root exec failed'
+    handover_rescue b1 'switch_root exec failed'
 }
 trap handover_exec_failed EXIT
 exec switch_root -c /dev/console /newroot /sbin/init

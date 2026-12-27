@@ -96,6 +96,7 @@ class Form(ReleaseCase):
             + [f'sources/{name}' for name in own], epoch)
         linux = self.project / '.cache/downloads' / f"linux-{versions['kernel_version'].split('-', 1)[0]}.tar.xz"
         shutil.copy2(linux, assets / linux.name)
+        release.build_packages(assets, epoch, self.project)
         sums = ''.join(f'{release.sha256(path)}  {path.name}\n' for path in sorted(assets.iterdir())
                        if path.name != 'SHA256SUMS')
         (assets / 'SHA256SUMS').write_text(sums)
@@ -141,7 +142,7 @@ class Form(ReleaseCase):
         for path in self.split.glob('*.tar'):
             if path.name != self.toolchain.name:
                 with tarfile.open(path) as archive:
-                    self.assertFalse([n for n in archive.getnames() if not n.startswith('legal-info')])
+                    self.assertFalse([n for n in archive.getnames() if not n.startswith(('legal-info', 'build-packages'))])
 
 
 if __name__ == '__main__':

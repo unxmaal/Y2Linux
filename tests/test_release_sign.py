@@ -93,6 +93,7 @@ class Sign(ReleaseCase):
             'SHA256SUMS', 'Y2Linux-1.0.0-beta.5-first-install.zip',
             'Y2Linux-1.0.0-beta.5-sources-buildroot-legal-info.tar', 'Y2Linux-sources-toolchain-0123456789ab.tar',
             next(name for name in names(self.assets) if name.startswith('Y2Linux-sources-third-party-')),
+            next(name for name in names(self.assets) if name.startswith('Y2Linux-build-packages-')),
             'bootimg.img.gz', 'linux-6.18.56.tar.xz', 'manifest.json', 'manifest.sig', 'recovery.img.gz',
             'releases.json', 'releases.sig', 'rootfs.ext4.gz']))
         manifest = json.loads((self.assets / 'manifest.json').read_text())

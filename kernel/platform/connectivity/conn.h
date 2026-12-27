@@ -41,7 +41,7 @@ struct y2_conn {
 	bool rail_on[4], clock_on, factory_ready, activated, recovering, pmic_ready;
 	unsigned long last_recovery;
 	unsigned automatic_recoveries;
-	bool hci_recovery_pending, wifi_wanted, md_owned;
+	bool hci_recovery_pending, wifi_wanted, md_owned, md_parked;
 	void __iomem *mcu, *top, *emi, *btif, *txdma, *rxdma;
 	int irq[4];
 	unsigned char *txbuf, *rxbuf;
@@ -119,6 +119,7 @@ void y2_hci_unregister(struct y2_conn *c);
 void y2_hci_receive(struct y2_conn *c, const unsigned char *data, unsigned size);
 int y2_md_probe(struct platform_device *pdev, struct y2_conn *c);
 int y2_md_calibrate(struct y2_conn *c);
+int y2_md_park(struct y2_conn *c);
 void y2_md_unregister(struct y2_conn *c);
 void y2_md_abort(struct y2_conn *c);
 void y2_conn_hci_error(struct y2_conn *c);

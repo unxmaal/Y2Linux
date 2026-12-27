@@ -18,7 +18,7 @@ static Progress settle(char **tokens, int count) {
     for (int i = 0; i < count; i++) progress_report(&p, tokens[i]);
     return p;
 }
-/* frame TOKEN... | finish TOKEN... | failure | mid UNITS TOKEN... | report TOKEN... | steps TOKEN | table */
+/* frame TOKEN... | finish TOKEN... | failure [TOKEN...] | mid UNITS TOKEN... | report TOKEN... | steps TOKEN | table */
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     Display d = {.fd = -1, .width = 480, .height = 360, .pitch = 1920, .size = 1920 * 360};
@@ -52,7 +52,12 @@ int main(int argc, char **argv) {
         bar(&d, p.shown);
         if (label_changed(before, p.phase)) status(&d, p.phase);
     } else if (!strcmp(argv[1], "failure")) {
+        /* failure [TOKEN...]: reported failures in order; "timeout" or
+         * "reborn" first stands for the splash's own failure. */
         Progress p = {0};
+        int i = 2;
+        if (argc > 2 && failure_find(argv[2], true) >= 0) progress_fail(&p, argv[i++]);
+        for (; i < argc; i++) progress_report(&p, argv[i]);
         draw(&d, &p, true);
     } else if (!strcmp(argv[1], "mid")) {
         Progress p = settle(argv + 3, argc - 3);

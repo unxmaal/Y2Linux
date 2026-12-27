@@ -122,6 +122,8 @@ TOOLCHAIN_SHA256 = "9b7e25a74e87dac1e05d399444295e254a3073a056101e3197a859490e57
 
 def replace_once(path: Path, old: str, new: str) -> None:
     text = path.read_text()
+    if old in new and new in text:
+        return
     if old in text:
         path.write_text(text.replace(old, new, 1))
     elif new not in text:

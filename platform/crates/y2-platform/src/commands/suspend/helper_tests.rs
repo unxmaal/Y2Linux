@@ -1134,6 +1134,70 @@ fn device_refusal_in_the_suspend_step_waits_instead_of_quarantining() {
     assert_eq!(admission(&p.root), refused("kernel_prepare_retry_wait"));
 }
 
+/// The SPM driver's state after an entry: its counters, `broken` and the last result.
+fn spm_entry(tree: &Tree, counters: [u64; 4], broken: u8, result: i32) {
+    let [entries, resumes, aborts, failures] = counters;
+    tree.write(
+        "/sys/bus/platform/devices/10006000.power-controller/state",
+        &format!(
+            "mode=SPM_CPU_SHUTDOWN_INFRA_PDN broken={broken} entries={entries} resumes={resumes} \
+             aborts={aborts} result={result}\nsuspend_restore_failures={failures} md_settle=150\n\
+             system_sleep_abi=1 timer_wake=0"
+        ),
+    );
+}
+
+#[test]
+fn an_entry_the_kernel_refused_waits_instead_of_quarantining() {
+    // Y2Linux #197, Y2Reborn #326 (F87): -ERANGE before the PCM started, then no sleep on that
+    // image any more, across restarts.
+    let p = Player::new();
+    spm_entry(&p.tree, [2, 2, 0, 0], 0, 0);
+    let tree = p.tree.clone();
+    p.enter(move || {
+        spm_entry(&tree, [3, 2, 1, 0], 0, -libc::ERANGE);
+        Err(os_error(libc::ERANGE))
+    });
+    assert_eq!(p.run_sleep(), 2);
+    assert_eq!(p.product()["reason"], "kernel_entry_refused");
+    assert_eq!(p.guard()["pending"], false);
+    p.write(
+        "/sys/firmware/y2_pm/backstop_s",
+        "provider=1 armed_s=0 running=0",
+    );
+    assert_eq!(admission(&p.root), refused("kernel_prepare_retry_wait"));
+}
+
+#[test]
+fn an_entry_failure_the_driver_does_not_prove_still_quarantines() {
+    // A real sleep that came back wrong, a failed restore, a driver that gave up, another error, an
+    // attempt that never got there, more than one attempt.
+    let p = Player::new();
+    for (counters, broken, result) in [
+        ([3, 3, 1, 0], 0, -libc::ERANGE),
+        ([3, 2, 1, 1], 0, -libc::ERANGE),
+        ([3, 2, 1, 0], 1, -libc::ERANGE),
+        ([3, 2, 1, 0], 0, -libc::EINVAL),
+        ([2, 2, 0, 0], 0, -libc::ERANGE),
+        ([4, 2, 2, 0], 0, -libc::ERANGE),
+    ] {
+        spm_entry(&p.tree, [2, 2, 0, 0], 0, 0);
+        let tree = p.tree.clone();
+        p.enter(move || {
+            spm_entry(&tree, counters, broken, result);
+            Err(os_error(libc::ERANGE))
+        });
+        p.write(GUARD, "{}");
+        p.write(
+            "/sys/firmware/y2_pm/backstop_s",
+            "provider=1 armed_s=0 running=0",
+        );
+        assert_eq!(p.run_sleep(), 1, "{counters:?} {broken} {result}");
+        assert_eq!(p.guard()["pending"], true);
+        assert!(!p.fixture.exists(RETRY));
+    }
+}
+
 #[test]
 fn a_device_refusal_the_counters_do_not_prove_still_quarantines() {
     // Later steps (noirq, late) run closer to the platform entry; stale or unreadable counters, or

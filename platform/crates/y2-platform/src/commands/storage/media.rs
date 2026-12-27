@@ -46,6 +46,11 @@ pub fn can_write(root: &Root) -> bool {
 
 const SD: &str = "/media/sd";
 const CONTROLLER: &str = "/11240000.mmc/";
+// A card can answer twenty times slower than usual (#191: its check took 8 s instead of 0.4 s).
+const PROBE_SECONDS: f64 = 10.0;
+const MOUNT_SECONDS: f64 = 30.0;
+/// How often `reconcile` works on the same card before it waits for a removal or insertion.
+const ATTEMPTS: i64 = 5;
 
 /// The first 12 characters of an id: records name a card by this prefix, never by its CID.
 fn prefix(id: &str) -> String {
@@ -119,7 +124,7 @@ pub(crate) fn candidates(root: &Root) -> Vec<Card> {
         let answer = command::run(
             root,
             &["blkid", "-p", "-o", "export", &device],
-            command::TIMEOUT,
+            PROBE_SECONDS,
         );
         if !answer.ok {
             continue;
@@ -259,7 +264,7 @@ pub fn reconcile(root: &Root) -> Result<MediaRecord, Failure> {
             if usb {
                 result.attempts = Some(attempts);
             }
-            result.retry = Some(usb || attempts < 4);
+            result.retry = Some(usb || attempts + 1 < ATTEMPTS);
             result.reason = Some("source_change_unmount_failed".into());
             atomic_json(&lifecycle, &result, false)?;
             return Ok(result);
@@ -267,6 +272,7 @@ pub fn reconcile(root: &Root) -> Result<MediaRecord, Failure> {
     }
     if !empty {
         result.absorb(operation(root, "mount")?);
+        result.retry = Some(result.state_is("Failed") && attempts + 1 < ATTEMPTS);
     } else {
         result.set_state("Unavailable", Some("no_card"));
     }
@@ -429,11 +435,13 @@ fn admit(
     let result = command::run(
         root,
         &["mount", "-t", filesystem, "-o", &options, device, SD],
-        3.0,
+        MOUNT_SECONDS,
     );
+    // The mount decides, not its command: one killed at its limit can still have mounted the card,
+    // which then stayed lost without our claim (#191).
     let current = mounts_at(root, SD);
     match &current[..] {
-        [mounted] if result.ok && mounted.source == device => {
+        [mounted] if mounted.source == device => {
             let damaged = read_only == ReadOnly::FilesystemErrors;
             state.set_state(
                 if damaged { "Degraded" } else { "Ready" },
@@ -443,8 +451,9 @@ fn admit(
             state.device_id = Some(mounted.device_id.clone());
             state.set_read_only(read_only);
             state.source_instance = device_instance(root, &mounted.device_id);
-            if candidates(root) != available {
+            if state.source_instance.as_deref() != Some(card.source_instance.as_str()) {
                 state.set_state("Failed", Some("source_changed_during_mount"));
+                command::run(root, &["umount", SD], MOUNT_SECONDS);
             } else {
                 y2p_core::record::shared_json(&root.path(MEDIA_MOUNT), state, false)
                     .at(root.path(MEDIA_MOUNT))?;

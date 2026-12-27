@@ -6,17 +6,100 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
+import urllib.error
 import urllib.request
 
 PROJECT = Path(__file__).resolve().parents[2]
 LOCK_PATH = PROJECT / 'tools/build/inputs.lock.json'
+# Alpine's server keeps only the newest build of each package (#196): every release also carries the
+# locked ones, in one archive named by the lock files.
+RELEASES = 'https://api.github.com/repos/SchulzCode/Y2Linux/releases?per_page=100'
 
 
 def sha(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def packages_name(project):
+    """The release file with every package both lock files name."""
+    locks = b''.join((project / 'tools/build' / name).read_bytes()
+                     for name in ('inputs.lock.json', 'connectivity-host.lock.json'))
+    return f'Y2Linux-build-packages-{hashlib.sha256(locks).hexdigest()[:12]}.tar'
+
+
+def packages_url(name):
+    with urllib.request.urlopen(RELEASES, timeout=60) as answer:
+        for release in json.load(answer):
+            for asset in release['assets']:
+                if asset['name'] == name:
+                    return asset['browser_download_url']
+    raise SystemExit(f'Alpine no longer has a locked package and no release carries {name}; '
+                     'build from a current release tag')
+
+
+def released_packages(project, wanted, directory):
+    """Take the `wanted` packages (name -> SHA-256) from the release archive into `directory`."""
+    name = packages_name(project)
+    print(f'Fetching {len(wanted)} package(s) Alpine no longer has from {name}', flush=True)
+    left = dict(wanted)
+    with urllib.request.urlopen(packages_url(name), timeout=120) as src, \
+            tarfile.open(fileobj=src, mode='r|') as archive:
+        for member in archive:
+            package = Path(member.name).name
+            if package not in left or not member.isfile():
+                continue
+            partial = directory / (package + '.partial')
+            with partial.open('wb') as dst:
+                shutil.copyfileobj(archive.extractfile(member), dst)
+            if sha(partial) != left.pop(package):
+                raise SystemExit(f'Checksum mismatch: {partial}')
+            partial.replace(directory / package)
+            if not left:
+                return
+    raise SystemExit(f'{name} lacks {", ".join(sorted(left))}')
+
+
+def fetch(item, target):
+    """Download a locked input to `target`; False when its server no longer has it."""
+    partial = target.with_suffix(target.suffix + '.partial')
+    print(f"Fetching {item['name']}", flush=True)
+    try:
+        with urllib.request.urlopen(item['url'], timeout=120) as src, partial.open('wb') as dst:
+            shutil.copyfileobj(src, dst)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        return False
+    if sha(partial) != item['sha256']:
+        raise SystemExit(f'Checksum mismatch: {partial}')
+    partial.replace(target)
+    return True
+
+
+def fetch_locked(project, items, directory, offline):
+    """Every locked input of one kind in `directory`, checked."""
+    directory.mkdir(parents=True, exist_ok=True)
+    gone = {}
+    for item in items:
+        target = directory / item['name']
+        if target.exists():
+            continue
+        if offline:
+            raise SystemExit(f'Missing offline input: {target}')
+        if not fetch(item, target):
+            if target.suffix != '.apk':
+                raise SystemExit(f"{item['url']}: not found")
+            gone[item['name']] = item['sha256']
+    if gone:
+        released_packages(project, gone, directory)
+    for item in items:
+        target = directory / item['name']
+        if sha(target) != item['sha256']:
+            raise SystemExit(f'Checksum mismatch: {target}; no automatic replacement')
 
 
 def extract(archive, destination):
@@ -49,17 +132,7 @@ def connectivity_environment(project, offline=False):
     root=project/'.cache'/('environment-m5-'+fingerprint[:12])
     expected=dict(p.split('=',1) for p in json.loads(base_lock.read_text())['installed_packages'])
     expected.update(extra['replace_packages'])
-    for item in extra['apk_packages']:
-        archive=project/'.cache/apks'/item['name']
-        if not archive.exists():
-            if offline: raise SystemExit('Missing locked host input: '+item['name'])
-            temporary=archive.with_suffix('.partial')
-            with urllib.request.urlopen(item['url'],timeout=60) as src,temporary.open('wb') as dst:
-                import shutil
-                shutil.copyfileobj(src,dst)
-            if sha(temporary)!=item['sha256']: raise SystemExit('Host input checksum mismatch')
-            temporary.replace(archive)
-        if sha(archive)!=item['sha256']: raise SystemExit('Host input checksum mismatch')
+    fetch_locked(project,extra['apk_packages'],project/'.cache/apks',offline)
     marker=root/'.y2-build-lock'
     if not root.exists():
         subprocess.run(['cp','-a','--reflink=auto',str(project/'.cache/environment'),str(root)],check=True)
@@ -124,23 +197,7 @@ def main():
     lock = json.loads(LOCK_PATH.read_text())
     cache = PROJECT / '.cache'
     for group, folder in [('base_archives', 'downloads'), ('apk_packages', 'apks')]:
-        directory = cache / folder
-        directory.mkdir(parents=True, exist_ok=True)
-        for item in lock[group]:
-            target = directory / item['name']
-            if not target.exists():
-                if args.offline:
-                    raise SystemExit(f'Missing offline input: {target}')
-                partial = target.with_suffix(target.suffix + '.partial')
-                print(f"Fetching {item['name']}", flush=True)
-                with urllib.request.urlopen(item['url'], timeout=120) as src, partial.open('wb') as dst:
-                    while chunk := src.read(1024 * 1024):
-                        dst.write(chunk)
-                if sha(partial) != item['sha256']:
-                    raise SystemExit(f'Checksum mismatch: {partial}')
-                partial.replace(target)
-            if sha(target) != item['sha256']:
-                raise SystemExit(f'Checksum mismatch: {target}; no automatic replacement')
+        fetch_locked(PROJECT, lock[group], cache / folder, args.offline)
     rootfs = cache / 'environment'
     marker = rootfs / '.y2-build-lock'
     fingerprint = sha(LOCK_PATH)

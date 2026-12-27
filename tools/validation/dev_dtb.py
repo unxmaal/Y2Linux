@@ -85,7 +85,21 @@ def check_haptics(nodes, handle):
     require(h['compatible']==strings('regulator-haptic') and h['haptic-supply']==cells(handle(rail)), 'regulator-haptic on VIBR')
     require(h['min-microvolt']==cells(1800000) and h['max-microvolt']==cells(2800000), 'haptic range = VIBR range')
 
+# F91: start and size (stock logical sectors) of p1..p8, whatever table the eMMC holds. Y2ROOT (p5),
+# Y2DATA (p7) and Y2Media (p8) are looked up by exactly these (storage.sh, y2p-core volume.rs).
+EMMC_PARTITIONS = ((1024,2),(18432,20480),(38912,20480),(125952,12288),
+                   (166912,1679360),(1846272,258048),(2104320,1638400),(3742720,11460608))
+
+def check_partitions(nodes):
+    table='/mmc@11230000/card@0/partitions'
+    require(nodes['/mmc@11230000/card@0']['reg']==cells(0) and nodes[table]['compatible']==strings('fixed-partitions') and
+            nodes[table]['#address-cells']==cells(2) and nodes[table]['#size-cells']==cells(2), 'fixed eMMC partition table')
+    # The kernel numbers them in node order.
+    regs=[v['reg'] for p,v in nodes.items() if p.startswith(table+'/')]
+    require(regs==[b''.join((n*512).to_bytes(8,'big') for n in row) for row in EMMC_PARTITIONS], 'stock eMMC partition layout')
+
 def check_storage(nodes, handle):
+    check_partitions(nodes)
     rails='/pwrap@1000d000/pmic/regulators/'
     require(not any(p.startswith(rails+'ldo_vemc') for p in nodes), 'root eMMC card supply stays undeclared')
     for node,low,high,always in (('ldo_vmch',3300000,3300000,False),('ldo_vmc',1800000,3300000,False),('ldo_vio18',1800000,1800000,True)):
