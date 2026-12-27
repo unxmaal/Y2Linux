@@ -131,7 +131,8 @@ exit 101
                          "src/clock.rs:383:9:\nwrong zone\n")
 
     def test_a_test_that_skips_itself_fails(self):
-        done = self.run_helper('echo "a_b SKIPPED, it needs a range of users: none"\n')
+        done = self.run_helper('[ "$2" = --no-run ] || '
+                               'echo "a_b SKIPPED, it needs a range of users: none"\n')
         self.assertEqual(done.returncode, 1)
         self.assertTrue(done.stdout.endswith('not left out by name:\na_b SKIPPED, it needs a '
                                              'range of users: none\n'), done.stdout)

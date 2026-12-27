@@ -494,7 +494,6 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rus
     --mount=type=tmpfs,target=/tmp,size=1g \
     --mount=type=tmpfs,target=$PROJECT/platform/target <<SH
 set -eu
-renice -n 10 -p $$ >/dev/null
 umask 022
 jobs=$(sh /usr/local/lib/check_jobs.sh platform-test)
 export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=$jobs
@@ -502,10 +501,10 @@ export Y2_ALL_TESTS=1
 user() { HOME=/home/builder setpriv --reuid=1000 --regid=1000 --clear-groups "$@"; }
 cd $PROJECT/platform
 user cargo fmt --all --check
-user cargo clippy --offline --locked --all-targets -j$jobs -- -D warnings
+user nice -n 10 cargo clippy --offline --locked --all-targets -j$jobs -- -D warnings
 user sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j$jobs --no-fail-fast -- \
     --skip the_real_stock_system_image
-user cargo build --offline --locked -j$jobs
+user nice -n 10 cargo build --offline --locked -j$jobs
 cd $PROJECT
 # The harness runs a case on each processor it may use.
 export Y2_PLATFORM_RUST=$PROJECT/platform/target/debug/y2-platform PYTHONPATH=.:tests
@@ -578,7 +577,6 @@ ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
     --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=$REBORN/target <<SH
 set -eu
-renice -n 10 -p $$ >/dev/null
 umask 022
 jobs=$(sh /usr/local/lib/check_jobs.sh reborn-test)
 export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=$jobs
@@ -594,7 +592,7 @@ while read -r font; do export "$font"; done < /tmp/fonts.env
 export REBORN_ALL_TESTS=1
 cd $REBORN
 cargo fmt --all --check
-cargo clippy --offline --locked --workspace --all-targets -j$jobs -- -D warnings
+nice -n 10 cargo clippy --offline --locked --workspace --all-targets -j$jobs -- -D warnings
 # cargo starts programs in this step with signal 32 ignored, which glibc lets nobody undo. The one
 # test that looks at that is run by the shell instead.
 sh /usr/local/lib/cargo_test.sh 1800 --offline --locked --workspace --no-fail-fast -j$jobs -- \

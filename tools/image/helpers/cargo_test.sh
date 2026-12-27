@@ -2,12 +2,15 @@
 # cargo_test.sh SECONDS ARGUMENTS...: cargo test ARGUMENTS, stopped after SECONDS. BuildKit repeats
 # the last lines of a step that failed: they are the tests that failed and what they said. A test
 # that says it skipped itself fails too: what a step cannot have is left out by name.
+# It compiles niced, for the build beside it, and tests at its own priority: some tests measure time,
+# and a niced one gets no processor beside a busy step.
 set -eu
 limit=$1; shift
 log=$(mktemp)
 uptime() { cut -d. -f1 /proc/uptime; }
 start=$(uptime)
-{ timeout -k 10 "$limit" cargo test "$@" 2>&1 && echo 0 > "$log.rc" || echo $? > "$log.rc"; } | tee "$log"
+{ nice -n 10 timeout -k 10 "$limit" cargo test --no-run "$@" 2>&1 &&
+    timeout -k 10 "$limit" cargo test "$@" 2>&1 && echo 0 > "$log.rc" || echo $? > "$log.rc"; } | tee "$log"
 result=$(cat "$log.rc")
 took=$(($(uptime) - start))
 skipped=$(grep ' SKIPPED, ' "$log" || :)
