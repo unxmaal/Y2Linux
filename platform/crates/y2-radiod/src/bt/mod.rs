@@ -8,6 +8,7 @@ mod agent;
 mod answers;
 mod bus;
 mod codec;
+mod flush;
 mod ladder;
 mod links;
 mod pace;
@@ -221,6 +222,7 @@ pub struct Controller {
     scan: Scan,
     pairing: agent::Agent,
     codec: settle::Codecs,
+    flush: flush::Flush,
     ladder: ladder::Ladder,
     supervise: supervise::Supervise,
     failure: Option<Failure>,
@@ -278,6 +280,7 @@ impl Controller {
             scan: Scan::Idle,
             pairing: agent::Agent::default(),
             codec: settle::Codecs::default(),
+            flush: flush::Flush::default(),
             ladder: ladder::Ladder::default(),
             failure: None,
             published: None,

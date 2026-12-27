@@ -117,7 +117,7 @@ impl Controller {
         }
     }
 
-    fn connected(&mut self, dev: &world::Dev, now: Instant) {
+    pub(super) fn connected(&mut self, dev: &world::Dev, now: Instant) {
         let record = self.record(&dev.address);
         record.connected_since = Some(now);
         record.connecting = None;
@@ -127,7 +127,11 @@ impl Controller {
         record.ended = None;
         self.journal
             .event("peer_connected", serde_json::json!({"audio": dev.audio}));
-        self.fast_packet_types(dev);
+        let device = (self.world.adapter.as_ref())
+            .and_then(|adapter| y2p_core::hci::adapter_index(&adapter.path))
+            .unwrap_or(0);
+        self.limit_flush(dev, device);
+        self.fast_packet_types(dev, device);
         self.prefer(dev);
     }
 
@@ -144,16 +148,10 @@ impl Controller {
     /// A link the headphones opened stays on the basic packet types, which carry about 60% of a
     /// 131 kbit/s AAC stream with Wi-Fi on (a second of music, a pause, a second, ...); one the player
     /// opened is moved to the fast ones by the controller. Ask for them on the headphones' link too.
-    fn fast_packet_types(&mut self, dev: &world::Dev) {
+    fn fast_packet_types(&mut self, dev: &world::Dev, device: u16) {
         if !dev.audio {
             return;
         }
-        let device = self
-            .world
-            .adapter
-            .as_ref()
-            .and_then(|adapter| y2p_core::hci::adapter_index(&adapter.path))
-            .unwrap_or(0);
         let fields = match y2p_core::hci::allow_packet_types(device, &dev.address) {
             Ok(outcome) if outcome.outgoing => return,
             Ok(outcome) => serde_json::json!({

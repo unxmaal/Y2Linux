@@ -1,9 +1,11 @@
-//! The one HCI command the Bluetooth daemon sends itself: Change Connection Packet Type, for a link
-//! the other end opened. A link the player opens starts with every packet type the adapter has and the
+//! The HCI commands the Bluetooth daemon sends itself, over a raw socket: a time limit for music packets
+//! ([`flush`]) and Change Connection Packet Type, for a link the other end opened. A link the player opens starts with every packet type the adapter has and the
 //! controller moves it to the fast ones (EDR, 2 Mbps) by itself; a link the headphones open stays on
 //! the basic ones, which carry about 78 kbit/s of a 131 kbit/s AAC stream with Wi-Fi on (the music
 //! plays a second, waits, plays a second). Asking for the packet types again lets the controller pick.
 // SPDX-License-Identifier: GPL-2.0-only
+pub mod flush;
+
 use crate::sys;
 use std::{
     io,
@@ -23,6 +25,7 @@ const ACL_LINK: u8 = 1;
 /// HV1, HV2 and HV3 (the synchronous packets): not for an ACL link.
 const SCO_PACKET_TYPES: u16 = 0x0020 | 0x0040 | 0x0080;
 const OPCODE_CHANGE_PACKET_TYPE: u16 = 0x040f;
+const EVENT_COMMAND_COMPLETE: u8 = 0x0e;
 const EVENT_COMMAND_STATUS: u8 = 0x0f;
 const EVENT_PACKET_TYPE_CHANGED: u8 = 0x1d;
 /// How long the controller gets to answer in all: it does within a few milliseconds. The daemon's
@@ -176,16 +179,13 @@ fn raw_socket() -> io::Result<OwnedFd> {
     }
 }
 
-fn listen_for_events(fd: &OwnedFd, device: u16) -> io::Result<()> {
+/// Hear only these events of the adapter (all below 32), so other traffic cannot keep a wait going;
+/// of the answers to commands only those to `opcode`, unless it is 0.
+fn listen_for_events(fd: &OwnedFd, device: u16, events: &[u8], opcode: u16) -> io::Result<()> {
     let filter = Filter {
         types: 1 << 4,
-        // Only Command Status and Connection Packet Type Changed, so other traffic cannot keep
-        // the wait going.
-        events: [
-            1 << EVENT_COMMAND_STATUS | 1 << EVENT_PACKET_TYPE_CHANGED,
-            0,
-        ],
-        opcode: 0,
+        events: [events.iter().fold(0, |mask, event| mask | 1 << event), 0],
+        opcode,
     };
     let address = SockaddrHci {
         family: AF_BLUETOOTH as u16,
@@ -231,27 +231,54 @@ fn readable(fd: &OwnedFd, deadline: Instant) -> bool {
     unsafe { libc::poll(&mut poll, 1, ms) > 0 }
 }
 
-/// Ask the controller to use the adapter's packet types on the link to `address`, when the other end
-/// opened it. Nothing is sent for a link the player opened.
-pub fn allow_packet_types(device: u16, address: &str) -> io::Result<Outcome> {
-    let wanted =
-        parse_address(address).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let fd = raw_socket()?;
+/// What the kernel knows of the adapter.
+fn adapter(fd: &OwnedFd, device: u16) -> io::Result<DevInfo> {
     let mut info = DevInfo {
         dev_id: device,
         ..DevInfo::default()
     };
-    ioctl(&fd, HCIGETDEVINFO, &mut info)?;
+    ioctl(fd, HCIGETDEVINFO, &mut info)?;
+    Ok(info)
+}
+
+/// The adapter's link to `address`.
+fn link_to(fd: &OwnedFd, device: u16, address: &str) -> io::Result<ConnInfo> {
+    let wanted =
+        parse_address(address).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     let mut list = ConnList {
         dev_id: device,
         count: 16,
         links: [ConnInfo::default(); 16],
     };
-    ioctl(&fd, HCIGETCONNLIST, &mut list)?;
-    let link = list.links[..usize::from(list.count).min(16)]
+    ioctl(fd, HCIGETCONNLIST, &mut list)?;
+    list.links[..usize::from(list.count).min(16)]
         .iter()
         .find(|link| link.kind == ACL_LINK && link.address == wanted)
-        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        .copied()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+}
+
+/// The player's part in a link with this mode: the central sets the pace.
+fn role_of(link_mode: u32) -> &'static str {
+    const HCI_LM_MASTER: u32 = 1;
+    if link_mode & HCI_LM_MASTER != 0 {
+        "central"
+    } else {
+        "peripheral"
+    }
+}
+
+/// The player's part in the link to `address`: "central" or "peripheral".
+pub fn role(device: u16, address: &str) -> io::Result<&'static str> {
+    Ok(role_of(link_to(&raw_socket()?, device, address)?.link_mode))
+}
+
+/// Ask the controller to use the adapter's packet types on the link to `address`, when the other end
+/// opened it. Nothing is sent for a link the player opened.
+pub fn allow_packet_types(device: u16, address: &str) -> io::Result<Outcome> {
+    let fd = raw_socket()?;
+    let info = adapter(&fd, device)?;
+    let link = link_to(&fd, device, address)?;
     let packet_types = acl_packet_types(info.packet_types);
     let mut outcome = Outcome {
         handle: link.handle,
@@ -263,7 +290,12 @@ pub fn allow_packet_types(device: u16, address: &str) -> io::Result<Outcome> {
     if outcome.outgoing {
         return Ok(outcome);
     }
-    listen_for_events(&fd, device)?;
+    listen_for_events(
+        &fd,
+        device,
+        &[EVENT_COMMAND_STATUS, EVENT_PACKET_TYPE_CHANGED],
+        0,
+    )?;
     sys::write(fd.as_fd(), &command(link.handle, packet_types))?;
     let mut buffer = [0u8; 260];
     let deadline = Instant::now() + ANSWER_WITHIN;
@@ -304,6 +336,13 @@ mod tests {
     fn synchronous_packet_types_are_left_out() {
         assert_eq!(acl_packet_types(0xccf8), 0xcc18);
         assert_eq!(acl_packet_types(0x0008), 0x0008);
+    }
+
+    #[test]
+    fn the_role_is_the_links_master_bit() {
+        // HCI_LM_ENCRYPT and HCI_LM_AUTH beside it.
+        assert_eq!(role_of(0x0007), "central");
+        assert_eq!(role_of(0x0006), "peripheral");
     }
 
     #[test]
