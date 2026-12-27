@@ -141,7 +141,7 @@ y2_partition_problem() { echo 'named userdata'; }
     def test_modules_that_cannot_be_copied_end_in_rescue(self):
         result,events,_=self.exercise('modules')
         self.assertEqual(result.returncode,99,result.stderr)
-        self.assertIn('RESCUE kernel modules not copied',events)
+        self.assertIn('RESCUE b1 kernel modules not copied',events)
         self.assertIn('y2-offline-charge',events)
         self.assertNotIn('mount -t ext4',events)
 
@@ -246,7 +246,7 @@ y2_partition_problem() { echo 'named userdata'; }
         self.assertEqual(result.returncode,99,result.stderr)
         self.assertNotIn('mount -t ext4',events)
 
-    def rescued(self,supplies,plugged='',unplugged='',reason='storage',cmdline='',screen_fails=False):
+    def rescued(self,supplies,plugged='',unplugged='',reason='storage',code='b1',cmdline='',screen_fails=False):
         """The real rescue(), its console loop replaced by a wait; A charger comes and goes at these checks."""
         script=(ROOT/'initramfs/production/init').read_text()
         body=script[script.index('charger_online() {'):script.index('\n# OTA-35',script.index('rescue() {'))]
@@ -277,7 +277,7 @@ sync() { echo sync >> ROOT/ledger; }
 poweroff() { echo "poweroff $* after $n, light $(cat ROOT/sys/class/backlight/y2/bl_power)" >> ROOT/ledger; }
 """.replace('ROOT',str(p))
             body=re.sub(r'(?<![A-Za-z0-9_./])/(?:sbin|bin|dev|sys|proc|run)(?=/)',lambda m:str(p)+m.group(),body)
-            result=subprocess.run(['sh','-c',stubs+body+'rescue "$REASON"\n'],env=os.environ|{'PLUGGED':plugged,'UNPLUGGED':unplugged,'REASON':reason},
+            result=subprocess.run(['sh','-c',stubs+body+'rescue "$CODE" "$REASON"\n'],env=os.environ|{'CODE':code,'PLUGGED':plugged,'UNPLUGGED':unplugged,'REASON':reason},
                                   text=True,capture_output=True,timeout=60)
             self.assertEqual(result.returncode,0,result.stderr)
             read=lambda name:(p/name).read_text().splitlines() if (p/name).exists() else []
@@ -290,9 +290,9 @@ poweroff() { echo "poweroff $* after $n, light $(cat ROOT/sys/class/backlight/y2
         self.assertEqual(self.rescued({}),off)
 
     def test_rescue_says_what_went_wrong(self):
-        self.rescued({},reason='filesystem check failed (4) on /dev/mmcblk0p7')
+        self.rescued({},code='s2',reason='filesystem check failed (4) on /dev/mmcblk0p7')
         self.assertEqual(self.screen,(['stop reborn-splash','screen'],
-            ["Couldn't Start",'Storage could not be read.','(filesystem check failed','(4) on /dev/mmcblk0p7)',
+            ["Couldn't Start (s2)",'Storage could not be read.','(filesystem check failed','(4) on /dev/mmcblk0p7)',
              'Connect the player','to a computer.']))
         self.rescued({},screen_fails=True)
         self.assertEqual(self.screen[0][-2:],['screen','splash --failed'])
@@ -304,17 +304,18 @@ poweroff() { echo "poweroff $* after $n, light $(cat ROOT/sys/class/backlight/y2
         columns,lines=(int(re.search(r'#define '+n+r' (\d+)',ui).group(1)) for n in ('COLUMNS','LINES'))
         script=(ROOT/'initramfs/production/init').read_text()
         functions=script[script.index('rescue_words() {'):script.index('\nrescue() {')]
-        reasons=re.findall(r"\brescue '([^']*)'",script)+['filesystem check failed (127) on /dev/mmcblk0p7','missing Y2DATA: named a name that is f']
+        reasons=re.findall(r"\brescue (\w\d) '([^']*)'",script)+[('s2','filesystem check failed (127) on /dev/mmcblk0p7'),('s1','missing Y2DATA: named a name that is f')]
         self.assertGreater(len(reasons),25)
         with tempfile.TemporaryDirectory() as p:
             (Path(p)/'busybox').write_text('#!/bin/sh\n[ "$1" = killall ] || exec "$@"\n');(Path(p)/'busybox').chmod(0o755)
             functions=functions.replace('/bin/busybox',p+'/busybox').replace('/run/y2',p).replace('/sbin/y2-recovery-ui',':')
-            for reason in reasons:
-                subprocess.run(['sh','-c',functions+'\nrescue_screen "$1"','sh',reason],check=True,timeout=10)
+            for code,reason in reasons:
+                subprocess.run(['sh','-c',functions+'\nrescue_screen "$1" "$2"','sh',code,reason],check=True,timeout=10)
                 shown=(Path(p)/'recovery-screen').read_text().splitlines()
                 with self.subTest(reason=reason):
                     self.assertLessEqual(len(shown),lines)
                     self.assertLessEqual(max(map(len,shown)),columns)
+                    self.assertIn('('+code+')',shown[0])
                     self.assertIn('('+reason+')',' '.join(shown))
 
     def test_rescue_stays_on_with_a_charger(self):
