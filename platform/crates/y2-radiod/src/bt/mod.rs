@@ -292,6 +292,7 @@ impl Controller {
         );
         // The first look sees the adapter come on: a power-on for the preferred headset.
         loop {
+            // Before anything is acted on: what comes due from here on gets another pass.
             let now = pace::now();
             self.supervise.check(now);
             self.connect_bus(now);
@@ -305,7 +306,7 @@ impl Controller {
             self.publish();
             #[cfg(test)]
             self.pass_ends();
-            self.wait();
+            self.wait(now);
         }
     }
 
@@ -321,15 +322,14 @@ impl Controller {
         }
     }
 
-    /// Wait for the bus, an order, a daemon's exit or the next deadline.
-    fn wait(&mut self) {
+    /// Wait for the bus, an order, a daemon's exit or the next deadline of a pass begun at `started`.
+    fn wait(&mut self, started: Instant) {
         // A synchronous call this pass (an observation, a property) may have queued messages that
         // the bus descriptor no longer announces: handle them before sleeping.
         if self.drain_bus() > 0 || self.dirty {
             return;
         }
-        let now = pace::now();
-        let until = self.next_deadline(now);
+        let until = self.next_deadline(started);
         let mut fds = vec![libc::pollfd {
             fd: self.wake.fd(),
             events: libc::POLLIN,
@@ -339,7 +339,7 @@ impl Controller {
             fds.push(bus.pollfd());
         }
         fds.extend(self.supervise.pollfds());
-        let left = pace::real(until.saturating_duration_since(now));
+        let left = pace::real(until.saturating_duration_since(pace::now()));
         let _ = y2p_core::sys::poll(&mut fds, left, y2p_core::sys::Rounding::Up);
         self.wake.drain();
         if fds.iter().skip(1).any(|fd| fd.revents != 0) {
@@ -348,21 +348,23 @@ impl Controller {
         }
     }
 
-    /// The earliest time something is due (at most a minute: the observation backstop).
-    fn next_deadline(&self, now: Instant) -> Instant {
-        let mut until = now + Duration::from_secs(60);
+    /// The earliest time something is due (at most a minute: the observation backstop), for a pass
+    /// begun at `started`.
+    fn next_deadline(&self, started: Instant) -> Instant {
+        let mut until = started + Duration::from_secs(60);
         if self.dirty {
-            return now;
+            return started;
         }
-        // Only what lies ahead: whatever was due has had its turn in this pass, and a past time that
+        // Only what was not due yet when the pass began: that has had its turn, and a past time that
         // could not be acted on (a power retry time while the power is right, an episode while the
-        // adapter is off, a try while its page runs) must not turn the wait into a spin.
+        // adapter is off, a try while its page runs) must not turn the wait into a spin. What came
+        // due since may have been missed: it is past now and ends the wait at once.
         let mut consider = |at: Option<Instant>| {
-            if let Some(at) = at.filter(|at| *at > now) {
+            if let Some(at) = at.filter(|at| *at > started) {
                 until = until.min(at);
             }
         };
-        consider(self.bus.as_ref().and_then(bus::Bus::next_deadline));
+        consider(self.bus.as_ref().and_then(|bus| bus.next_deadline(started)));
         if self.bus.is_none() {
             consider(Some(self.bus_retry));
         }
@@ -377,15 +379,15 @@ impl Controller {
         consider(self.discovery.as_ref().map(|d| d.until));
         consider(self.unwanted_search().then_some(self.search_end));
         consider(self.repair.as_ref().map(|(_, until)| *until));
-        consider(self.pairing.deadline());
+        consider(self.pairing.deadline(started));
         consider((!self.power.in_flight).then_some(self.power.next));
         consider(self.power.cycle.map(|at| at + Duration::from_secs(2)));
         if let Sleep::Going { until: at, .. } = &self.sleep {
             consider(Some(*at));
         }
-        consider(self.supervise.next());
-        consider(self.codec.next());
-        until.max(now)
+        consider(self.supervise.next(started));
+        consider(self.codec.next(started));
+        until
     }
 
     /// The headset to keep connected: the one the owner tapped, else the preferred one when it

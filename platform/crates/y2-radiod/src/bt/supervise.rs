@@ -126,9 +126,10 @@ impl Supervise {
                 continue;
             }
             daemon.starts.push_back(now);
-            daemon.next = Some(now + SPACING);
             let name = daemon.name;
             let started = self.start(which);
+            // From its end: a start that failed slowly is not repeated at once.
+            self.daemon(which).next = Some(pace::now() + SPACING);
             self.journal.event(
                 "daemon_start",
                 serde_json::json!({"daemon": name, "started": started}),
@@ -295,11 +296,13 @@ impl Supervise {
         }
     }
 
-    pub fn next(&self) -> Option<Instant> {
+    /// The first start after `started`.
+    pub fn next(&self, started: Instant) -> Option<Instant> {
         [&self.bluez, &self.bluealsa]
             .iter()
             .filter(|d| d.pidfd.is_none())
             .filter_map(|d| d.next)
+            .filter(|at| *at > started)
             .min()
     }
 }

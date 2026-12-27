@@ -68,11 +68,13 @@ pub struct Codecs {
 }
 
 impl Codecs {
-    pub fn next(&self) -> Option<Instant> {
+    /// The first time after `started` to decide or change again.
+    pub fn next(&self, started: Instant) -> Option<Instant> {
         self.runs
             .values()
             .flat_map(|run| [run.retry_at, run.wait])
             .flatten()
+            .filter(|at| *at > started)
             .min()
     }
 

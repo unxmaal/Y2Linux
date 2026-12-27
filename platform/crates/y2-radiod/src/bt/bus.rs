@@ -121,8 +121,10 @@ impl Bus {
         }
     }
 
-    pub fn next_deadline(&self) -> Option<Instant> {
-        self.calls.values().map(|call| call.deadline).min()
+    /// The first deadline after `started`.
+    pub fn next_deadline(&self, started: Instant) -> Option<Instant> {
+        let deadlines = self.calls.values().map(|call| call.deadline);
+        deadlines.filter(|at| *at > started).min()
     }
 
     /// Send a method call; its answer comes back through [`Controller::answer`].
@@ -201,7 +203,7 @@ impl Controller {
                 self.journal.event("bus_connected", serde_json::json!({}));
             }
             Err(error) => {
-                self.bus_retry = now + Duration::from_secs(2);
+                self.bus_retry = pace::now() + Duration::from_secs(2);
                 self.journal
                     .event("bus_unavailable", serde_json::json!({"error": error}));
             }
