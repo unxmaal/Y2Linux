@@ -473,6 +473,24 @@ def check_sums(folder):
         raise SystemExit(f'{folder}: not what was built, nothing is signed\n- ' + '\n- '.join(wrong))
 
 
+def check_key(args):
+    """The trust file's entry for --key-id, if --key is that key: what players would accept."""
+    package = package_tools()
+    try:
+        entry = package.trusted_key(args.trust, args.key_id)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    if package.public_half(args.key).hex() != entry['public_key_hex']:
+        raise SystemExit(f'{args.trust}: the key given is not the one listed as {args.key_id}')
+    return entry
+
+
+def check_sequence(entry, sequence, args):
+    if not entry['minimum_sequence'] <= sequence <= entry['maximum_sequence']:
+        raise SystemExit(f'{args.trust}: {args.key_id} may not sign sequence {sequence}, only '
+                         f'{entry["minimum_sequence"]} to {entry["maximum_sequence"]}')
+
+
 def read_index(path):
     """The release index the channel serves now, from a file."""
     try:
@@ -506,7 +524,8 @@ def sign(args):
         raise SystemExit(f'{source} is build {facts["label"]}, not {args.label}')
     previous = read_index(args.previous_index) if args.previous_index else None
     package = package_tools()
-    package.sign(b'', args.key)  # a key that cannot sign fails here, not after minutes of compressing
+    versions = json.loads((source / 'update/metadata/versions.json').read_text())
+    check_sequence(check_key(args), versions['update_sequence'], args)
     part = release / 'assets.part'
     for stale in (part, ota):  # a failed attempt
         shutil.rmtree(stale, ignore_errors=True)
@@ -813,6 +832,7 @@ def withdraw(args):
     if not args.yes:
         raise SystemExit('withdrawing a release is outward-facing: pass --yes once the owner said so')
     package = package_tools()
+    key = check_key(args)
     index = current_index(args.repo)
     if index is None:
         raise SystemExit('the channel has no release index yet')
@@ -843,6 +863,7 @@ def withdraw(args):
         if not good:
             raise SystemExit('no earlier release left to offer')
         latest = max(good, key=lambda c: c['sequence'])
+    check_sequence(key, latest['sequence'], args)
     with tempfile.TemporaryDirectory(prefix='y2-release-index-') as folder:
         write_index(folder, latest, withdrawn, args)
         if latest['tag'] != index['latest']['tag']:
@@ -920,7 +941,9 @@ def main():
 
     def signer(p):
         p.add_argument('--key', type=local, required=True, help='the private signing key')
-        p.add_argument('--key-id', required=True, help='its id in the trust store (tools/update/trust.json)')
+        p.add_argument('--key-id', required=True, help='its id in the trust file')
+        p.add_argument('--trust', type=local, default=PROJECT / 'tools/update/trust.json', metavar='FILE',
+                       help='the keys players accept (default: tools/update/trust.json); another key is refused')
 
     p = sub.add_parser('bump', help='set the release identity in both repositories')
     p.add_argument('--version', required=True)

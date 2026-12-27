@@ -36,6 +36,7 @@ def sodium():
     lib = ctypes.CDLL(sodium_name())
     lib.sodium_init.restype = ctypes.c_int
     lib.crypto_sign_keypair.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    lib.crypto_sign_seed_keypair.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     lib.crypto_sign_detached.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
                                        ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p]
     if lib.sodium_init() < 0:
@@ -68,13 +69,31 @@ def keygen(private):
     return public.raw.hex()
 
 
-def sign(raw, private):
+def secret_key(private):
+    """The key in a buffer the caller wipes."""
     fd = os.open(private, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd, 'rb') as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size != 64:
             raise ValueError('expected private mode-0600 libsodium Ed25519 key')
-        secret = ctypes.create_string_buffer(stream.read(64), 64)
+        return ctypes.create_string_buffer(stream.read(64), 64)
+
+
+def public_half(private):
+    """The public key of a private key file, computed from its seed; nothing is signed."""
+    secret = secret_key(private)
+    public, again = ctypes.create_string_buffer(32), ctypes.create_string_buffer(64)
+    try:
+        if sodium().crypto_sign_seed_keypair(public, again, secret) or again.raw != secret.raw:
+            raise ValueError('not a libsodium Ed25519 key: its two halves do not belong together')
+        return public.raw
+    finally:
+        ctypes.memset(secret, 0, 64)
+        ctypes.memset(again, 0, 64)
+
+
+def sign(raw, private):
+    secret = secret_key(private)
     signature = ctypes.create_string_buffer(64)
     length = ctypes.c_ulonglong()
     try:
@@ -217,6 +236,30 @@ def candidate(folder, output, private, key_id, notes='', rollback_allowed=False,
     return build(folder / 'Y2ROOT.img', versions, output, private, key_id, versions['update_sequence'],
                  allow_downgrade=reinstall, rollback_allowed=rollback_allowed, bootimg=folder / 'BOOTIMG.img',
                  recovery=folder / 'recovery-install/RECOVERY.img', notes=notes)
+
+
+def trusted_key(trust, key_id):
+    """The entry of an active key in a trust file, by the rules of y2-update-core (core.c, verify and
+    verify_index). The purpose is no rule there for a package that asks for no downgrade."""
+    def whole(value):
+        return type(value) is int
+    try:
+        store = json.loads(Path(trust).read_text())
+        keys = store['keys']
+        good = (whole(store['schema']) and store['schema'] == 1 and isinstance(keys, list) and len(keys) <= 16
+                and all(isinstance(key['id'], str) and isinstance(key['status'], str)
+                        and re.fullmatch('[0-9a-f]{64}', key['public_key_hex'])
+                        and whole(key['minimum_sequence']) and whole(key['maximum_sequence']) for key in keys))
+    except (OSError, ValueError, KeyError, TypeError):
+        good = False
+    if not good:
+        raise ValueError(f'{trust}: not a readable trust file')
+    found = [key for key in keys if key['id'] == key_id]
+    if len(found) != 1:
+        raise ValueError(f'{trust}: {"names twice" if found else "does not name"} the key {key_id}')
+    if found[0]['status'] != 'active':
+        raise ValueError(f'{trust}: the key {key_id} is not active')
+    return found[0]
 
 
 # The images of a sealed candidate folder; `candidate` also reads its metadata/versions.json and SHA256SUMS.
