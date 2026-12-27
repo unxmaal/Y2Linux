@@ -130,7 +130,7 @@ class Platform(unittest.TestCase):
             self.assertIn(part, text)
         for module in ('differential', 'argparse', 'devices', 'observation', 'power_rpc',
                        'reports', 'suspend'):
-            self.assertIn(f'tests.test_platform_{module}', text)
+            self.assertIn(f'tests/test_platform_{module}.py', text)
 
     def test_other_modules_do_not_run_it_again(self):
         # Ten minutes for each change of a file the step only had to count.
@@ -154,6 +154,9 @@ class Platform(unittest.TestCase):
         self.assertIn("grep -v 'no user namespace'", text)
         self.assertIn('test_daemon_and_clients_match_the_golden',
                       (IMAGE / 'Dockerfile').read_text())
+        # Every other golden on disk is compared, or the step fails; the log says how many.
+        self.assertIn('tests/platform_recorded.py --without power/power-conversation ', text)
+        self.assertIn("grep 'recorded cases compared' /tmp/cases.log", text)
 
     def test_the_tests_for_root_run_as_root(self):
         text = text_of('platform-test')
@@ -168,7 +171,7 @@ class Platform(unittest.TestCase):
         text = text_of('platform-test')
         self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
         self.assertIn('RUST_TEST_THREADS=6', text)
-        self.assertIn('taskset -c 0-5 python3 -m unittest', text)
+        self.assertIn('taskset -c 0-5 python3 tests/platform_recorded.py', text)
 
 
 class Reborn(unittest.TestCase):
