@@ -226,7 +226,8 @@ class Shell:
         self.own_user()
         text = self.scripts['S90'].read_text()
         self.assertIn('up + 25', text, NOT_CALLED)
-        self.write('S90', text.replace('up + 25', 'up + 1'))
+        # The uptime is in whole seconds: 2 is at least one, 1 can be none.
+        self.write('S90', text.replace('up + 25', 'up + 2'))
         # Not even a TERM ends it.
         self.repair("trap '' TERM\necho $$ > hangs\nwhile :; do sleep 0.1; done")
         began = time.monotonic()
