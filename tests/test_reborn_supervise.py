@@ -5,6 +5,7 @@ runs for real against a fake file tree."""
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import stat
@@ -52,7 +53,7 @@ class Supervise(unittest.TestCase):
         for path in ('/data', '/run', '/usr/bin/reborn', '/usr/libexec/reborn-splash', '/usr/sbin/y2-platform',
                      '/usr/libexec/y2-recovery-ui', '/usr/share/reborn', '/sys/block', '/sys/class'):
             text = text.replace(path, str(self.root) + path)
-        text = text.replace('sleep $((attempt * 2))', 'sleep 0').replace('nap 5', 'nap 0.05')
+        text = text.replace('$((attempt * 2))', '0').replace('nap 5', 'nap 0.05')
         # BusyBox sh runs its own killall whatever PATH says, so the names are rewritten too.
         for name in ('killall', 'chgrp'):
             text = text.replace(name, str(self.root / 'stand' / name))
@@ -157,6 +158,7 @@ class Supervise(unittest.TestCase):
                          ['{"event":"restart_budget_exhausted","attempts":1}'])
         self.assertEqual(self.lines('reborn.log'), [])
         # A card change starts it anew, once.
+        self.screens(1)
         (self.root / 'sys/block/mmcblk1').mkdir()
         self.wait(lambda: len(self.lines('ui.log')) == 3)
         self.assertEqual(self.lines('platform.log').count('player-start'), 2)
@@ -210,6 +212,7 @@ class Supervise(unittest.TestCase):
         self.put('data/updates/state.json', '{"state": "PendingHealth"}')
         self.start()
         self.wait(lambda: self.reports() == ['report save --to internal --topic crash'])
+        self.screens(1, 'splash.log')
         (self.root / 'sys/block/mmcblk1').mkdir()               # a new budget, the same boot
         self.wait(lambda: len(self.lines('splash.log')) == 3)
         time.sleep(.3)
@@ -230,9 +233,11 @@ class Supervise(unittest.TestCase):
         self.wait(lambda: 'No report could be saved.' in self.lines('run/y2/recovery-screen'))
         self.assertEqual(self.reports(), nowhere)
         self.put('saves-on', 'sd\n')
+        self.screens(1, 'splash.log')
         (self.root / 'sys/block/mmcblk1').mkdir()
         self.wait(lambda: self.reports() == nowhere * 2)
         self.wait(lambda: self.lines('run/y2/player/report-saved') == ['sd'])
+        self.screens(2, 'splash.log')
         (self.root / 'sys/block/mmcblk1').rmdir()               # it is saved now
         self.wait(lambda: len(self.lines('splash.log')) == 5)
         time.sleep(.3)
@@ -244,6 +249,48 @@ class Supervise(unittest.TestCase):
         self.process.send_signal(signal.SIGTERM)         # S90reborn stop signals the supervisor only
         self.assertEqual(self.process.wait(timeout=3), 0)
         self.wait(lambda: self.lines('splash.log') == ['start --failed', 'stop'], seconds=3)
+
+    def test_a_stop_ends_the_pause_before_the_next_start(self):
+        # The player's BusyBox runs the `sleep` program; another one may have its own, which a stop ends.
+        text = self.script.read_text().replace('sleep ', shutil.which('sleep') + ' ')
+        self.script.write_text(re.sub(r'(sleep|nap) 0\n', r'\1 8\n', text))
+        self.start()
+        self.wait(lambda: self.lines('data/logs/player/supervisor-last.json'))
+        time.sleep(.2)
+        self.process.send_signal(signal.SIGTERM)
+        self.assertEqual(self.process.wait(timeout=3), 0)
+        self.assertEqual(self.lines('reborn.log'), ['run'])
+
+    def test_a_stop_while_a_program_is_started_leaves_none_behind(self):
+        """The stop comes after the start, before the script has noted the pid."""
+        text = self.script.read_text()
+        notes = list(re.finditer(r'^ *(child|screen)=\$!$', text, re.M))
+        lives = 'while :; do sleep 0.02; done\n'
+        self.assertEqual(len(notes), 4)
+        for name, note in zip(('repair', 'player', 'old screen', 'text screen'), notes):
+            with self.subTest(name):
+                self.script.write_text(text[:note.start()] + 'kill -TERM $$\n' + text[note.start():])
+                (self.root / 'usr/libexec/y2-recovery-ui').unlink(missing_ok=True)
+                if name == 'repair':
+                    self.refuse(lives)
+                    (self.root / 'stand/killall').write_text('#!/bin/sh\nmkdir %s\n' % (self.root / 'sys/block/mmcblk1'))
+                elif name == 'player':
+                    (self.root / 'run/y2/player/start-refused').unlink()
+                    self.tool('usr/bin/reborn', lives)
+                else:
+                    self.reborn_exit(101)
+                    if name == 'text screen':
+                        self.text_screen()
+                self.begin()
+                self.assertEqual(self.process.wait(timeout=5), 0)
+                self.wait(self.none_left, 3)
+
+    def none_left(self):
+        try:
+            os.killpg(self.process.pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
 
     def begin(self):
         self.start()
@@ -300,10 +347,17 @@ class Supervise(unittest.TestCase):
         self.process.send_signal(signal.SIGTERM)
         self.assertEqual(self.process.wait(timeout=3), 0)
 
+    def screens(self, number, log='ui.log'):
+        """That many screens have started. The text is there before the program is: one that is ended
+        until then writes no line."""
+        self.wait(lambda: sum(line.startswith('start') for line in self.lines(log)) >= number)
+
     def shown(self, **says):
         self.reborn_says(*says.pop('records'), **says)
+        before = sum(line.startswith('start') for line in self.lines('ui.log'))
         self.begin()
         lines = self.saved_screen()
+        self.screens(before + 1)
         self.stop()
         return lines
 
@@ -353,6 +407,7 @@ class Supervise(unittest.TestCase):
                   % (self.root / 'platform.log', self.root / 'go'))
         self.begin()
         self.assertEqual(self.screen()[-2], 'Saving a report...')
+        self.screens(4)
         (self.root / 'sys/block/mmcblk1').mkdir()       # a new budget while still saving
         self.wait(lambda: len(self.lines('reborn.log')) >= 10)
         self.wait(lambda: self.lines('ui.log')[-1] == 'start reborn-splash')
@@ -741,6 +796,7 @@ class Supervise(unittest.TestCase):
         self.begin()
         self.assertEqual(self.saved_screen(), self.REFUSED)
         for changes in (1, 2):
+            self.screens(changes)
             self.change_card()
             self.wait(lambda: len(self.lines('ui.log')) == 1 + 2 * changes)
             time.sleep(.3)

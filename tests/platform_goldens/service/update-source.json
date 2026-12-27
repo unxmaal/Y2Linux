@@ -1,0 +1,60 @@
+{
+ "argv": [
+  "update",
+  "source",
+  "--source",
+  "upstream"
+ ],
+ "calls": [],
+ "exit": 0,
+ "stdout": {
+  "channel": "upstream",
+  "download": null,
+  "failure": null,
+  "full_system": true,
+  "last_check": null,
+  "physical_qualification": false,
+  "schema": 1,
+  "sources": [
+   {
+    "chosen": false,
+    "id": "own",
+    "one_way": false,
+    "title": "Own"
+   },
+   {
+    "chosen": true,
+    "id": "upstream",
+    "one_way": true,
+    "title": "Upstream"
+   }
+  ],
+  "state": "Idle"
+ },
+ "tree": {
+  "added": {
+   "/data/updates/.stage.lock": {
+    "content": [],
+    "mode": "0o600",
+    "type": "file"
+   },
+   "/data/updates/source.json": {
+    "content": {
+     "id": "upstream",
+     "schema": 1
+    },
+    "mode": "0o600",
+    "type": "file"
+   }
+  },
+  "changed": {
+   "/data/updates": {
+    "mode": "0o700",
+    "type": "dir"
+   }
+  },
+  "removed": [
+   "/data/updates/download.json"
+  ]
+ }
+}
