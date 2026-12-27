@@ -371,6 +371,29 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.root/'root.img').read_bytes(), before)
         self.assertEqual(self.run_core('boot-check', expected=11)['state'], 'RescueRequired')
 
+    def test_a_fresh_install_ends_a_stuck_update_and_its_request(self):
+        # Left in MISC, the request would also stop the stock firmware from starting.
+        self.run_core('queue')
+        self.run_core('prepare')
+        self.run_core('recovery', expected=91, fault='write_interrupt', recovery=True)
+        (self.base/'previous.ext4.gz').write_bytes(b'bad')
+        self.boot('b')
+        self.run_core('recovery', expected=1, recovery=True)
+        self.assertEqual(self.misc()[0], b'boot-recovery')
+        shutil.rmtree(self.base)  # the first install writes a new data partition
+        self.base.mkdir(mode=0o755)  # as Y2DATA.img holds it
+        self.base.chmod(0o755)
+        self.boot('c')
+        self.assertEqual(self.run_core('recovery', recovery=True)['outcome'], 'nothing')
+        self.assertEqual(self.misc(), (b'', b''))
+        self.assertEqual(self.base.stat().st_mode & 0o777, 0o700)
+
+    def test_a_folder_others_may_write_to_is_refused(self):
+        self.base.chmod(0o770)
+        refused = self.run_core('recovery', expected=1, recovery=True)
+        self.assertEqual(refused['failure'], 'update state permissions')
+        self.assertEqual(self.base.stat().st_mode & 0o777, 0o770)
+
     def test_unconfirmed_health_routes_to_recovery_and_restores(self):
         self.install()
         for boot in ('new-1', 'new-2'):

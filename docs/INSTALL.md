@@ -202,6 +202,11 @@ everything, then tick only BOOTIMG → `boot.img`, RECOVERY → `recovery.img`, 
 data) and erases Y2Linux and its data. Never tick PRELOADER, UBOOT/LK, MBR/EBR, NVRAM, PROTECT
 or SECCFG.
 
+**If an update is stuck, install Y2Linux fresh first and start it once.** A stuck update leaves
+a request in the MISC partition, which no install writes; stock then opens its own recovery at
+every start. A fresh install (the one that also writes USRDATA) shows *Nothing to install* once
+and clears the request.
+
 It does not restore the old FAT format of the player's storage (the stock package has no image
 for it, and stock Android cannot read Internal Storage): **copy your music to a computer first**;
 stock Android then has to format that storage ([Storage](STORAGE.md#going-back-to-stock)).
