@@ -405,12 +405,6 @@ python3 /project/tools/build/check_config.py /in/.config /project/kernel/config/
 echo passed > /kernel-check
 SH
 
-# The short checks, built by themselves before the long steps share the jobs.
-FROM scratch AS early
-COPY --link --from=env-check /env-checked /
-COPY --link --from=observer-test /observer-selftest /
-COPY --link --from=kernel-check /kernel-check /
-
 # The code-quality limits of the platform's and Reborn's Rust code, and that every test module is
 # run by something.
 FROM base AS quality-test
@@ -499,7 +493,6 @@ SH
 # FFmpeg for this machine, which Reborn's tests link: the version and archive of the image's.
 FROM test-base AS ffmpeg-host
 COPY --parents --from=proj tools/production/ffmpeg9.py /in/
-COPY helpers/check_jobs.sh /usr/local/lib/
 ARG JOBS= ALONE=
 RUN --network=none --mount=type=bind,from=dl,source=ffmpeg,target=/dl \
     --mount=type=tmpfs,target=/build <<SH
@@ -514,10 +507,22 @@ cd /build
     { tail -n 40 /build/configure.log; exit 1; }
 # Left out without a word when zlib's headers are missing; covers and skins need it.
 grep -q 'CONFIG_PNG_DECODER 1' config_components.h || { echo 'FFmpeg without PNG'; exit 1; }
-nice make -j$(sh /usr/local/lib/check_jobs.sh reborn-test) >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
+# Built with the short checks (early): all but one job for each of those three, or all.
+jobs=$(nproc)
+[ $jobs -le ${JOBS:-12} ] || jobs=${JOBS:-12}
+[ -n "$ALONE" ] || [ $jobs -le 3 ] || jobs=$((jobs - 3))
+nice make -j$jobs >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
 make install >/dev/null
 rm -rf /ffmpeg/share
 SH
+
+# The short checks and the FFmpeg Reborn's check needs, built by themselves before the long steps
+# share the jobs.
+FROM scratch AS early
+COPY --link --from=env-check /env-checked /
+COPY --link --from=observer-test /observer-selftest /
+COPY --link --from=kernel-check /kernel-check /
+COPY --link --from=ffmpeg-host /ffmpeg /ffmpeg
 
 # Reborn: format, clippy, its tests and the Wi-Fi Share page's. REBORN_ALL_TESTS makes a test that
 # lacks something fail instead of passing without a word. Left out by name, with --skip below: three

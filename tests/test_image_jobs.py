@@ -60,7 +60,8 @@ class Shares(unittest.TestCase):
     def test_ffmpeg_leaves_one_to_each_short_check_beside_it(self):
         self.assertEqual(self.share('ffmpeg-host', 64), 9)
         self.assertEqual(self.share('ffmpeg-host', 64, '6'), 3)
-        self.assertEqual(self.share('ffmpeg-host', 2), 1)
+        self.assertEqual(self.share('ffmpeg-host', 4), 1)
+        self.assertEqual(self.share('ffmpeg-host', 2), 2)
         self.assertEqual(self.share('ffmpeg-host', 4, alone='1'), 4)
 
     def test_no_more_than_there_are_processors(self):

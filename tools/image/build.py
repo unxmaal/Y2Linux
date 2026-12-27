@@ -2,11 +2,11 @@
 """Build the image with BuildKit (docker context "rootless") from two commits.
 
 The quality limits are checked first and alone, before anything is compiled. Then the kernel is
-built, alone too, then the short checks, then everything else with the platform's and Reborn's
-checks beside it. No more than 12 jobs run, the checks' counted, and no more than there are
-processors (helpers/jobs.sh, check_jobs.sh); --jobs lowers that. The first check that fails ends the build, which
-names it last: no output exists without every check's stamp. --fresh-tests makes the checks run
-again although nothing changed, as a release does.
+built, alone too, then the short checks and the tests' FFmpeg, then everything else with the
+platform's and Reborn's checks beside it. No more than 12 jobs run, the checks' counted, and no more
+than there are processors (helpers/jobs.sh, check_jobs.sh); --jobs lowers that. The first check that
+fails ends the build, which names it last: no output exists without every check's stamp.
+--fresh-tests makes the checks run again although nothing changed, as a release does.
 Everything the build is given comes from the commits (contexts.py) or from host folders. The
 commits lock the files of downloads and buildroot-dl by hash, and the Rust archives, which are
 fetched here and checked again inside. The files of the locked environment are compared inside
