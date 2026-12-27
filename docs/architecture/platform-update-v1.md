@@ -100,7 +100,7 @@ release key by `tools/production/release.py publish` (`tools/update/package.py r
   one came out since (the next check offers that one). If the index lists N as withdrawn, nothing is
   downloaded: download.json offers the index's current release and the stage fails with
   `update_release_withdrawn`. Any other sequence than the offer's: `update_release_changed` (#157).
-- **Withdrawing** (`release.py withdraw --tag … --reason … --yes`) re-signs the index with the release
+- **Withdrawing** (`release.py withdraw --repo … --key … --key-id … --tag … --reason … --yes`) re-signs the index with the release
   listed under `withdrawn`; if it was the newest, the newest earlier good release becomes `latest`,
   is marked latest on GitHub (players before the index read `releases/latest/download/manifest.json`,
   which then refuses as a downgrade, i.e. up to date) and carries the new index. The release page gets
