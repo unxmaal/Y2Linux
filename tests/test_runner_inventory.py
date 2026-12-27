@@ -65,7 +65,7 @@ class EveryGroupRuns(unittest.TestCase):
             text = SCRIPT.read_text().replace('/project', temporary).replace('/build', temporary)
             result = subprocess.run(['sh', '-c', text], capture_output=True, text=True,
                                     env={'PATH': f'{root}/bin:/usr/bin:/bin'})
-            calls = (root / 'calls').read_text().splitlines()
+            calls = (root / 'calls').read_text().replace(temporary, '').splitlines()
         return result, [call for call in calls if ' -m unittest ' in call], calls
 
     def test_a_failed_group_hides_no_other(self):
