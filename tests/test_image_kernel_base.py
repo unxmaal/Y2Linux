@@ -53,7 +53,7 @@ class Layers(unittest.TestCase):
     def test_the_check_is_a_step_of_the_lower_layer(self):
         text = text_of('kernel-base')
         self.assertIn('helpers/kernel_base.py', text)
-        self.assertLess(text.index('vmlinux.a'), text.index('python3 /tmp/kernel_base.py /build/kernel'))
+        self.assertLess(text.index('KBUILD_MODULES=y .\n'), text.index('python3 /tmp/kernel_base.py /build/kernel'))
 
     def test_the_upper_layer_makes_the_whole_kernel_from_our_folders(self):
         text = text_of('kernel')

@@ -127,7 +127,7 @@ python3 /project/tools/build/check_config.py /build/kernel/.config $config
 jobs=$(nproc)
 [ $jobs -le ${JOBS:-12} ] || jobs=${JOBS:-12}
 # Every object, built in or of a module; nothing is linked, as that needs ours.
-nice make -C /src O=/build/kernel -j$jobs KBUILD_MODULES=y vmlinux.a
+nice make -C /src O=/build/kernel -j$jobs KBUILD_MODULES=y .
 python3 /tmp/kernel_base.py /build/kernel /src/drivers/y2/spm.h /project/kernel/platform/*.h
 SH
 
