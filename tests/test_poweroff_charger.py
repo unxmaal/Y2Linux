@@ -69,7 +69,7 @@ struct device; struct sys_off_data { void *cb_data; };
 struct y2_charger { struct device *dev; void *map; };
 static jmp_buf out;
 static unsigned now, con0_at, held_until, resets, resets_to_fail, bbpu_writes, trigger_writes, logs;
-static int fail_reads;
+static int fail_reads; static unsigned long_press_off;
 static int regmap_read(void *map, unsigned reg, unsigned *value)
 {
  (void)map;
@@ -88,6 +88,11 @@ static int regmap_write(void *map, unsigned reg, unsigned value)
  else assert(0);
  return 0;
 }
+static int regmap_update_bits(void *map, unsigned reg, unsigned mask, unsigned value)
+{
+ (void)map; assert(reg == 0x11a && mask == 0x40 && !value); long_press_off++;
+ return 0;
+}
 static void mdelay(unsigned ms) { assert(ms == 1000); now++; }
 #define dev_emerg(dev, ...) ((void)(dev), logs++)
 static void y2_charger_rgu_reset(struct y2_charger *c)
@@ -101,8 +106,9 @@ static unsigned run(unsigned charger_at, unsigned held, unsigned fail)
 {
  struct y2_charger c = {0}; struct sys_off_data d = { &c };
  now = 0; con0_at = charger_at; held_until = held; resets = 0; resets_to_fail = fail;
- bbpu_writes = trigger_writes = logs = 0;
+ bbpu_writes = trigger_writes = logs = long_press_off = 0;
  if (!setjmp(out)) { y2_charger_power_off_last(&d); assert(!"returned"); }
+ assert(long_press_off == 1);
  return now;
 }
 int main(void)
@@ -113,8 +119,9 @@ int main(void)
  assert(run(~0U, 0, 0) == 1 && bbpu_writes == 1 && trigger_writes == 1);
  /* Power held: the power-down stays asserted, reset 2 s after the release. */
  assert(run(~0U, 6, 0) == 7 && bbpu_writes == 7);
- /* Held past the bound: reset anyway (LK may then boot; never a hang). */
- assert(run(~0U, 100, 0) == Y2_POWEROFF_LAST_SECONDS);
+ /* F92 (#199): held for hours: no reset (it would start the player again), the power-down stays
+  * asserted all along; the release still ends it. */
+ assert(run(~0U, 40000, 0) == 40001 && bbpu_writes == 40001 && resets == 1);
  /* A charger plugged in while waiting: reset at once. */
  assert(run(3, 100, 0) == 3);
  /* Failed resets are retried each second and never returned from; told once. */

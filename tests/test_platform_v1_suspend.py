@@ -37,33 +37,6 @@ int main(void){
 }
 ''')
 
-    def test_a_settle_count_out_of_range_is_refused_before_the_suspend_pcm(self):
-        run_c(r'''
-#include <assert.h>
-#include <errno.h>
-#include "spm-policy.h"
-#include "spm-regs.h"
-#include "spm-suspend-policy.h"
-static unsigned regs[1024], high_reads, kicks, waited;
-static unsigned rd(void *p,unsigned r){
- if(r==SPM_CLK_SETTLE && high_reads){ high_reads--; return 100; }
- if(r==SPM_PCM_REG13_DATA) return R13_UART_CLK_OFF_ACK;
- return regs[r/4]; }
-static void wr(void *p,unsigned r,unsigned v){ if(r==SPM_PCM_CON0 && (v&CON0_PCM_KICK)) kicks++; regs[r/4]=v; }
-static void wait(unsigned n){ waited+=n; }
-int main(void){
- struct y2_spm_io io={0,rd,wr,wait};
- high_reads=~0U;
- assert(y2_spm_suspend_arm(&io,0x81000000,0,Y2_SPM_TIMER)==-EAGAIN);
- assert(!kicks && waited==10);
- high_reads=0;
- assert(!y2_spm_suspend_restore(&io,0x81001000));
- /* One late read does not cost the sleep. */
- kicks=0;high_reads=1;
- assert(!y2_spm_suspend_arm(&io,0x81000000,0,Y2_SPM_TIMER) && kicks==1);
-}
-''')
-
     def test_actual_platform_entry_balances_abort_and_checks_all_restores(self):
         source = (ROOT/'kernel/platform/spm.c').read_text()
         run_c(r'''
@@ -93,7 +66,7 @@ typedef int suspend_state_t;typedef uint64_t u64;
 static unsigned biureg=0x12345678,spmregs[1024];
 static void *spm_base=spmregs,*spm_biu=&biureg;
 static int spm_lock;static bool spm_broken,suspend_cirq_pending;
-static unsigned entries,resumes,aborts,last_wake,last_ticks,last_debug,last_event,last_r13,suspend_restore_failures,last_sleep_isr,last_cpu_wake;
+static unsigned last_md_settle,entries,resumes,aborts,last_wake,last_ticks,last_debug,last_event,last_r13,suspend_restore_failures,last_sleep_isr,last_cpu_wake;
 static int last_result;static u64 resume_restore_ns;
 #define Y2_SPM_TICKS(s) ((s)*32768U)
 static unsigned maintenance_seconds=1800,armed_seconds=1800;
@@ -115,7 +88,7 @@ static void writel(unsigned v,void *p){if(bad_biu)v^=1;*(unsigned*)p=v;}
 static bool suspend_infra_pdn;static unsigned infra_pdn_entries,infra_pdn_restore_failures;
 static int y2_infra_pdn_save(void){return -ENODEV;}
 static int y2_infra_pdn_restore(void){return 0;}
-static int y2_spm_suspend_arm(struct y2_spm_io *io,unsigned addr,unsigned infra,unsigned timer){(void)infra;(void)timer;return fail_arm;}
+static int y2_spm_suspend_arm(struct y2_spm_io *io,unsigned addr,unsigned infra,unsigned timer,unsigned *settle){(void)infra;(void)timer;*settle=7;return fail_arm;}
 static int y2_spm_finish(unsigned long n){return 0;}
 static int cpu_suspend(unsigned long n,int(*fn)(unsigned long)){assert(n==0);sleeps++;return fail_sleep;}
 static int y2_spm_suspend_restore(struct y2_spm_io *io,unsigned addr){normal_restores++;return fail_restore;}

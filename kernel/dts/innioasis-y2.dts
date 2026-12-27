@@ -454,6 +454,25 @@
         clocks = <&y2clk Y2_CLK_MSDC0_SRC>, <&y2clk Y2_CLK_MSDC0>, <&y2clk Y2_CLK_MSDC0>;
         clock-names = "source", "hclk", "source_cg";
         bus-width = <1>; max-frequency = <13000000>; non-removable; no-sd; no-sdio; disable-wp;
+        #address-cells = <1>; #size-cells = <0>;
+        card@0 {
+            compatible = "mmc-card"; reg = <0>;
+            /* F91 (Y2Linux #187): the partitions are ours, not the table's on the eMMC. The install
+             * writes to these places, but other Y2 firmwares (Classy, Solar, ATA) leave MBR/EBRs with
+             * other offsets, and Y2ROOT/Y2DATA were then never found. Stock layout (3.1.7 to 3.2.8,
+             * same numbers p1-p8), in bytes; p8 ends with the disk (storage-layout.h). */
+            partitions {
+                compatible = "fixed-partitions"; #address-cells = <2>; #size-cells = <2>;
+                partition@80000 { label = "EBR1"; reg = <0x0 0x80000 0x0 0x400>; };
+                partition@900000 { label = "PROTECT_F"; reg = <0x0 0x900000 0x0 0xa00000>; };
+                partition@1300000 { label = "PROTECT_S"; reg = <0x0 0x1300000 0x0 0xa00000>; };
+                partition@3d80000 { label = "SEC_RO"; reg = <0x0 0x3d80000 0x0 0x600000>; };
+                partition@5180000 { label = "ANDROID"; reg = <0x0 0x5180000 0x0 0x33400000>; };
+                partition@38580000 { label = "CACHE"; reg = <0x0 0x38580000 0x0 0x7e00000>; };
+                partition@40380000 { label = "USRDATA"; reg = <0x0 0x40380000 0x0 0x32000000>; };
+                partition@72380000 { label = "FAT"; reg = <0x0 0x72380000 0x1 0x5dc00000>; };
+            };
+        };
     };
     mmc1: mmc@11240000 {
         compatible = "innioasis,y2-sd"; reg = <0x11240000 0x1000>;

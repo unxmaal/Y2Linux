@@ -1,6 +1,7 @@
 """Adversarial tests for the production storage boundary, with no physical devices."""
-import ctypes, json, os, shutil, subprocess, tempfile, unittest
+import ctypes, json, os, re, shutil, subprocess, tempfile, unittest
 from pathlib import Path
+from tools.validation.dev_dtb import EMMC_PARTITIONS
 from tools.production.layout import TARGETS, make_scatter, make_boot_scatter, scatter_rows, sparse_encode, sparse_identity
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -100,6 +101,36 @@ int main(void) {
         self.assertFalse(self.fn(0,0xf0f0f0f0,0,0,0,0,1))
         self.assertTrue(self.fn(6,0x03000001|(175<<16)|(1<<8),0,0,0,0,0))
         for op in (23,24,25,26,27,28,29,35,36,38,42,56):self.assertFalse(self.fn(op,0,0,0,0,0,1))
+
+class FixedPartitions(unittest.TestCase):
+    """F91 (Y2Linux #187): the kernel uses our table, whatever MBR/EBRs another firmware left."""
+    def test_device_tree_table_matches_every_lookup(self):
+        dts=(ROOT/'kernel/dts/innioasis-y2.dts').read_text()
+        table=dts[dts.index('compatible = "fixed-partitions"'):];table=table[:table.index('\n            };')]
+        rows=[]
+        for unit,a,b,c,d in re.findall(r'partition@(\w+) \{ label = "\w+"; reg = <(\w+) (\w+) (\w+) (\w+)>; \};',table):
+            start,size=int(a,16)<<32|int(b,16),int(c,16)<<32|int(d,16)
+            self.assertEqual(int(unit,16),start);self.assertFalse(start%512 or size%512)
+            rows.append((start//512,size//512))
+        self.assertEqual(tuple(rows),EMMC_PARTITIONS)
+        self.assertTrue(all(a+n<=b for (a,n),(b,_) in zip(rows,rows[1:])))
+        # Root, data and media: what init, recovery and the platform ask for, as numbers p5, p7 and p8.
+        for script in ('init','recovery.sh'):
+            for start,size in re.findall(r'y2_find_partition Y2(?:ROOT|DATA) \S+ (\d+) (\d+)',(ROOT/'initramfs/production'/script).read_text()):
+                self.assertIn((int(start),int(size)),(rows[4],rows[6]))
+        for target,row in (('ANDROID',rows[4]),('USRDATA',rows[6])):
+            self.assertEqual((TARGETS[target]['start']//512,TARGETS[target]['size']//512),row)
+        volume=(ROOT/'platform/crates/y2p-core/src/volume.rs').read_text()
+        self.assertEqual(tuple(int(re.search(name+r': &str = "(\d+)"',volume)[1]) for name in ('Y2MEDIA_START','Y2MEDIA_SIZE')),rows[7])
+        layout=(ROOT/'kernel/platform/storage-layout.h').read_text()
+        raw,offset,tail=(int(re.search(r'#define '+n+r' (\d+)U',layout)[1]) for n in ('Y2_EMMC_RAW_SECTORS','Y2_EMMC_USER_OFFSET','Y2_EMMC_TAIL_SECTORS'))
+        self.assertEqual(sum(rows[7]),raw-offset-tail)
+    def test_kernel_reads_it_before_the_table_on_the_disk(self):
+        config=(ROOT/'kernel/config/production.config').read_text()
+        for option in ('PARTITION_ADVANCED','OF_PARTITION'):self.assertIn(f'\nCONFIG_{option}=y\n',config)
+        order=(ROOT/'.cache/sources/linux-6.18/block/partitions/core.c').read_text()
+        self.assertLess(order.index('\tof_partition,'),order.index('\tefi_partition,'))
+        self.assertLess(order.index('\tefi_partition,'),order.index('\tmsdos_partition,'))
 
 class RootResolver(unittest.TestCase):
     def setUp(self):

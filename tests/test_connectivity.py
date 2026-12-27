@@ -2,6 +2,7 @@
 import hashlib
 import copy
 import os
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -1137,6 +1138,64 @@ int main(void) {
  return 0;
 }''')
 
+
+
+class UnstartedModem(unittest.TestCase):
+    """F87 (Y2Linux #197, Y2Reborn #326): LK's MD1 kept power until the first radio start."""
+
+    def test_park_before_sleep_and_a_later_first_calibration(self):
+        source = (ROOT/'kernel/platform/connectivity/md.c').read_text()
+        source = re.sub(r'^int (y2_md_\w+\()', r'static int \1', source, flags=re.M)
+        calibrate = function(source, 'y2_md_calibrate')
+        isolate = calibrate[calibrate.index('ret = y2_spm_radio_status(1);'):calibrate.index('c->md_owned = false;')]
+        run_c(r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+struct y2_md { unsigned *enable, *ccif; };
+struct y2_conn { struct y2_md *md; bool calibrated, md_owned, md_parked; };
+static unsigned enable_reg, ccif_regs[8]; static int power, unconfigured, offs, isolations, off_error;
+static unsigned readl(unsigned *p) { assert(power == 1); return *p; } /* only while it has power */
+static int y2_ccf_md_unconfigured(void) { return unconfigured; }
+static int y2_spm_radio_status(unsigned d) { assert(d == 1); return power; }
+static int y2_spm_unstarted_md_off(void) { if (off_error) return off_error; offs++; power = 0; return 0; }
+/* The acknowledged isolation: a modem that never ran does not answer it. */
+static int y2_spm_radio_power(unsigned d, int on) { assert(d == 1 && !on); isolations++; power = 0; return 0; }
+''' + function(source, 'md_unstarted').replace('m->ccif+4', 'm->ccif+1').replace('m->ccif+0x10', 'm->ccif+4')
+          + function(source, 'y2_md_park') + r'''
+static int isolate(struct y2_conn *c)
+{
+ int ret;
+ ''' + isolate + r'''
+ return 0;
+}
+int main(void) {
+ struct y2_md m = { &enable_reg, ccif_regs };
+ struct y2_conn c = { .md = &m };
+ /* As LK leaves it: off once before the first sleep, untouched at the next ones. */
+ power = unconfigured = 1;
+ assert(!y2_md_park(&c) && c.md_parked && offs == 1 && !power);
+ assert(!y2_md_park(&c) && offs == 1);
+ /* The radios start later: nothing left to isolate, no unanswered handshake. */
+ assert(!isolate(&c) && !isolations && offs == 1);
+ /* Never slept: the first radio start turns it off itself, as before. */
+ c.md_parked = false; power = 1; assert(!isolate(&c) && offs == 2 && !isolations);
+ /* A modem that runs or is owned is never cut off. */
+ power = 1; ccif_regs[4] = 1; assert(y2_md_park(&c) == -EBUSY && power == 1 && !c.md_parked);
+ assert(!isolate(&c) && isolations == 1); ccif_regs[4] = 0;
+ power = 1; c.md_owned = true; assert(!y2_md_park(&c) && power == 1); c.md_owned = false;
+ c.calibrated = true; assert(!y2_md_park(&c) && power == 1); c.calibrated = false;
+ /* Already off, unreadable, or it does not go off: reported, never recorded as parked. */
+ power = 0; assert(!y2_md_park(&c) && !c.md_parked);
+ power = -EIO; assert(y2_md_park(&c) == -EIO);
+ power = 1; off_error = -EIO; assert(y2_md_park(&c) == -EIO && !c.md_parked);
+ return 0;
+}
+''')
+        # Before the sleep, under the lifecycle lock, and never a reason to refuse it.
+        suspend = function((ROOT/'kernel/platform/connectivity/core.c').read_text(), 'suspend')
+        self.assertRegex(suspend, r'mutex_lock\(&c->lifecycle\);\s+ret=y2_md_park\(c\);\s+mutex_unlock')
+        self.assertIn('return pm_runtime_force_suspend(dev);', suspend[suspend.index('if (ret) dev_warn'):])
 
 if __name__ == '__main__':
     unittest.main()

@@ -91,7 +91,17 @@ python3 tools/production/build.py --output out/y2-build --public   # as the publ
 `--public` leaves out the codecs the public images may not carry (aptX/aptX HD); SBC, AAC
 (fdk-aac-free) and LDAC stay. Every build installs into an empty target directory.
 
-On the first run this:
+On a fresh checkout, prepare the locked build environment first (once; again after a lock file changes):
+
+```sh
+python3 tools/build/prepare.py
+```
+
+It downloads the Linux source and the Alpine build tools into `.cache/`. Alpine's server keeps only the
+newest build of each package, so every release since Beta 9.3.73 also carries the locked ones
+(`Y2Linux-build-packages-….tar`); `prepare.py` takes the missing ones from there by itself.
+
+On the first run the build then:
 
 1. Downloads and hash-checks the locked inputs (`tools/build/inputs.lock.json`:
    Linux 6.18.56 and the Alpine 3.24 build userspace with LLVM 22; `buildroot/inputs.lock.json`:

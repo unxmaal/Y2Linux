@@ -53,23 +53,24 @@ static inline void y2_spm_normal(const struct y2_spm_io *io, unsigned address)
 	io->write(io->context, SPM_PCM_CON0, CON0_CFG_KEY);
 }
 static inline int y2_spm_suspend_arm(const struct y2_spm_io *io, unsigned address,
-				     unsigned infra_pdn, unsigned timer)
+				     unsigned infra_pdn, unsigned timer,
+				     unsigned *md_settle)
 {
 	unsigned infra_flag = infra_pdn ? 0 : CC_DISABLE_INFRA_PWR;
-	unsigned val, settle, n, ack_r13, ack_us;
+	unsigned val, settle, ack_r13, ack_us;
 	/* Exact Y2 spm_cpusys_can_power_down: both copies must show CPUs1-3 off. */
 	if ((io->read(io->context, SPM_PWR_STATUS) | io->read(io->context, SPM_PWR_STATUS_S)) & Y2_SPM_SECONDARY_CPU_MASK)
 		return -EBUSY;
 	y2_spm_update(io, SPM_CLK_CON, CC_SYSSETTLE_SEL, CC_SYSSETTLE_SEL);
 	io->write(io->context, SPM_CLK_SETTLE, 0);
 	settle = io->read(io->context, SPM_CLK_SETTLE);
-	for (n = 0; settle > 99 && n < 10; n++) {
-		io->delay(1);
-		settle = io->read(io->context, SPM_CLK_SETTLE);
-	}
-	/* Do not underflow the vendor subtraction. The suspend PCM was not
-	 * started: a refusal to try again after, not a failed sleep. */
-	if (settle > 99) return -EAGAIN;
+	*md_settle = settle;
+	/* The read is what MD1 adds (vendor spm_set_sysclk_settle, no range check).
+	 * F87, Y2Linux #197: while LK's MD1 still has power it can exceed the whole
+	 * budget, and refusing that sleep kept the player awake for good. Keep the
+	 * full AP settle time then: the subtraction must not underflow, and the
+	 * clock only gets longer to settle. */
+	if (settle > 99) settle = 0;
 	io->write(io->context, SPM_CLK_SETTLE, 99 - settle);
 	y2_spm_reset_pcm(io);
 	io->write(io->context, SPM_PCM_IM_PTR, address);

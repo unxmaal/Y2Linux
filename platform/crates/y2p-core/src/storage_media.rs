@@ -71,6 +71,27 @@ const FAT_LINES: &[(Option<&str>, &str)] = &[
         Some("label_mismatch"),
         r"Volume label '.*' stored in root directory contains lowercase characters\.",
     ),
+    // A FAT32 card named by macOS (`diskutil rename`) writes the label into the boot sector only.
+    (
+        Some("label_mismatch"),
+        r"Label in boot sector is '.*', but there is no volume label in root directory\.",
+    ),
+    // One with invalid characters there (report e568198f).
+    (
+        Some("label_mismatch"),
+        r"Label '.*' stored in boot sector is not valid\.",
+    ),
+    (
+        Some("label_mismatch"),
+        r"Auto-removing label from boot sector\.",
+    ),
+    (
+        Some("label_mismatch"),
+        concat!(
+            r"There is no label in boot sector, ",
+            r"but there is volume label '.*' stored in root directory\."
+        ),
+    ),
     (
         Some("lost_clusters"),
         r"Reclaimed \d+ unused clusters? \(\d+ bytes\)\.",

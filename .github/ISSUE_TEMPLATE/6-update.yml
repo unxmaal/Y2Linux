@@ -71,10 +71,12 @@ body:
     id: what
     attributes:
       label: Where did it stop, and what did the screen show?
-      description: Step by step what you did, and the last thing the tool and the player showed.
+      description: |
+        Step by step what you did, and the last thing the tool and the player showed. If it says "Couldn't Start",
+        copy the small line at the bottom too: it names the reason and a code, e.g. STORAGE NOT FOUND (S1).
       placeholder: |
         1. Flashed the four rows with Download Only, SP Flash Tool showed "Download OK"
-        2. Pressed Power: "Setting up storage", then "Couldn't Start"
+        2. Pressed Power: "Preparing storage", then "Couldn't Start" with STORAGE NOT FOUND (S1)
     validations:
       required: true
   - type: dropdown
@@ -104,11 +106,12 @@ body:
       label: Error report
       description: |
         If the player starts: Settings → System → Error Reports → **Send Report Now**, then paste the **Install ID**
-        shown on that page. If it says "Couldn't Start", it saved a report itself: connect it to a computer (it
-        still shows up as a USB drive) and attach the file from *Internal Storage* (or *SD Card*) → *Error Reports*
-        under "Anything else". Reports hold no song titles, file names, Wi-Fi names or passwords
+        shown on that page. If it says "Couldn't Start" with REBORN DIDN'T START (R1), it saved a report itself:
+        connect it to a computer (it still shows up as a USB drive) and attach the file from *Internal Storage* (or
+        *SD Card*) → *Error Reports* under "Anything else". With any other code it stopped before it could save one:
+        the code is enough. Reports hold no song titles, file names, Wi-Fi names or passwords
         ([what is in a report](https://github.com/SchulzCode/Y2Linux/blob/main/docs/ERROR-REPORTS.md)).
-      placeholder: Install ID, "attached", or why not (e.g. only a black screen)
+      placeholder: Install ID, "attached", or why not (e.g. only a black screen, or code S1)
     validations:
       required: true
   - type: textarea

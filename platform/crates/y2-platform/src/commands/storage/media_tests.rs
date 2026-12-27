@@ -572,7 +572,7 @@ fn fat_dirty_bit_with_other_boot_differences_is_mounted() {
 fn fat_findings_windows_mounts_over_are_admitted() {
     // Reddit/F12: "needs repair" on a card the PC read; reformatting fixed it.
     let dirty = PULLED_FAT;
-    let cases: [(&str, String, &[&str]); 7] = [
+    let cases: [(&str, String, &[&str]); 10] = [
         ("stale free count", STALE_FREE.into(), &["fsinfo_free"]),
         (
             "dirty + stale free count",
@@ -619,6 +619,34 @@ fn fat_findings_windows_mounts_over_are_admitted() {
                 "Dirty bit",
                 "Volume label 'Music' stored in root directory contains lowercase characters.\n  \
                  Auto-changing lowercase characters to uppercase\nDirty bit",
+            ),
+            &["dirty", "label_mismatch"],
+        ),
+        // macOS names a FAT32 card in the boot sector only (dosfstools check_label).
+        (
+            "label only in boot sector",
+            dirty.replace(
+                "Dirty bit",
+                "Label in boot sector is 'CARDNAME', but there is no volume label in root directory.\n  \
+                 Auto-removing label from boot sector.\nDirty bit",
+            ),
+            &["dirty", "label_mismatch"],
+        ),
+        (
+            "invalid label in boot sector",
+            dirty.replace(
+                "Dirty bit",
+                "Label 'card?' stored in boot sector is not valid.\n  \
+                 Auto-removing label from boot sector.\nDirty bit",
+            ),
+            &["dirty", "label_mismatch"],
+        ),
+        (
+            "label only in root directory",
+            dirty.replace(
+                "Dirty bit",
+                "There is no label in boot sector, but there is volume label 'CARDNAME' stored in root directory.\n  \
+                 Auto-copying volume label from root directory to boot sector.\nDirty bit",
             ),
             &["dirty", "label_mismatch"],
         ),
@@ -958,6 +986,67 @@ fn automatic_mount_runs_once_per_insertion_and_failed_eject_is_bounded() {
     assert_eq!(value["attempts"], 5);
     assert_eq!(value["retry"], false);
     assert_eq!(value["reason"], "source_change_unmount_failed");
+}
+
+/// #191: a slow card's mount ended after the limit of its command: mounted without our claim, the
+/// card was no source, and a card put in again could not be mounted over it.
+#[test]
+fn a_mount_that_finishes_after_its_command_was_stopped_is_ours() {
+    let card = Card::new("exfat");
+    let mountinfo = card.path("/proc/self/mountinfo");
+    card.special(move |argv, timeout| {
+        (argv[0] == "mount").then(|| {
+            assert!(timeout >= 30.0);
+            let line = "51 1 179:9 / /media/sd ro - exfat /dev/mmcblk1p1 ro";
+            fs::write(&mountinfo, line).unwrap();
+            answer(false, Some("command_timeout"), None)
+        })
+    });
+    assert_eq!(card.operation("mount")["state"], "Ready");
+    assert!(MediaRecord::claim(card.root()).holds(card.root(), 51));
+}
+
+#[test]
+fn a_card_swapped_while_it_mounts_is_taken_off_again() {
+    let card = Card::new("exfat");
+    let (mountinfo, diskseq) = (
+        card.path("/proc/self/mountinfo"),
+        card.path(&format!("{DISK}/diskseq")),
+    );
+    card.special(move |argv, _| match argv[0] {
+        "mount" => {
+            let line = "51 1 179:9 / /media/sd ro - exfat /dev/mmcblk1p1 ro";
+            fs::write(&mountinfo, line).unwrap();
+            fs::write(&diskseq, "18").unwrap();
+            Some(done(""))
+        }
+        "umount" => {
+            fs::write(&mountinfo, "").unwrap();
+            Some(done(""))
+        }
+        _ => None,
+    });
+    assert_eq!(
+        card.operation("mount")["reason"],
+        "source_changed_during_mount"
+    );
+    assert!(mounts_at(card.root(), SD).is_empty());
+}
+
+#[test]
+fn a_failed_mount_is_tried_again_a_few_times() {
+    let card = Card::new("exfat");
+    card.special(|argv, _| (argv[0] == "mount").then(|| command_failed(None)));
+    let reconcile = || json!(reconcile(card.root()).unwrap());
+    for attempt in 1..=5 {
+        let value = reconcile();
+        assert_eq!(value["attempts"], attempt);
+        assert_eq!(value["retry"], attempt < 5);
+    }
+    assert_eq!(reconcile()["attempts"], 5, "then it waits for another card");
+    card.fake().special = None;
+    fs::write(card.path(&format!("{DISK}/diskseq")), "18").unwrap();
+    assert_eq!(reconcile()["state"], "Ready");
 }
 
 // ---- the protected card -------------------------------------------------------------------------

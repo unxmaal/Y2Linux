@@ -52,20 +52,27 @@ static inline unsigned y2_rgu_poweroff_mode(unsigned mode, int powers_off)
  * and restarts into charging mode while CHRDET is set. Power held keeps the
  * PMIC on and makes LK boot normally, so wait for its release (debounced
  * PWRKEY_DEB set = released, as mtk-pmic-keys reads it), then take the
- * charger reset: LK charges or powers off. Never longer than the bound. */
+ * charger reset: LK charges or powers off.
+ *
+ * F92 (Y2Linux #199): there is no upper bound while Power reads held. A reset
+ * then only starts the player again (it used to come after 15 s), and the PMIC's
+ * own 11 s long-press reset, which the preloader turns on at every start, does
+ * the same: one player started 1170 times in 42 h until its battery was empty.
+ * So the wait also keeps that reset off, for a power-off the platform did not
+ * execute (the charging check at start). A charger always ends the wait. */
 #define Y2_PMIC_CHRSTATUS 0x142U
 #define Y2_CHRSTATUS_PWRKEY_DEB 0x02U
 #define Y2_RTC_BBPU 0x8000U /* MT6323 RTC base + RTC_BBPU */
 #define Y2_RTC_WRTGR 0x803cU
 #define Y2_RTC_BBPU_POWER_DOWN 0x4300U /* RTC_BBPU_KEY, as mt6323-poweroff */
 #define Y2_POWEROFF_RELEASED_SECONDS 2U
-#define Y2_POWEROFF_LAST_SECONDS 15U
+#define Y2_POWEROFF_TOP_RST_MISC 0x11aU /* pmic-lowpower-policy.h */
+#define Y2_POWEROFF_PWRKEY_RST_EN 0x0040U
 
-static inline int y2_poweroff_reset_now(unsigned second, unsigned con0, unsigned chrstatus,
-					unsigned *released)
+static inline int y2_poweroff_reset_now(unsigned con0, unsigned chrstatus, unsigned *released)
 {
 	if (y2_poweroff_to_charger(con0)) return 1;
 	*released = (chrstatus & Y2_CHRSTATUS_PWRKEY_DEB) ? *released + 1 : 0;
-	return *released >= Y2_POWEROFF_RELEASED_SECONDS || second >= Y2_POWEROFF_LAST_SECONDS;
+	return *released >= Y2_POWEROFF_RELEASED_SECONDS;
 }
 #endif

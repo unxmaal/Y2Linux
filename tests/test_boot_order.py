@@ -250,7 +250,7 @@ class BootOrder(unittest.TestCase):
         # F23 (report 5497435a): data alone no longer ends the wait at once, and the root is
         # probed again before a boot rescues for a missing root.
         self.assertIn('[ -n "$datadev" ] && [ -n "$rootdev" ] && break', loop)
-        tail = init[init.index('rescue "missing Y2DATA: '):init.index('rescue "missing Y2ROOT: ')]
+        tail = init[init.index('rescue s1 "missing Y2DATA: '):init.index('rescue s1 "missing Y2ROOT: ')]
         self.assertEqual(tail.count('y2_find_partition Y2ROOT'), 1)
 
     def test_storage_discovery_ends_by_the_clock_however_long_a_look_takes(self):

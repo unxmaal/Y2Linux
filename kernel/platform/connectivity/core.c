@@ -348,10 +348,15 @@ static const struct bin_attribute *const bin_attrs[]={&bin_attr_factory,NULL};
 static const struct attribute_group group={.attrs=attrs,.bin_attrs=bin_attrs};
 static int suspend(struct device *dev)
 {
-	struct y2_conn *c=dev_get_drvdata(dev);
+	struct y2_conn *c=dev_get_drvdata(dev); int ret;
 	/* Production full-suspend policy is radio-off, restored by y2-suspend.
 	 * Refuse an uncoordinated deep suspend with active radios/audio/transfers. */
 	if (READ_ONCE(c->functions) || READ_ONCE(c->recovering) || READ_ONCE(c->md_owned)) return -EBUSY;
+	mutex_lock(&c->lifecycle);
+	ret=y2_md_park(c);
+	mutex_unlock(&c->lifecycle);
+	/* A modem that stays on costs power, never the sleep (spm-suspend-policy.h). */
+	if (ret) dev_warn(dev,"MD1 stays powered through this sleep: %d\n",ret);
 	return pm_runtime_force_suspend(dev);
 }
 static const struct dev_pm_ops pm={

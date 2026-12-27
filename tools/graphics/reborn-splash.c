@@ -195,7 +195,7 @@ static void blit(Display *d, const rb_image *image) {
 }
 /* Startup progress: the furthest real milestone reached and the animated bar
  * position, in 1/FILL_UNIT pixels, easing toward that milestone's position. */
-typedef struct { unsigned phase, shown, target; bool failed; } Progress;
+typedef struct { unsigned phase, shown, target; bool failed; unsigned failure; } Progress;
 static unsigned fill_units(unsigned phase) {
     return (unsigned)((uint64_t)rb_phases[phase].fill * RB_BAR_W * FILL_UNIT / 1000);
 }
@@ -203,9 +203,17 @@ static int phase_find(const char *name) {
     for (unsigned i = 0; i < RB_PHASE_COUNT; i++) if (!strcmp(rb_phases[i].token, name)) return (int)i;
     return -1;
 }
-static bool phase_fails(const char *name) {
-    for (unsigned i = 0; i < RB_FAILURE_TOKEN_COUNT; i++) if (!strcmp(rb_failure_tokens[i], name)) return true;
-    return false;
+/* The failure entry of `name`: a milestone producers report, or (own) one of
+ * the splash's own failures (timeout, reborn); -1 for none. */
+static int failure_find(const char *name, bool own) {
+    for (unsigned i = 0; i < RB_FAILURE_COUNT; i++)
+        if (rb_failures[i].reported != own && !strcmp(rb_failures[i].token, name)) return (int)i;
+    return -1;
+}
+/* Fail with the splash's own failure `name`; its table entry always exists. */
+static void progress_fail(Progress *p, const char *name) {
+    int i = failure_find(name, true);
+    p->failed = true; p->failure = i < 0 ? 0 : (unsigned)i;
 }
 /* Milestone names are short lowercase identifiers; anything else is ignored. */
 static bool phase_clean(char *name) {
@@ -220,9 +228,11 @@ static bool phase_clean(char *name) {
  * than the furthest milestone are ignored, so the bar can never regress and a
  * missing milestone just leaves it where it is until a later one arrives. */
 static bool progress_report(Progress *p, const char *name) {
-    if (phase_fails(name)) {
-        if (p->failed) return false;
-        p->failed = true;
+    int failure = failure_find(name, false);
+    if (failure >= 0) {
+        /* A reported reason replaces the splash's own timeout, never another. */
+        if (p->failed && rb_failures[p->failure].reported) return false;
+        p->failed = true; p->failure = (unsigned)failure;
         return true;
     }
     int i = phase_find(name);
@@ -290,6 +300,8 @@ static void draw(Display *d, const Progress *p, bool failure) {
     blit(d, &rb_mark);
     if (failure) {
         for (unsigned i = 0; i < RB_FAILURE_LABEL_COUNT; i++) blit(d, &rb_labels[rb_failure_labels[i]]);
+        /* Why it stopped, with a short code an owner can quote (#187). */
+        if (p->failed && rb_failures[p->failure].reason != 255) blit(d, &rb_labels[rb_failures[p->failure].reason]);
     } else {
         bar(d, p->shown);
         status(d, p->phase);
@@ -429,10 +441,10 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
         if (check_phase) {
             check_phase=false;
             if (read_phase(reported,sizeof(reported))) {
-                unsigned before=progress.phase; bool was_failed=progress.failed;
+                unsigned before=progress.phase, failed_with=progress.failure; bool was_failed=progress.failed;
                 if (progress_report(&progress,reported)) {
                     phase_event("phase",reported);
-                    if (progress.failed && !was_failed) {
+                    if (progress.failed && (!was_failed || progress.failure!=failed_with)) {
                         failure=true; state("failed");
                         if (!released && painted) { draw(&d,&progress,true); }
                     } else if (progress.phase!=before) {
@@ -449,6 +461,7 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
         }
         if (!failure && now-progressed>=timeout) {
             failure=true; state("timeout"); event("timeout",0);
+            progress_fail(&progress,"timeout");
             if (!released) draw(&d,&progress,true);
         }
         /* The bar only redraws while it is still moving toward a milestone. */
@@ -553,6 +566,7 @@ static int failed_screen(void) {
     devfd=open("/dev",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     catch_stops();
     if (devfd<0 || display_open(&d)) { light("4\n"); event("failed_screen_unavailable",errno); return 1; }
+    progress_fail(&progress,"reborn");
     draw(&d,&progress,true);
     if (show(&d)) { display_close(&d); light("4\n"); event("failed_screen_unavailable",errno); return 1; }
     event("failed_screen",0);

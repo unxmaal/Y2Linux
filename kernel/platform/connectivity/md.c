@@ -205,6 +205,29 @@ static irqreturn_t md_irq(int irq, void *arg)
 	}
 	return IRQ_HANDLED;
 }
+/* LK leaves MD1 powered but never starts it: no remap, CCIF or boot enable. The
+ * MD registers may only be read while the domain has power. */
+static bool md_unstarted(struct y2_conn *c)
+{
+	struct y2_md *m = c->md;
+	return !c->md_owned && y2_ccf_md_unconfigured() == 1 &&
+	       !readl(m->enable) && !readl(m->ccif) && !readl(m->ccif+4) &&
+	       !readl(m->ccif+0x10);
+}
+/* F87 (Y2Linux #197, Y2Reborn #326): only the first radio start used to turn LK's
+ * MD1 off, so a player without radio firmware, or with its radios off since the
+ * start, entered system sleep with it powered. Caller holds the lifecycle lock. */
+int y2_md_park(struct y2_conn *c)
+{
+	int ret;
+	if (c->calibrated || c->md_owned || c->md_parked) return 0;
+	ret = y2_spm_radio_status(1);
+	if (ret <= 0) return ret;
+	if (!md_unstarted(c)) return -EBUSY;
+	ret = y2_spm_unstarted_md_off();
+	if (!ret) c->md_parked = true;
+	return ret;
+}
 int y2_md_calibrate(struct y2_conn *c)
 {
 	struct y2_md *m = c->md;
@@ -216,9 +239,8 @@ int y2_md_calibrate(struct y2_conn *c)
 	if (ret < 0) return ret;
 	/* Normalize only the explicitly unstarted LK state. Any inherited
 	 * running firmware needs the ordinary acknowledged isolation path. */
-	if (ret && !c->md_owned && y2_ccf_md_unconfigured() == 1 &&
-	    !readl(m->enable) && !readl(m->ccif) && !readl(m->ccif+4) &&
-	    !readl(m->ccif+0x10)) ret = y2_spm_unstarted_md_off();
+	if (ret && md_unstarted(c)) ret = y2_spm_unstarted_md_off();
+	else if (!ret && c->md_parked) ret = 0; /* off since a sleep; it may never ACK protection */
 	else ret = y2_spm_radio_power(1, 0);
 	if (ret) return ret;
 	c->md_owned = false;
@@ -246,6 +268,7 @@ release:
 	m->error = 0; m->request = false; m->activity = jiffies;
 	WRITE_ONCE(m->active, true);
 	c->md_owned = true; /* Also covers a partial power-on failure. */
+	c->md_parked = false;
 	ret = y2_spm_radio_power(1, 1);
 	if (ret) goto stop;
 	enable_irq(m->irq);

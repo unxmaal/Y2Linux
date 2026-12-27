@@ -747,7 +747,7 @@ static int y2_charger_power_off(struct sys_off_data *data)
  * would let init exit and panic=0 hold the player on until the battery is
  * empty, so this never returns. What kept the power is logged to the console
  * (pstore keeps it across the reset); the power-down is re-asserted every
- * second until a charger, the Power release or the bound decides the reset. */
+ * second until a charger or the Power release decides the reset. */
 static int y2_charger_power_off_last(struct sys_off_data *data)
 {
 	struct y2_charger *c = data->cb_data;
@@ -760,8 +760,9 @@ static int y2_charger_power_off_last(struct sys_off_data *data)
 			if (regmap_read(c->map, Y2_RTC_BBPU, &bbpu)) bbpu = ~0U;
 			dev_emerg(c->dev, "power-off returned: chr_con0=0x%04x chrstatus=0x%04x bbpu=0x%04x\n",
 				  con0, key, bbpu);
+			regmap_update_bits(c->map, Y2_POWEROFF_TOP_RST_MISC, Y2_POWEROFF_PWRKEY_RST_EN, 0);
 		}
-		if (y2_poweroff_reset_now(second, con0, key, &released)) {
+		if (y2_poweroff_reset_now(con0, key, &released)) {
 			if (!told)
 				dev_emerg(c->dev, "power-off failed after %us (chr_con0=0x%04x chrstatus=0x%04x): restart into the loader\n",
 					  second, con0, key);
@@ -771,7 +772,7 @@ static int y2_charger_power_off_last(struct sys_off_data *data)
 		regmap_write(c->map, Y2_RTC_BBPU, Y2_RTC_BBPU_POWER_DOWN);
 		regmap_write(c->map, Y2_RTC_WRTGR, 1);
 		mdelay(1000);
-		if (second < Y2_POWEROFF_LAST_SECONDS) second++;
+		second++;
 	}
 	return NOTIFY_DONE;
 }
