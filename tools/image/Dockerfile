@@ -2,7 +2,7 @@
 # check=error=true
 # The Y2 system image from committed sources. tools/image/build.py makes the contexts and passes
 # every argument; nothing here asks git, and only the apt step has a network.
-#   locked-env -> linux-source -> kernel-patched -> kernel-base -> kernel
+#   env-copy -> locked-env -> linux-source -> kernel-patched -> kernel-base -> kernel
 #   env-unpack -> env-base -> env-check (compares the env folder) -> output
 #   locked-env -> observer -> observer-test -> output
 #   base -> rust (mounted into platform and reborn-build)
@@ -44,8 +44,14 @@ ENV Y2_ARTIFACT_DIR=$OUT LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1 CARGO_BUILD_J
 RUN --network=none install -d -o builder -g builder "$WORK"
 
 # The locked Alpine userspace of tools/build: the kernel and y2-observer are made in it, as today.
+# Two copies: the first leaves out what one preparation writes otherwise than the next (apk's log with
+# the time, the marker, the folders' umask; env.py ignores the same). The second is known by its content,
+# so a userspace prepared anew does not build the kernel anew.
+FROM scratch AS env-copy
+COPY --from=env --chmod=go-w --exclude=.y2-build-lock --exclude=var/log/apk.log / /
+
 FROM scratch AS locked-env
-COPY --from=env / /
+COPY --from=env-copy / /
 ENV PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 # The same userspace made again from the locked archives, as tools/build/prepare.py makes it.
