@@ -47,7 +47,7 @@ def names(folder):
 
 
 BOOTIMG, RECOVERY = boot(b'Y2Linux-M1', b'ROOTFS'), boot(b'Y2Recovery-1', b'RECOVERY')
-ROOT = b''.join(struct.pack('<I', n) for n in range(2 << 20)) + b'end of the root'.ljust(4096, b'.')
+ROOT = b''.join(struct.pack('<I', n) + bytes(65532) for n in range(130)) + b'end of the root'.ljust(4096, b'.')
 
 
 class ReleaseCase(unittest.TestCase):

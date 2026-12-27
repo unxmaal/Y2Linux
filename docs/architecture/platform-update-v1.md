@@ -79,7 +79,7 @@ y2-platform update apply
 
 The shipped channel (`tools/update/channel.json`) names an `index_url` and a `release_url` with `{tag}`.
 Every GitHub release carries `releases.json` and its detached Ed25519 `releases.sig`, signed with the
-release key by `tools/production/release.py publish` (`tools/update/package.py release_index`):
+release key by `tools/production/release.py sign` (`tools/update/package.py release_index`):
 
 ```json
 {"schema": "org.y2linux.release-index/v1", "product": "Y2", "key_id": "platform-v1-release-20261015",

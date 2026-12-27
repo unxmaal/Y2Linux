@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""One command per release step: bump the identity, build and seal, publish.
+"""One command per release step: bump the identity, build and seal, sign, publish.
 
     release.py bump --version 1.0.0-beta.3
-    release.py build --label 52 --stock DIR --key FILE --key-id ID   # resumes out/build; --clean starts over
+    release.py build --label 52 --stock DIR   # resumes out/build; --clean starts over
+    release.py sign --label 52 --key FILE --key-id ID --previous-index releases.json [--input DIR]
     release.py publish --label 52 --title "Y2Linux 1.0 Beta 3" --notes notes.md --yes \\
-        --repo OWNER/Y2Linux --reborn-repo OWNER/Y2Reborn --key FILE --key-id ID
+        --repo OWNER/Y2Linux --reborn-repo OWNER/Y2Reborn
     release.py prune --dry-run
     release.py github-prune --repo OWNER/Y2Linux --dry-run   # keep the 10 newest GitHub releases
                                            # (publish does this itself)
@@ -12,14 +13,18 @@
 
 `build` never touches GitHub or a device. It resumes the one build workspace
 out/build at the kernel (a missing workspace, or --clean, builds from
-scratch), runs the release checks in parallel lanes, signs the over-the-air
-update, scans every image for MediaTek firmware and assembles everything a
-release needs under out/release-<label>/; afterwards only the two newest
-release outputs stay (prune). Build folders are never copied: a copy keeps
+scratch), runs the release checks in parallel lanes, scans every image for
+MediaTek firmware and assembles everything a release needs, but for what a key
+signs, in out/release-<label>/unsigned with a list of SHA-256 sums; it takes no
+key. `sign` does the rest, on this or another computer (macOS too: it starts no
+program and no connection): it checks the sums, signs the over-the-air update
+and the release index and makes out/release-<label>/assets. After `build` only
+the two newest release outputs stay (prune). Build folders are never copied: a copy keeps
 absolute paths, symlinks and library search paths of its origin (Beta 2's
 build still used libraries of build 34). `build` also refuses to start while
 Y2Reborn's copy of the shared contract crate differs from Y2Linux's
-(platform/crates/y2p-contract; `sync-contract` copies it). `publish` tags and pushes
+(platform/crates/y2p-contract; `sync-contract` copies it). `publish` checks that the
+index follows the one that is served, tags and pushes
 both repositories and creates the GitHub release with every file it needs,
 the source archives included, then keeps only the newest GitHub releases
 (github-prune). Until 9.3.42 a release linked source archives of the release
@@ -201,6 +206,8 @@ def deterministic_tar(output, root, members, epoch):
 
 
 def build(args):
+    if not shutil.which('zip'):
+        raise SystemExit('install zip: it packs the first-install package at the end of the build')
     for repo in (PROJECT, REBORN):
         if git(repo, 'status', '--porcelain'):
             raise SystemExit(f'{repo.name}: commit the reviewed source first')
@@ -271,10 +278,6 @@ def build(args):
     if re.search(r'^(FAIL|ERROR):', suite, re.M):
         raise SystemExit('production tests reported failures')
 
-    ota = release / 'ota'
-    steps.run('ota-sign', ['python3', 'tools/update/package.py', 'candidate', update, '--output', ota,
-                           '--private', args.key, '--key-id', args.key_id, '--rollback-allowed', '--notes', args.notes],
-              log='ota-release.json')
     moment = time.monotonic()
     images = [first / name for name in ('Y2ROOT.img', 'BOOTIMG.img', 'RECOVERY.img', 'Y2DATA.img')]
     scan = firmware_free(images, args.stock / 'system.img')
@@ -283,21 +286,44 @@ def build(args):
         raise SystemExit(f'MediaTek firmware found in {[name for name, hit in scan.items() if hit]}')
 
     moment = time.monotonic()
-    assets = release / 'assets'
-    assets.mkdir()
-    for path in ota.iterdir():
-        shutil.copy2(path, assets / path.name)
+    unsigned = release / UNSIGNED
+    source_assets(unsigned / 'assets', first, folder / 'buildroot/legal-info', versions)
+    for name in (*package_tools().CANDIDATE, 'metadata/versions.json', SUMS):
+        link(update / name, unsigned / 'update' / name)
+    steps.durations['assets'] = round(time.monotonic() - moment, 1)
+    steps.durations['total'] = round(time.monotonic() - started, 1)
+
+    summary = {'label': args.label, 'release_version': version, 'kernel_version': versions['kernel_version'],
+               'update_sequence': versions['update_sequence'], 'linux_commit': versions['build_git_commit'],
+               'reborn_commit': versions['reborn_source_commit'], 'build': str(folder.relative_to(PROJECT)),
+               'clean_build': fresh,
+               'base_package': str(base), 'production_tests': ran, 'firmware_found': scan,
+               'images': {path.name: sha256(path) for path in images},
+               'durations_s': steps.durations}
+    (unsigned / FACTS).write_text(json.dumps(summary, indent=2) + '\n')
+    write_sums(unsigned)
+    (release / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+    keep_receipts(release, args.label)
+    print(json.dumps(summary, indent=2))
+    print(f'not signed yet: {unsigned}\n{SUMS} of it: {sha256(unsigned / SUMS)}')
+    if not args.no_prune:
+        prune(args.keep)
+
+
+def source_assets(assets, first, legal_info, versions):
+    """The assets no key signs: the first-install package and the archives of the sources."""
+    assets.mkdir(parents=True)
+    version = versions['release_version']
     name = f'Y2Linux-{version}-first-install'
-    staging = release / name
+    staging = assets.parent / name
     shutil.copytree(first, staging)
     # The images barely compress; -6 instead of -9 costs ~1 % size.
-    subprocess.run(['zip', '-q', '-r', '-6', assets / f'{name}.zip', name], cwd=release, check=True)
+    subprocess.run(['zip', '-q', '-r', '-6', assets / f'{name}.zip', name], cwd=staging.parent, check=True)
     shutil.rmtree(staging)
-    legal_info = folder / 'buildroot/legal-info'
     epoch = int(json.loads((PROJECT / 'buildroot/inputs.lock.json').read_text())['source_date_epoch'])
     own = sorted(path.name for path in (legal_info / 'sources').iterdir()
                  if path.name.startswith(('y2-', 'reborn')))
-    third = release / 'third-party.tar'
+    third = assets.parent / 'third-party.tar'
     deterministic_tar(third, legal_info, [f'sources/{path.name}' for path in (legal_info / 'sources').iterdir()
                                           if path.name not in own] + ['host-sources'], epoch)
     third_name = f'Y2Linux-sources-third-party-{sha256(third)[:12]}.tar'
@@ -321,27 +347,22 @@ def build(args):
     # The exact kernel release the images carry, e.g. linux-6.18.56.tar.xz.
     linux = PROJECT / '.cache/downloads' / f"linux-{versions['kernel_version'].split('-', 1)[0]}.tar.xz"
     shutil.copy2(linux, assets / linux.name)
-    sums = ''.join(f'{sha256(path)}  {path.name}\n' for path in sorted(assets.iterdir()) if path.name != 'SHA256SUMS')
-    (assets / 'SHA256SUMS').write_text(sums)
-    steps.durations['assets'] = round(time.monotonic() - moment, 1)
-    steps.durations['total'] = round(time.monotonic() - started, 1)
 
-    summary = {'label': args.label, 'release_version': version, 'kernel_version': versions['kernel_version'],
-               'update_sequence': versions['update_sequence'], 'linux_commit': versions['build_git_commit'],
-               'reborn_commit': versions['reborn_source_commit'], 'build': str(folder.relative_to(PROJECT)),
-               'clean_build': fresh,
-               'base_package': str(base), 'production_tests': ran, 'firmware_found': scan,
-               'images': {path.name: sha256(path) for path in images},
-               'assets': {path.name: path.stat().st_size for path in sorted(assets.iterdir())},
-               'durations_s': steps.durations}
-    (release / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-    # Small receipts outlive the pruned build (archive convention since 13).
-    receipts = OUT / f'deep-sleep-final/build{args.label}-receipts'
-    shutil.copytree(logs, receipts, dirs_exist_ok=True)
+
+def link(source, target):
+    """A second name for a finished file, or a copy where that cannot be: images are large."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copy2(source, target)
+
+
+def keep_receipts(release, label):
+    """Small receipts outlive the pruned build (archive convention since 13)."""
+    receipts = OUT / f'deep-sleep-final/build{label}-receipts'
+    shutil.copytree(release / 'receipts', receipts, dirs_exist_ok=True)
     shutil.copy2(release / 'summary.json', receipts / 'summary.json')
-    print(json.dumps(summary, indent=2))
-    if not args.no_prune:
-        prune(args.keep)
 
 
 def previous_package(current=None):
@@ -354,6 +375,106 @@ def previous_package(current=None):
     for candidate in [path / 'update' for path in finished] + legacy:
         return candidate
     raise SystemExit('pass --base-package: the sealed update package of the previous release')
+
+
+# ---------------------------------------------------------------- sign
+
+UNSIGNED = 'unsigned'  # in out/release-<label>: update/, assets/, FACTS and SUMS
+FACTS = 'build.json'
+SUMS = 'SHA256SUMS'
+
+
+def files_below(folder):
+    """The names of everything below the folder that is not a folder, links included."""
+    return {path.relative_to(folder).as_posix() for path in folder.rglob('*')
+            if path.is_symlink() or not path.is_dir()} - {SUMS}
+
+
+def write_sums(folder):
+    (folder / SUMS).write_text(''.join(f'{sha256(folder / name)}  {name}\n' for name in sorted(files_below(folder))))
+
+
+def check_sums(folder):
+    """Refuse a folder that is not, file for file, the one its list of sums names."""
+    try:
+        lines = (folder / SUMS).read_text().splitlines()
+    except (OSError, UnicodeDecodeError) as error:
+        raise SystemExit(f'{folder / SUMS}: cannot be read ({error})') from None
+    listed = {}
+    for line in lines:
+        entry = re.fullmatch(r'([0-9a-f]{64})  (.+)', line)
+        if not entry or entry[2] in listed:
+            raise SystemExit(f'{folder / SUMS}: not a list of SHA-256 sums: {line!r}')
+        listed[entry[2]] = entry[1]
+    if not listed:
+        raise SystemExit(f'{folder / SUMS}: names no file')
+    found = files_below(folder)
+    wrong = [f'missing: {name}' for name in sorted(listed.keys() - found)]
+    wrong += [f'not in the list: {name}' for name in sorted(found - listed.keys())]
+    for name in sorted(found & listed.keys()):
+        path = folder / name
+        if path.is_symlink() or not path.is_file():
+            wrong.append(f'not a file: {name}')
+        elif sha256(path) != listed[name]:
+            wrong.append(f'wrong sum: {name}')
+    if wrong:
+        raise SystemExit(f'{folder}: not what was built, nothing is signed\n- ' + '\n- '.join(wrong))
+
+
+def read_index(path):
+    """The release index the channel serves now, from a file."""
+    try:
+        index = json.loads(path.read_text())
+        good = (index['schema'] == package_tools().INDEX_SCHEMA and type(index['serial']) is int
+                and isinstance(index['withdrawn'], list))
+    except (OSError, ValueError, KeyError, TypeError):
+        good = False
+    if not good:
+        raise SystemExit(f'{path}: not a release index')
+    return index
+
+
+def next_serial(previous):
+    """The serial is the time, so it only goes forward."""
+    return max(int(time.time()), (previous or {'serial': 0})['serial'] + 1)
+
+
+def sign(args):
+    """Check what `build` left, sign it and make the assets and the index. Starts no program."""
+    if sys.version_info < (3, 11):
+        raise SystemExit('signing needs Python 3.11 or later')
+    release = OUT / f'release-{args.label}'
+    source = args.input or release / UNSIGNED
+    assets, ota = release / 'assets', release / 'ota'
+    if assets.exists():
+        raise SystemExit(f'{release.name} is signed already: {assets}')
+    check_sums(source)
+    facts = json.loads((source / FACTS).read_text())
+    if facts['label'] != args.label:
+        raise SystemExit(f'{source} is build {facts["label"]}, not {args.label}')
+    previous = read_index(args.previous_index) if args.previous_index else None
+    package = package_tools()
+    package.sign(b'', args.key)  # a key that cannot sign fails here, not after minutes of compressing
+    part = release / 'assets.part'
+    for stale in (part, ota):  # a failed attempt
+        shutil.rmtree(stale, ignore_errors=True)
+    logs = release / 'receipts'
+    logs.mkdir(parents=True, exist_ok=True)
+    manifest = package.candidate(source / 'update', ota, args.key, args.key_id, args.notes, rollback_allowed=True)
+    (logs / 'ota-release.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    for path in [*ota.iterdir(), *(source / 'assets').iterdir()]:
+        link(path, part / path.name)
+    write_sums(part)  # before the index: the list has never named it
+    # The signed release index: this release on offer, the withdrawn ones carried over. Players pin
+    # its tag and manifest (docs/architecture/platform-update-v1.md).
+    latest = package.index_entry(f'baseline-{args.label}', (part / 'manifest.json').read_bytes())
+    package.release_index(part, latest, args.key, args.key_id, next_serial(previous),
+                          (previous or {}).get('withdrawn', []))
+    part.rename(assets)
+    summary = {**facts, 'assets': {path.name: path.stat().st_size for path in sorted(assets.iterdir())}}
+    (release / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+    keep_receipts(release, args.label)
+    print(f'signed {release.name} with {args.key_id}: {assets}\n{SUMS} of the build: {sha256(source / SUMS)}')
 
 
 # ---------------------------------------------------------------- prune
@@ -614,13 +735,23 @@ def current_index(repo):
 
 
 def write_index(folder, latest, withdrawn, args):
-    """Sign releases.json/.sig into `folder`; the serial is the time, so it only goes forward."""
-    package = package_tools()
-    serial = int(time.time())
-    previous = current_index(args.repo)
-    if previous and previous['serial'] >= serial:
-        serial = previous['serial'] + 1
-    return package.release_index(folder, latest, args.key, args.key_id, serial, withdrawn)
+    """Sign releases.json/.sig into `folder`."""
+    return package_tools().release_index(folder, latest, args.key, args.key_id,
+                                         next_serial(current_index(args.repo)), withdrawn)
+
+
+def check_index(release, tag, previous):
+    """The signed index offers this release and follows the one that is served."""
+    assets = release / 'assets'
+    if not (assets / 'releases.json').exists():
+        raise SystemExit(f'{release.name} is not signed: run release.py sign')
+    index = json.loads((assets / 'releases.json').read_text())
+    if index['latest'] != package_tools().index_entry(tag, (assets / 'manifest.json').read_bytes()):
+        raise SystemExit(f'the signed index does not offer {tag} with this manifest')
+    served = previous or {'serial': 0, 'withdrawn': []}
+    if index['serial'] <= served['serial'] or index['withdrawn'] != served.get('withdrawn', []):
+        raise SystemExit('the index that is served is not the one this release was signed after: remove '
+                         f'{assets} and sign again with the present one')
 
 
 def withdraw(args):
@@ -697,12 +828,7 @@ def publish(args):
     if any(not (name.startswith('docs/') or name == 'readme.md') for name in after):
         raise SystemExit(f'Y2Linux changed more than documentation since the build: {after}')
 
-    # The signed release index: this release on offer, the withdrawn ones carried over. Players pin
-    # its tag and manifest (docs/architecture/platform-update-v1.md).
-    previous = current_index(args.repo)
-    package = package_tools()
-    latest = package.index_entry(tag, (release / 'assets/manifest.json').read_bytes())
-    write_index(release / 'assets', latest, (previous or {}).get('withdrawn', []), args)
+    check_index(release, tag, current_index(args.repo))
     # Every release carries all its files, the source archives included: one that links another release's
     # copy loses its sources when that release is pruned (github-prune).
     upload = sorted((release / 'assets').iterdir())
@@ -747,15 +873,22 @@ def main():
     p = sub.add_parser('bump', help='set the release identity in both repositories')
     p.add_argument('--version', required=True)
     p.add_argument('--sequence', type=int, help='update sequence (default: previous + 100)')
-    p = sub.add_parser('build', help='build, check, sign and assemble a release (local only)')
+    p = sub.add_parser('build', help='build, check and assemble a release, without a key (local only)')
     p.add_argument('--label', required=True, help='baseline number, e.g. 52')
     p.add_argument('--clean', action='store_true', help='rebuild the workspace out/build from scratch')
     p.add_argument('--base-package', type=Path, help='sealed update package of the previous release')
     p.add_argument('--stock', type=local, required=True, help='unpacked stock Innioasis Y2 FM firmware folder')
-    signer(p)
-    p.add_argument('--notes', default='', help='notes inside the signed manifest')
     p.add_argument('--keep', type=int, default=2, help='release outputs kept afterwards')
     p.add_argument('--no-prune', action='store_true', help='keep every older output this time')
+    p = sub.add_parser('sign', help='check and sign what build made; needs no other program (macOS too)')
+    p.add_argument('--label', required=True)
+    p.add_argument('--input', type=local, help='the folder build made (default: out/release-<label>/unsigned)')
+    signer(p)
+    p.add_argument('--notes', default='', help='notes inside the signed manifest')
+    before = p.add_mutually_exclusive_group(required=True)
+    before.add_argument('--previous-index', type=local, metavar='FILE',
+                        help="the releases.json the repository's latest release serves now")
+    before.add_argument('--first-index', action='store_true', help='the repository serves none yet')
     p = sub.add_parser('prune', help='remove all but the newest builds and release outputs')
     p.add_argument('--keep', type=int, default=2)
     p.add_argument('--dry-run', action='store_true')
@@ -769,7 +902,6 @@ def main():
     target(p)
     p.add_argument('--reborn-repo', type=repository, required=True, metavar='OWNER/NAME',
                    help='the Y2Reborn repository on GitHub that is tagged and pushed')
-    signer(p)
     p.add_argument('--yes', action='store_true')
     p = sub.add_parser('withdraw', help='take back a published release (signed index; previous one offered)')
     p.add_argument('--tag', required=True, help='e.g. baseline-296')
@@ -792,7 +924,7 @@ def main():
                              'pass --dry-run, or --yes once the owner said so')
         prune_github(args.repo, args.keep, args.dry_run)
         return
-    {'bump': bump, 'build': build, 'publish': publish, 'sync-contract': sync_contract,
+    {'bump': bump, 'build': build, 'sign': sign, 'publish': publish, 'sync-contract': sync_contract,
      'withdraw': withdraw}[args.command](args)
 
 
