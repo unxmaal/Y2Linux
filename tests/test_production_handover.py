@@ -47,6 +47,8 @@ class Handover(unittest.TestCase):
             paths=lambda text:re.sub(r'(?<![A-Za-z0-9_./])/(?:sbin|bin|dev|proc|sys|run|tmp|newroot|newdata|oldroot|boot-modules|display\.ko)(?=[/\s"\']|$)',
                                      lambda m:str(p)+m.group(),text)
             script=paths(script)
+            self.assertIn('-lt 40 ]',script);script=script.replace('-lt 40 ]','-lt 1 ]')
+            script=script.replace(str(p)+'/proc/uptime','/proc/uptime')  # a clock that runs
             # The recovery image's script, with its two endless PID1 loops made finite.
             recovery=(ROOT/'initramfs/production/recovery.sh').read_text()
             recovery=recovery.replace('while :; do sleep 60; done','exit 98')
