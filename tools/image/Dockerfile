@@ -8,6 +8,7 @@
 #   base -> rust (mounted into platform and reborn-build)
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> images -> output
+#   tests: kernel-check, quality-test, platform-test, reborn-test, root-test -> output, package
 #   rootfs -> package (run afterwards by tools/image/package.py, with the stock firmware and the
 #   owner's keys: no stage is given a key)
 # WORK holds the two source trees inside the build and NAME the output folder below Y2Linux/out.
@@ -66,6 +67,7 @@ repo='--force-non-repository --repositories-file /dev/null'
 SH
 
 FROM base AS env-check
+ARG TEST_RUN=
 COPY helpers/env.py /usr/local/lib/
 RUN --network=none --mount=type=bind,from=env,target=/env \
     --mount=type=bind,from=env-base,target=/fresh \
@@ -224,6 +226,7 @@ RUN --network=none clang --target=arm-linux-gnueabi -mcpu=cortex-a7 -marm -mfloa
 # Its self-test, as tools/build runs it: qemu-arm, one line, gone before it opens any device. It is
 # the one built program the build starts.
 FROM observer AS observer-test
+ARG TEST_RUN=
 RUN --network=none <<SH
 set -eu
 said=$(timeout 60 qemu-arm -cpu cortex-a7 /y2-observer --selftest)
@@ -357,10 +360,206 @@ RUN --network=none \
     --mount=type=bind,from=dl,source=wireless-regdb,target=/project/.cache/buildroot-dl/wireless-regdb \
     sh /usr/local/lib/images.sh $VARIANT
 
+# The tests. Each leaves a stamp that output and package copy, so neither exists without them;
+# what they compile is in a tmpfs and in no layer. TEST_RUN is part of each one's key: empty as a
+# rule, so that unchanged inputs run nothing; build.py --fresh-tests gives it a new value.
+FROM base AS test-base
+RUN <<SH
+set -eu
+apt-get update
+apt-get install -y --no-install-recommends libdbus-1-dev dbus libsqlite3-dev libasound2-dev \
+    libdrm-dev libgbm-dev libegl-dev libgles-dev libblkid-dev libmount-dev uuid-dev zlib1g-dev \
+    python3-pil dosfstools mtools e2fsprogs nodejs busybox openssl curl zbar-tools
+rm -rf /var/lib/apt/lists/*
+install -d -o builder -g builder /stamp
+SH
+
+# The kernel's configuration as the build left it, against the reviewed fragment.
+FROM base AS kernel-check
+COPY --parents --from=proj tools/build/check_config.py kernel/config/production.config /project/
+COPY --from=kernel-out /.config /in/
+ARG TEST_RUN=
+RUN --network=none <<SH
+set -eu
+python3 /project/tools/build/check_config.py /in/.config /project/kernel/config/production.config
+echo passed > /kernel-check
+SH
+
+# The code-quality limits of the platform's and Reborn's Rust code.
+FROM base AS quality-test
+COPY --parents --from=proj platform/crates tools/development/code-quality.py \
+    tools/development/code-quality-baseline.json $PROJECT/
+COPY --from=reborn app $REBORN/app/
+# The whole folder for mogrix's allowance on top of the baseline: Reborn itself has no such file,
+# and a pattern without a match stops the build.
+COPY --from=reborn tools $REBORN/tools/
+COPY --from=reborn crates $REBORN/crates/
+ARG TEST_RUN=
+RUN --network=none <<SH
+set -eu
+python3 $PROJECT/tools/development/code-quality.py
+echo passed > /quality-test
+SH
+
+# y2-platform: format, clippy, its tests, and the recorded cases run by its host build. The
+# recorded cases read the size of the file system they run on: they need a small one.
+# Y2_ALL_TESTS and Y2_ROOT_TESTS make a test that lacks something fail instead of passing without
+# a word. Left out, by name, for what no step has:
+#   the_real_stock_system_image: the stock firmware
+#   test_daemon_and_clients_match_the_golden: a user namespace (unshare -r)
+#   the real-time priority in the_started_program_is_991_without_capabilities; the rest of it runs
+FROM test-base AS platform-test
+# The crates' tests read files all over the repository, and two of Reborn's.
+COPY --chown=1000:1000 --parents --from=proj platform tests tools/production/tests.sh \
+    tools/development/platform-contract.py tools/development/platform-goldens.py \
+    tools/development/platform-gate.sh tools/development/script-tests.py \
+    tools/update tools/connectivity tools/reports/worker/src/index.js initramfs \
+    buildroot/board/y2 buildroot/package/y2-mtp \
+    docs/knowledge/evidence/m5-firmware-inventory.json $PROJECT/
+COPY --chown=1000:1000 --parents --from=reborn docs/ui/previews/v3/boot-layout.json \
+    crates/reborn-platform/src/power.rs $REBORN/
+COPY helpers/cargo_test.sh /usr/local/lib/
+ARG TEST_RUN=
+RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
+    --mount=type=tmpfs,target=/tmp,size=1g \
+    --mount=type=tmpfs,target=$PROJECT/platform/target <<SH
+set -eu
+umask 022
+export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=6
+export Y2_ALL_TESTS=1
+user() { HOME=/home/builder setpriv --reuid=1000 --regid=1000 --clear-groups "$@"; }
+cd $PROJECT/platform
+user cargo fmt --all --check
+user cargo clippy --offline --locked --all-targets -j6 -- -D warnings
+user sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast -- \
+    --skip the_real_stock_system_image
+user cargo build --offline --locked -j6
+cd $PROJECT
+# Six processors: the harness starts two cases for each one it sees.
+export Y2_PLATFORM_RUST=$PROJECT/platform/target/debug/y2-platform PYTHONPATH=.:tests
+user taskset -c 0-5 python3 -m unittest -v tests.test_platform_differential \
+    tests.test_platform_argparse tests.test_platform_devices tests.test_platform_observation \
+    tests.test_platform_power_rpc tests.test_platform_reports tests.test_platform_suspend \
+    tests.test_runner_inventory tests.test_platform_gate >/tmp/cases.log 2>&1 ||
+    { cat /tmp/cases.log; exit 1; }
+tail -n 4 /tmp/cases.log
+if grep -E '\.\.\. skipped' /tmp/cases.log | grep -v 'no user namespace'; then
+    echo 'recorded cases that did not run, not left out by name'; exit 1
+fi
+# Again as root, which this step is: what gives root's rights up proves nothing without them.
+cd $PROJECT/platform
+Y2_ROOT_TESTS=1 sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast -p y2-platform \
+    -p y2p-core -- --skip the_real_stock_system_image \
+    --skip the_started_program_is_991_without_capabilities
+sh /usr/local/lib/cargo_test.sh 600 --offline --locked -j6 -p y2-platform the_started_program_is_991_without_capabilities \
+    >/tmp/started.log || { cat /tmp/started.log; exit 1; }
+grep -q '^test result: ok. 1 passed' /tmp/started.log || { echo 'it did not run'; exit 1; }
+echo passed > /stamp/platform-test
+SH
+
+# FFmpeg for this machine, which Reborn's tests link: the version and archive of the image's.
+FROM test-base AS ffmpeg-host
+COPY --parents --from=proj tools/production/ffmpeg9.py /in/
+RUN --network=none --mount=type=bind,from=dl,source=ffmpeg,target=/dl \
+    --mount=type=tmpfs,target=/build <<SH
+set -eu
+sha=$(sed -n 's/^ARCHIVE_SHA256 = "\([0-9a-f]\{64\}\)"$/\1/p' /in/tools/production/ffmpeg9.py)
+[ -n "$sha" ] || { echo 'no FFmpeg hash in ffmpeg9.py'; exit 1; }
+echo "$sha  $(ls /dl/ffmpeg-*.tar.xz)" | sha256sum -c -
+tar -xf /dl/ffmpeg-*.tar.xz -C /build --strip-components=1
+cd /build
+./configure --prefix=/ffmpeg --enable-shared --disable-static --disable-programs --disable-doc \
+    --disable-network --disable-x86asm --disable-debug >/build/configure.log ||
+    { tail -n 40 /build/configure.log; exit 1; }
+# Left out without a word when zlib's headers are missing; covers and skins need it.
+grep -q 'CONFIG_PNG_DECODER 1' config_components.h || { echo 'FFmpeg without PNG'; exit 1; }
+nice make -j6 >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
+make install >/dev/null
+rm -rf /ffmpeg/share
+SH
+
+# Reborn: format, clippy, its tests and the Wi-Fi Share page's. REBORN_ALL_TESTS makes a test that
+# lacks something fail instead of passing without a word. Left out by name, with --skip below: three
+# that want a mounted card, and mogrix's seven that need newuidmap and a range of users.
+FROM test-base AS reborn-test
+COPY --from=ffmpeg-host /ffmpeg /ffmpeg
+COPY --chown=1000:1000 --from=reborn . $REBORN/
+# The image's fallback fonts, checked against their packages' hashes.
+COPY --parents --from=dl y2-font-noto-* /fonts/
+COPY --parents --from=proj tools/development/test-fonts.py buildroot/package/y2-font-* $PROJECT/
+COPY helpers/cargo_test.sh /usr/local/lib/
+USER builder
+ARG TEST_RUN=
+RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
+    --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=$REBORN/target <<SH
+set -eu
+umask 022
+export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=6
+export PKG_CONFIG_PATH=/ffmpeg/lib/pkgconfig LD_LIBRARY_PATH=/ffmpeg/lib
+# On the layer's disk, as on a host: one test reads a folder in the order ext4 gives.
+export CARGO_INCREMENTAL=0 TMPDIR=/var/tmp/reborn
+mkdir $TMPDIR /tmp/fonts
+for font in /fonts/y2-font-noto-*/*.[ot]tf; do
+    ln -s "$font" "/tmp/fonts/$(basename "$font" | sed 's/%5B/[/;s/%5D/]/')"
+done
+python3 $PROJECT/tools/development/test-fonts.py /tmp/fonts > /tmp/fonts.env
+while read -r font; do export "$font"; done < /tmp/fonts.env
+export REBORN_ALL_TESTS=1
+cd $REBORN
+cargo fmt --all --check
+cargo clippy --offline --locked --workspace --all-targets -j6 -- -D warnings
+# cargo starts programs in this step with signal 32 ignored, which glibc lets nobody undo. The one
+# test that looks at that is run by the shell instead.
+sh /usr/local/lib/cargo_test.sh 1800 --offline --locked --workspace --no-fail-fast -j6 -- \
+    --skip a_case_only_rename_is_not_a_taken_name --skip a_card_that_fills_up_is_told_at_once \
+    --skip a_full_card_takes_the_copies_before_a_save_fails \
+    --skip install_as_root_gives_state_to_user_990 \
+    --skip state_folder_belongs_to_user_990_when_root --skip a_full_disk_does_not_stop_the_app \
+    --skip app_runs_as_user_990_and_nothing_more --skip limits_apply_as_user_990 \
+    --skip app_as_user_990_dies_with_the_thread_that_started_it \
+    --skip a_file_can_be_given_to_user_990 \
+    --skip no_signal_is_ignored_or_blocked
+if [ -e crates/mogrix-apphost/tests/spawn.rs ]; then
+    test=$(find target/debug/deps -name 'spawn-*' -type f -perm -u+x)
+    said=$(cd crates/mogrix-apphost && "$REBORN/$test" --exact no_signal_is_ignored_or_blocked 2>&1) ||
+        { echo "$said"; exit 1; }
+    echo "$said"
+    echo "$said" | grep -q '1 passed'
+fi
+node --test crates/reborn-platform/src/share/tests/page.test.mjs
+rm -rf /var/tmp/reborn
+echo passed > /stamp/reborn-test
+SH
+
+# The finished root: FFmpeg's components, no MediaTek radio file, libfreeaptx by variant.
+FROM base AS root-test
+COPY --parents --from=proj tools/production/verify-ffmpeg.py tools/connectivity/provision.py \
+    docs/knowledge/evidence/m5-firmware-inventory.json /project/
+COPY helpers/check_root.py /usr/local/lib/
+# Not the whole Buildroot folder: BuildKit reads every file of a mount to know whether it changed.
+COPY --parents --from=rootfs $OUT/buildroot/./build/ffmpeg-*/config*.h /built/
+ARG VARIANT=private
+ARG TEST_RUN=
+RUN --network=none --mount=type=bind,from=rootfs,source=$OUT/buildroot/target,target=/built/target \
+    --mount=type=bind,from=rootfs,source=$OUT/buildroot/images/rootfs.tar,target=/rootfs.tar <<SH
+set -eu
+python3 /project/tools/production/verify-ffmpeg.py --buildroot-output /built
+python3 /usr/local/lib/check_root.py /rootfs.tar $VARIANT /project
+echo passed > /root-test
+SH
+
 # What packaging reads, and no more: package.py loads this into docker's image store. From the
 # Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
 # firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
 FROM base AS package
+# The same stamps as output's, outside everything package.sh takes into the package.
+COPY --link --from=env-check /env-checked /checks/environment
+COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
+COPY --link --from=kernel-check /kernel-check /checks/kernel-config
+COPY --link --from=quality-test /quality-test /checks/quality
+COPY --link --from=platform-test /stamp/platform-test /checks/platform
+COPY --link --from=reborn-test /stamp/reborn-test /checks/reborn
+COPY --link --from=root-test /root-test /checks/root
 COPY --from=rootfs $OUT/buildroot/.config $OUT/buildroot/
 COPY --from=rootfs $OUT/buildroot/images $OUT/buildroot/images
 COPY --from=rootfs $OUT/buildroot/target $OUT/buildroot/target
@@ -401,6 +600,11 @@ ARG WORK NAME
 # The checks' stamps: without a copy BuildKit would skip their stages.
 COPY --link --from=env-check /env-checked /checks/environment
 COPY --link --from=observer-test /observer-selftest /checks/observer-selftest
+COPY --link --from=kernel-check /kernel-check /checks/kernel-config
+COPY --link --from=quality-test /quality-test /checks/quality
+COPY --link --from=platform-test /stamp/platform-test /checks/platform
+COPY --link --from=reborn-test /stamp/reborn-test /checks/reborn
+COPY --link --from=root-test /root-test /checks/root
 COPY --link --from=images /out/ /
 COPY --link --from=kernel /out/ /kernel/
 COPY --link --from=programs /tmp/prog/ /

@@ -15,6 +15,10 @@ LOCK = {'source_date_epoch': 7, 'build_user': 'u', 'build_host': 'h', 'base_arch
     {'name': 'linux-6.1.tar.xz', 'sha256': 'ab' * 32, 'destination': 'sources'}]}
 
 
+TARGETS = ['kernel-out', 'kernel-check', 'quality-test', 'platform-test', 'reborn-test',
+           'root-test', 'output']
+
+
 @unittest.skipUnless(shutil.which('git'), 'needs git')
 class Arguments(unittest.TestCase):
     def setUp(self):
@@ -100,14 +104,37 @@ class Main(unittest.TestCase):
                         str(self.root / 'ctx'), '--out', str(self.root / 'out'),
                         '--min-free-gb', '0', *more])
 
+    def test_the_checks_are_built_one_after_the_other_and_the_cheap_ones_first(self):
+        self.run_main()
+        self.assertEqual([line[line.index('--target') + 1] for line in self.lines], TARGETS)
+
+    def test_fresh_tests_get_a_value_not_used_before(self):
+        def values():
+            found = [[a for a in line if a.startswith('TEST_RUN=')] for line in self.lines]
+            self.lines.clear()
+            self.assertEqual(len(found), len(TARGETS))
+            # One run, one value: a later target must not run a check a second time.
+            self.assertEqual(len(set(map(tuple, found))), 1)
+            (self.root / 'out').exists() and shutil.rmtree(self.root / 'out')
+            return found[0]
+        self.run_main()
+        self.assertEqual(values(), [])
+        self.run_main('--fresh-tests')
+        first = values()
+        self.run_main('--fresh-tests')
+        second = values()
+        self.assertEqual([len(first), len(second)], [1, 1])
+        self.assertNotEqual(first, second)
+        self.assertNotEqual(first, ['TEST_RUN='])
+
     def test_contexts_of_another_commit_are_not_reused(self):
         self.run_main()
         self.run_main('--reuse-contexts')
-        self.assertEqual(len(self.lines), 4)
+        self.assertEqual(len(self.lines), 2 * len(TARGETS))
         commit(self.repo, {'platform/a': 'b\n'})
         with self.assertRaisesRegex(SystemExit, 'other commits'):
             self.run_main('--reuse-contexts')
-        self.assertEqual(len(self.lines), 4)
+        self.assertEqual(len(self.lines), 2 * len(TARGETS))
 
     def test_a_commit_made_meanwhile_does_not_name_the_build(self):
         self.run_main(moving=True)
@@ -130,5 +157,5 @@ class Main(unittest.TestCase):
         (self.root / 'out/old.ko').write_text('x')
         with self.assertRaisesRegex(SystemExit, 'not empty'):
             self.run_main()
-        self.assertEqual(len(self.lines), 2)
+        self.assertEqual(len(self.lines), len(TARGETS))
         self.assertTrue((self.root / 'out/old.ko').exists())

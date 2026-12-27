@@ -1,0 +1,275 @@
+"""The checks inside the image build: their stages, their stamps and the root's own check."""
+import io
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+from tests.test_image_dockerfile import IMAGE, stages, text_of
+from tools.image.helpers import check_root
+
+# Every stage that checks and the stamp it leaves; output and package keep them under these names.
+STAMPS = {
+    'env-check': ('/env-checked', 'environment'),
+    'observer-test': ('/observer-selftest', 'observer-selftest'),
+    'kernel-check': ('/kernel-check', 'kernel-config'),
+    'quality-test': ('/quality-test', 'quality'),
+    'platform-test': ('/stamp/platform-test', 'platform'),
+    'reborn-test': ('/stamp/reborn-test', 'reborn'),
+    'root-test': ('/root-test', 'root'),
+}
+
+
+def declares_test_run_before_its_run(stage):
+    words = [(word, rest.strip()) for word, rest in stages()[stage][1]]
+    runs = [at for at, (word, _) in enumerate(words) if word == 'RUN']
+    return ('ARG', 'TEST_RUN=') in words[:runs[-1]] if runs else False
+
+
+class Stamps(unittest.TestCase):
+    def test_output_and_package_copy_every_stamp(self):
+        for target in ('output', 'package'):
+            for stage, (path, name) in STAMPS.items():
+                with self.subTest(target=target, stage=stage):
+                    self.assertRegex(text_of(target), re.escape(
+                        f'--from={stage} {path} /checks/{name}') + r'(\n|$)')
+
+    def test_every_check_stage_is_one_of_them(self):
+        found = {name for name in stages() if name.endswith(('-check', '-test'))}
+        self.assertEqual(found, set(STAMPS))
+
+    def test_the_package_takes_no_stamp(self):
+        self.assertNotIn('/checks', (IMAGE / 'helpers/package.sh').read_text())
+
+    def test_every_check_runs_again_when_asked(self):
+        for stage in STAMPS:
+            with self.subTest(stage):
+                self.assertTrue(declares_test_run_before_its_run(stage))
+
+
+class CargoTest(unittest.TestCase):
+    """helpers/cargo_test.sh SECONDS ARGUMENTS: cargo test, with what failed said last."""
+    def run_helper(self, cargo, seconds='20'):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / 'cargo'
+            program.write_text('#!/bin/sh\n' + cargo)
+            program.chmod(0o755)
+            return subprocess.run(
+                ['sh', str(IMAGE / 'helpers/cargo_test.sh'), seconds, '--locked', '-j6'],
+                env={'PATH': f'{folder}:/usr/bin:/bin', 'TMPDIR': folder}, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def test_a_pass_is_a_pass(self):
+        done = self.run_helper('echo "ran $*"\necho "test a ... ok"\n')
+        self.assertEqual((done.returncode, done.stdout), (0, 'ran test --locked -j6\ntest a ... ok\n'))
+
+    def test_the_failed_tests_are_said_last(self):
+        done = self.run_helper("""cat <<X
+test clock::utc ... FAILED
+thread 'clock::utc' (12) panicked at src/clock.rs:383:9:
+wrong zone
+test other ... ok
+error: 1 target failed:
+X
+exit 101
+""")
+        self.assertEqual(done.returncode, 1)
+        said = done.stdout.split('cargo test failed (101):\n')[1]
+        self.assertEqual(said, "test clock::utc ... FAILED\nthread 'clock::utc' (12) panicked at "
+                         "src/clock.rs:383:9:\nwrong zone\n")
+
+    def test_a_test_that_skips_itself_fails(self):
+        done = self.run_helper('echo "a_b SKIPPED, it needs a range of users: none"\n')
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue(done.stdout.endswith('not left out by name:\na_b SKIPPED, it needs a '
+                                             'range of users: none\n'), done.stdout)
+
+    def test_a_build_that_does_not_compile_fails(self):
+        done = self.run_helper('echo "error[E0308]: mismatched types"\nexit 101\n')
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue(done.stdout.endswith('(101):\nerror[E0308]: mismatched types\n'))
+
+    def test_a_test_that_hangs_ends_the_build(self):
+        done = self.run_helper('echo "test a ... ok"\nexec sleep 30\n', '1')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('stopped after 1 seconds: a test hangs', done.stdout)
+
+    def test_both_stages_use_it(self):
+        for stage in ('platform-test', 'reborn-test'):
+            with self.subTest(stage):
+                text = text_of(stage)
+                self.assertNotIn('cargo test ', text)
+                self.assertRegex(text, r'cargo_test\.sh \d+ --offline --locked')
+
+
+class KernelAndQuality(unittest.TestCase):
+    def test_the_kernel_configuration_is_checked_as_the_build_left_it(self):
+        text = text_of('kernel-check')
+        self.assertIn('--from=kernel-out /.config', text)
+        self.assertIn('check_config.py /in/.config', text)
+
+    def test_the_quality_limits_see_both_trees(self):
+        text = text_of('quality-test')
+        for part in ('platform/crates', '--from=reborn app $REBORN/app/',
+                     '--from=reborn crates $REBORN/crates/', 'code-quality-baseline.json',
+                     # The folder of the allowance, not a pattern: with no match BuildKit sends no
+                     # folder either and stops, and Reborn itself has no such file.
+                     '--from=reborn tools $REBORN/tools/',
+                     'python3 $PROJECT/tools/development/code-quality.py'):
+            self.assertIn(part, text)
+
+
+class Platform(unittest.TestCase):
+    def test_format_lint_tests_and_recorded_cases(self):
+        text = text_of('platform-test')
+        for part in ('cargo fmt --all --check', '-- -D warnings', 'cargo_test.sh',
+                     'Y2_PLATFORM_RUST=', 'umask 022', 'type=tmpfs,target=/tmp,size=1g',
+                     'type=tmpfs,target=$PROJECT/platform/target', 'from=rust,'):
+            self.assertIn(part, text)
+        for module in ('differential', 'argparse', 'devices', 'observation', 'power_rpc',
+                       'reports', 'suspend'):
+            self.assertIn(f'tests.test_platform_{module}', text)
+
+    def test_nothing_is_skipped_without_a_word(self):
+        text = text_of('platform-test')
+        self.assertIn('Y2_ALL_TESTS=1', text)
+        self.assertLessEqual({'mtools', 'e2fsprogs', 'dosfstools'}, set(text_of('test-base').split()))
+        # Of the recorded cases only the ones that need a user namespace may say skipped.
+        self.assertIn("grep -v 'no user namespace'", text)
+        self.assertIn('test_daemon_and_clients_match_the_golden',
+                      (IMAGE / 'Dockerfile').read_text())
+
+    def test_the_tests_for_root_run_as_root(self):
+        text = text_of('platform-test')
+        self.assertIn('Y2_ROOT_TESTS=1', text)
+        # The stock firmware is given to no step; no step has real-time priority.
+        stock = 'the_real_stock_system_image'
+        self.assertEqual(re.findall(r'--skip (\w+)', text),
+                         [stock, stock, 'the_started_program_is_991_without_capabilities'])
+        self.assertRegex(text, r'y2-platform the_started_program_is_991_without_capabilities')
+
+    def test_at_most_six_jobs(self):
+        text = text_of('platform-test')
+        self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
+        self.assertIn('RUST_TEST_THREADS=6', text)
+        self.assertIn('taskset -c 0-5 python3 -m unittest', text)
+
+
+class Reborn(unittest.TestCase):
+    def test_format_lint_tests_and_the_share_page(self):
+        text = text_of('reborn-test')
+        for part in ('cargo fmt --all --check', '-- -D warnings', 'cargo_test.sh',
+                     'share/tests/page.test.mjs', 'umask 022', 'from=rust,',
+                     'type=tmpfs,target=$REBORN/target', '--from=ffmpeg-host /ffmpeg'):
+            self.assertIn(part, text)
+        self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
+
+    def test_what_a_step_cannot_have_is_left_out_by_name(self):
+        text = text_of('reborn-test')
+        self.assertIn('REBORN_ALL_TESTS=1', text)
+        card = ['a_case_only_rename_is_not_a_taken_name', 'a_card_that_fills_up_is_told_at_once',
+                'a_full_card_takes_the_copies_before_a_save_fails']
+        users = ['install_as_root_gives_state_to_user_990',
+                 'state_folder_belongs_to_user_990_when_root', 'a_full_disk_does_not_stop_the_app',
+                 'app_runs_as_user_990_and_nothing_more', 'limits_apply_as_user_990',
+                 'app_as_user_990_dies_with_the_thread_that_started_it',
+                 'a_file_can_be_given_to_user_990']
+        # The last is one cargo cannot start as it needs: run by itself, and must have run.
+        self.assertEqual(re.findall(r'--skip (\w+)', text),
+                         card + users + ['no_signal_is_ignored_or_blocked'])
+        self.assertIn('--exact no_signal_is_ignored_or_blocked', text)
+        self.assertIn("grep -q '1 passed'", text)
+
+    def test_what_the_launchers_tests_start_is_there(self):
+        packages = text_of('test-base').split()
+        self.assertLessEqual({'busybox', 'openssl', 'curl', 'zbar-tools'}, set(packages))
+
+    def test_temporary_files_are_on_a_disk(self):
+        # One of the launcher's tests depends on the order of a folder on ext4.
+        text = text_of('reborn-test')
+        self.assertIn('TMPDIR=/var/tmp/reborn\n', text)
+        self.assertNotIn('target=/var', text)
+        self.assertIn('rm -rf /var/tmp/reborn\n', text)
+
+    def test_ffmpeg_is_the_locked_archive(self):
+        text = text_of('ffmpeg-host')
+        self.assertIn('ARCHIVE_SHA256', text)
+
+    def test_the_fonts_are_the_images(self):
+        text = text_of('reborn-test')
+        self.assertIn('--from=dl y2-font-noto-*', text)
+        self.assertIn('tools/development/test-fonts.py', text)
+
+    def test_ffmpeg_can_decode_png(self):
+        # configure leaves the decoder out without a word where zlib's headers are missing.
+        self.assertEqual(stages()['ffmpeg-host'][0], 'test-base')
+        self.assertIn('zlib1g-dev', text_of('test-base'))
+        self.assertIn('CONFIG_PNG_DECODER 1', text_of('ffmpeg-host'))
+
+    def test_ffmpeg_is_checked_before_it_is_unpacked(self):
+        text = text_of('ffmpeg-host')
+        self.assertIn('sha256sum -c', text)
+
+
+NAMES = {'WIFI.defaults'}
+LINK = 'lib/firmware/mediatek/mt6582'
+APTX = 'usr/lib/libfreeaptx.so.0.2.2'
+
+
+class Root(unittest.TestCase):
+    def failures(self, variant, files=(), link='/data/firmware/mt6582'):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'rootfs.tar'
+            with tarfile.open(path, 'w') as tar:
+                for name in files:
+                    tar.addfile(tarfile.TarInfo('./' + name), io.BytesIO())
+                if link:
+                    entry = tarfile.TarInfo('./' + LINK)
+                    entry.type, entry.linkname = tarfile.SYMTYPE, link
+                    tar.addfile(entry)
+            return check_root.failures(path, variant, NAMES)
+
+    def test_each_variant_as_it_should_be(self):
+        self.assertEqual(self.failures('public'), [])
+        self.assertEqual(self.failures('private', [APTX]), [])
+
+    def test_a_radio_file_fails(self):
+        for name in ('lib/firmware/WIFI.defaults', 'lib/firmware/WIFI_RAM_CODE_6582',
+                     'etc/WMT_SOC.cfg', 'lib/firmware/mt6627_fm_v1_patch.bin'):
+            with self.subTest(name):
+                found = self.failures('public', [name])
+                self.assertEqual(found, [f'MediaTek radio file in the root: {name}'])
+
+    def test_the_link_to_the_owners_firmware(self):
+        for link in (None, '/elsewhere'):
+            self.assertIn(LINK, self.failures('public', link=link)[0])
+
+    def test_libfreeaptx_by_variant(self):
+        self.assertIn(APTX, self.failures('public', [APTX])[0])
+        self.assertIn('private', self.failures('private')[0])
+        # Kconfig's or a plugin's name alone is not the library.
+        self.assertTrue(self.failures('private', ['usr/share/freeaptx.txt']))
+
+    def test_an_unknown_variant_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.failures('other')
+
+    def test_the_stage_checks_the_built_root(self):
+        text = text_of('root-test')
+        self.assertIn('verify-ffmpeg.py --buildroot-output', text)
+        self.assertIn('check_root.py /rootfs.tar $VARIANT', text)
+
+    def test_the_stage_is_given_only_what_it_reads(self):
+        # BuildKit reads every file of a mount to know whether it changed: the whole Buildroot
+        # folder took it longer than all of this stage's checks.
+        text = text_of('root-test')
+        self.assertEqual(re.findall(r'from=rootfs,source=(\S+),target=(\S+)', text),
+                         [('$OUT/buildroot/target', '/built/target'),
+                          ('$OUT/buildroot/images/rootfs.tar', '/rootfs.tar')])
+        self.assertIn('--from=rootfs $OUT/buildroot/./build/ffmpeg-*/config*.h /built/', text)
+
+
+if __name__ == '__main__':
+    unittest.main()

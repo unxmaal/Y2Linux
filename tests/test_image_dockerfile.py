@@ -59,8 +59,12 @@ class Pins(unittest.TestCase):
 
     def test_apt_reads_one_snapshot(self):
         apt = [run for run in runs() if 'apt-get' in run]
-        self.assertEqual(len(apt), 1)
+        self.assertEqual(len(apt), 2)
         self.assertRegex(apt[0], r'snapshot\.ubuntu\.com/ubuntu/\d{8}T\d{6}Z')
+        # The tests' packages come on top, from the sources the first step left: a longer first
+        # step would make every stage again.
+        self.assertNotIn('sources.list', apt[1])
+        self.assertEqual(stages()['test-base'][0], 'base')
 
     def test_network_is_off_in_every_step_but_apt(self):
         self.assertTrue(runs())

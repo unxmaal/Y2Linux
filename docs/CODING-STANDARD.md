@@ -43,6 +43,10 @@ line back. Everything else in the table still blocks.
 | Code lines over 100 columns | none (rustfmt gives up on a function containing one) | per file |
 | `TODO` / `FIXME` / `XXX` / `HACK` | none, ever | — |
 
+A Reborn tree to which somebody's rules add code (mogrix's do) may bring `tools/code-quality-extra.json`, an
+allowance on top of the baseline, figure by figure; the check names each one used. It is committed in neither
+repository.
+
 ## 3. Shape of the code
 
 **Functions do one thing and are named for it.** A long sequence becomes named steps, not comments:
