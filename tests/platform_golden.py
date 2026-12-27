@@ -21,16 +21,18 @@ The Rust host build honours below a fixture root:
 - `Y2_DAEMON_TICKS=<n>` (a case's `env`): a daemon returns after n iterations of its loop.
 - `Y2_FIXTURE_TOKEN=<hex32>` (a case's `env`): the update staging token instead of a random one.
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+import traceback
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 GOLDENS = Path(__file__).resolve().parent / 'platform_goldens'
@@ -256,16 +258,29 @@ def check(testcase, group, name, result):
     testcase.assertEqual(differences(golden, json.loads(encode(result))), [])
 
 
+class CaseFailed(Exception):
+    """A case raised; the text is its traceback (not every exception can be sent between processes)."""
+
+
+JOBS = []  # what a worker process of run_all runs
+
+
+def one_job(index):
+    try:
+        return JOBS[index][1]()
+    except Exception:
+        return CaseFailed(traceback.format_exc())
+
+
 def run_all(jobs, workers=None):
-    """Run `jobs` ((key, function) pairs) in threads (each a subprocess on its own root); {key: result}.
-    An exception is returned in place of the result."""
-    def one(job):
-        try:
-            return job[1]()
-        except Exception as error:  # reported by the case's subTest
-            return error
-    with ThreadPoolExecutor(workers or min(16, (os.cpu_count() or 2) * 2)) as pool:
-        return dict(zip([key for key, _ in jobs], pool.map(one, jobs)))
+    """Run `jobs` ((key, function) pairs) side by side (each a subprocess on its own root); {key: result}. A
+    CaseFailed is returned in place of a result, for the case's subTest. Processes, one for each processor this one
+    may use: most of a case is Python's own work (copying, reading and comparing the tree). They are forked, so
+    they have the jobs, which cannot be sent to them."""
+    usable = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 2
+    with ProcessPoolExecutor(workers or usable, mp_context=multiprocessing.get_context('fork'),
+                             initializer=JOBS.extend, initargs=(jobs,)) as pool:
+        return dict(zip([key for key, _ in jobs], pool.map(one_job, range(len(jobs)))))
 
 
 def check_all(testcase, jobs, workers=None):
