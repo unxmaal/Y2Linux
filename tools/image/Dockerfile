@@ -390,8 +390,9 @@ FROM base AS quality-test
 COPY --parents --from=proj platform/crates tools/development/code-quality.py \
     tools/development/code-quality-baseline.json $PROJECT/
 COPY --from=reborn app $REBORN/app/
-# Mogrix's allowance on top of the baseline. A pattern: a Reborn without the file is no error.
-COPY --from=reborn tools/code-quality-extra.jso[n] $REBORN/tools/
+# The whole folder for mogrix's allowance on top of the baseline: Reborn itself has no such file,
+# and a pattern without a match stops the build.
+COPY --from=reborn tools $REBORN/tools/
 COPY --from=reborn crates $REBORN/crates/
 ARG TEST_RUN=
 RUN --network=none <<SH
