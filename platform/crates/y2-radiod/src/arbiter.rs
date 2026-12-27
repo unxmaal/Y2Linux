@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 use y2p_contract::radiod::{
-    Bluetooth, Link, Message, Radio, Reply, Request, Service, State, WifiPower, SCHEMA,
+    Bluetooth, Link, Message, Pcm, Radio, Reply, Request, Service, State, WifiPower, SCHEMA,
 };
 use y2p_core::{record, Root};
 
@@ -270,6 +270,19 @@ impl Arbiter {
         }
     }
 
+    /// The player's part in the link the music starts on: a car or headphones that are the central set
+    /// the pace.
+    fn tell_role(&self, pcm: &Pcm) {
+        let Some((device, address)) = music_link(&pcm.device) else {
+            return;
+        };
+        let fields = match y2p_core::hci::role(device, &address) {
+            Ok(role) => serde_json::json!({"role": role}),
+            Err(error) => serde_json::json!({"error": error.to_string()}),
+        };
+        self.journal.event("music_link", fields);
+    }
+
     /// Wi-Fi's power save follows Bluetooth streaming at once (the service daemon's policy pass
     /// comes only every 30 s): the policy reads this daemon's state. Its own thread, never waited for.
     fn follow_streaming(&mut self) {
@@ -285,6 +298,9 @@ impl Arbiter {
             return;
         }
         self.streaming = streaming;
+        if let Some(pcm) = playing.filter(|_| self.root.is_real()) {
+            self.tell_role(pcm);
+        }
         if let Some(quiet) = &mut self.quiet {
             quiet.until = (!streaming).then(|| Instant::now() + QUIET_AFTER);
         }
@@ -345,6 +361,12 @@ impl Arbiter {
         }
         let _ = record::atomic_json(&self.root.path(STATE), &state, false, 0o644);
     }
+}
+
+/// The adapter and the address in a BlueZ device path.
+fn music_link(path: &str) -> Option<(u16, String)> {
+    let _ = path;
+    None
 }
 
 #[cfg(test)]

@@ -235,3 +235,15 @@ fn wifi_restarts_at_once_without_music_and_for_the_players_join() {
         std::fs::remove_dir_all(dir).expect("cleanup");
     }
 }
+
+#[test]
+fn the_streams_path_names_its_link() {
+    let link = |path| music_link(path);
+    assert_eq!(
+        link("/org/bluez/hci0/dev_12_34_56_78_90_AB"),
+        Some((0, "12:34:56:78:90:AB".to_owned()))
+    );
+    assert_eq!(link("/org/bluez/hci0"), None);
+    assert_eq!(link("/org/bluez/x/dev_12_34_56_78_90_AB"), None);
+    assert_eq!(link(""), None);
+}
