@@ -146,10 +146,9 @@ budget. Y2Linux is free, non-commercial software, as Last.fm's API terms require
 
 A build only has Last.fm when it is given a key. Register your own API account at
 <https://www.last.fm/api/account/create> (use your own application name), then put the key and
-secret into `~/.local/share/y2linux/lastfm-api.json` as
-`{"api_key": "…", "shared_secret": "…"}` and run `chmod 600` on it. The build checks the format and
-the permissions and installs it as `/usr/share/reborn/lastfm-api.json` (root, mode 0600). Never
-commit this file. Details: [BUILDING](BUILDING.md); design and evidence:
+secret into the variables `Y2_LASTFM_API_KEY` and `Y2_LASTFM_SHARED_SECRET` of the build's
+environment (both or neither). The build checks their form and installs them as
+`/usr/share/reborn/lastfm-api.json` (root, mode 0600). Never commit them. Details: [BUILDING](BUILDING.md); design and evidence:
 [Last.fm plan](planning/LASTFM-SCROBBLE-PLAN.md) and the
 [Beta 7.7](validation/Y2-LINUX-1.0-BETA-7.7.md) and [Beta 7.8](validation/Y2-LINUX-1.0-BETA-7.8.md) reports. The code is in Y2Reborn:
 `crates/reborn-core/src/scrobble.rs` (rules), `crates/reborn-platform/src/scrobble.rs` (queue and

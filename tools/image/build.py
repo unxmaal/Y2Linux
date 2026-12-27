@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Build the image with BuildKit (docker context "rootless") from two commits.
+
+The kernel is built first and alone, then everything else, so that no more than 6 jobs run.
+Everything the build is given comes from the commits (contexts.py) or from host folders. The
+commits lock the files of downloads and buildroot-dl by hash, and the Rust archives, which are
+fetched here and checked again inside. The files of the locked environment are compared inside
+with a fresh unpack of the locked archives (helpers/env.py says what is left out).
+
+The owner's keys are variables, never files: Y2_LASTFM_API_KEY with Y2_LASTFM_SHARED_SECRET, and
+Y2_REPORT_UPLOAD_KEY. BuildKit is not given them: the root leaves it without keys, and the
+packaging container of --package reads them from stdin and renders them into it
+(helpers/keyroot.py).
+"""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import tomllib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.image import contexts, package  # noqa: E402
+from tools.image.helpers import key_files, rust  # noqa: E402
+from tools.production import source_notice  # noqa: E402
+
+HERE = Path(__file__).resolve().parents[2]
+GIB = 1 << 30
+
+
+def text(repo, *args):
+    return contexts.git(repo, *args).decode().strip()
+
+
+def resolved(repo, commit):
+    return text(repo, 'rev-parse', '--verify', commit + '^{commit}')
+
+
+def committed(repo, commit, path):
+    return text(repo, 'show', f'{commit}:{path}')
+
+
+def arguments(linux, linux_commit, reborn, reborn_commit):
+    """The build arguments the two commits give; no stage asks git."""
+    def read(path):
+        return json.loads(committed(linux, linux_commit, path))
+    kernel = read('tools/build/inputs.lock.json')
+    userspace = read('buildroot/inputs.lock.json')
+    release = read('tools/production/release.json')
+    archive = next(entry for entry in kernel['base_archives']
+                   if entry['name'].startswith('linux-'))
+    commit = resolved(linux, linux_commit)
+    # As tools/production/build.py names a build.
+    build_id = release.get('build_id', 'Y2LINUX-REBORN-PREMIUM-'
+                           + release['rootfs_version'].rsplit('.', 1)[-1].zfill(2))
+    return {
+        'LINUX_ARCHIVE': archive['name'], 'LINUX_SHA256': archive['sha256'],
+        'KERNEL_EPOCH': str(kernel['source_date_epoch']),
+        'BUILD_USER': kernel['build_user'], 'BUILD_HOST': kernel['build_host'],
+        'BUILDROOT_VERSION': userspace['version'],
+        'SOURCE_DATE_EPOCH': str(userspace['source_date_epoch']),
+        'GIT_COMMIT': commit,
+        'GIT_TIME': text(linux, 'show', '-s', '--format=%ct', commit),
+        'GIT_DESCRIBE': text(linux, 'describe', commit),
+        'PLATFORM_TREE': text(linux, 'rev-parse', '--short=12', commit + ':platform'),
+        'BUILD_ID': build_id,
+        'REBORN_COMMIT': resolved(reborn, reborn_commit),
+    }
+
+
+def host_folders(linux, linux_commit, reborn, reborn_commit, cache, rust_cache):
+    """The named contexts that are host folders."""
+    locks = b''.join(contexts.git(linux, 'show', f'{linux_commit}:tools/build/{name}')
+                     for name in ('inputs.lock.json', 'connectivity-host.lock.json'))
+    fingerprint = hashlib.sha256(locks).hexdigest()
+    env = cache / ('environment-m5-' + fingerprint[:12])
+    marker = env / '.y2-build-lock'
+    if not marker.is_file() or marker.read_text().strip() != fingerprint:
+        raise contexts.Refused(f'{env}: run tools/build/prepare.py, the environment is not '
+                               'the one this commit locks')
+    lock = json.loads(committed(linux, linux_commit, 'tools/build/rust-toolchain.lock.json'))
+    channel = tomllib.loads(committed(reborn, reborn_commit, 'rust-toolchain.toml'))
+    wanted = channel['toolchain']['channel']
+    if wanted != lock['version']:
+        raise contexts.Refused(f'Reborn asks for Rust {wanted}, the lock pins {lock["version"]}')
+    dist = rust_cache / lock['version']
+    rust.fetch(lock, dist)
+    return {'downloads': cache / 'downloads', 'dl': cache / 'buildroot-dl', 'env': env,
+            'apks': cache / 'apks', 'rust-dist': dist}
+
+
+def command(folder, target, args, named, out, tag=None):
+    """The docker command for one target of the contexts under folder."""
+    line = ['docker', '--context', 'rootless', 'build', '--progress=plain',
+            '-f', str(folder / 'image/Dockerfile'), '--target', target]
+    for name, path in named.items():
+        line += ['--build-context', f'{name}={path}']
+    for name, value in args.items():
+        line += ['--build-arg', f'{name}={value}']
+    if tag:
+        return line + ['--load', '--tag', tag]
+    line += ['--output', f'type=local,dest={out}' if out else 'type=cacheonly']
+    return line
+
+
+def free(path):
+    """Free bytes of the file system path is (or will be) on."""
+    path = Path(path).resolve()
+    while not path.exists():
+        path = path.parent
+    return shutil.disk_usage(path).free
+
+
+def watch(line, disk, floor, data=None):
+    """Run line; stop it (it alone) when the free space falls under floor or we are stopped.
+    data, if given, is written to its stdin, which is then closed."""
+    process = subprocess.Popen(line, stdin=None if data is None else subprocess.PIPE)
+    try:
+        if data is not None:
+            # A program that ended without reading: its exit status says what happened.
+            with contextlib.suppress(BrokenPipeError):
+                process.stdin.write(data)
+            with contextlib.suppress(BrokenPipeError):
+                process.stdin.close()
+        while process.poll() is None:
+            if free(disk) < floor:
+                raise SystemExit(f'stopped: under {floor // GIB} GB free')
+            time.sleep(5)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait()
+    if process.returncode:
+        raise SystemExit(process.returncode)
+
+
+def quiet(line):
+    """A docker command of the cleanup: it runs whatever it finds."""
+    subprocess.run(line, check=False, capture_output=True)
+
+
+def empty(folder):
+    for path in folder.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+
+
+def pages(linux, reborn):
+    """The GitHub page of each checkout's origin, None if it is elsewhere."""
+    return {'Y2Linux': source_notice.address(linux), 'Y2Reborn': source_notice.address(reborn)}
+
+
+def packaged(a, image, keys, stop):
+    """Run the packaging container. It alone gets the keys, as one JSON object on its stdin. It
+    has a name and is removed however the run ends. After a run that failed, the package folder
+    (empty before) is emptied again."""
+    name = f'y2-package-{image.rsplit(":", 1)[-1]}-{os.getpid()}'
+    line = package.command(image, a.stock, a.package, a.public_key, a.public, name,
+                           pages(a.linux, a.reborn))
+
+    def stopped(number, frame):
+        raise SystemExit(128 + number)
+
+    before = {number: signal.signal(number, stopped)
+              for number in (signal.SIGTERM, signal.SIGHUP)}
+    done = False
+    try:
+        watch(line, a.contexts, stop, data=json.dumps(keys).encode())
+        done = True
+    finally:
+        quiet(['docker', '--context', 'rootless', 'rm', '--force', name])
+        if not done:
+            empty(a.package)
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__,
+                                epilog='Arguments after -- go to docker build.')
+    p.add_argument('--linux', type=Path, required=True, help='Y2Linux repository')
+    p.add_argument('--linux-commit', default='HEAD')
+    p.add_argument('--reborn', type=Path, required=True, help='Y2Reborn repository')
+    p.add_argument('--reborn-commit', default='HEAD')
+    p.add_argument('--builder-commit', default='HEAD', help="commit of this checkout's "
+                   'tools/image')
+    p.add_argument('--contexts', type=Path, required=True, help='folder to make them in')
+    p.add_argument('--reuse-contexts', action='store_true', help='build the folder as it is; '
+                   'refused if it is of other commits')
+    p.add_argument('--out', type=Path, required=True, help='new or empty folder')
+    p.add_argument('--cache', type=Path, help="Y2Linux's .cache (default: in --linux)")
+    p.add_argument('--rust-cache', type=Path, help='folder for the Rust archives (default: '
+                   'rust-dist in --cache)')
+    p.add_argument('--work', help='folder inside the build that holds both source trees')
+    p.add_argument('--name', help='output folder name inside the build (Y2Linux/out/NAME)')
+    p.add_argument('--target', help='build this one stage only')
+    p.add_argument('--public', action='store_true', help='public codec set (no aptX); with '
+                   '--package also the public package (no SSH key, no local paths)')
+    p.add_argument('--package', type=Path, help='also package into this new or empty folder')
+    p.add_argument('--stock', type=Path, help='unpacked stock firmware folder, for --package')
+    p.add_argument('--public-key', type=Path, help="owner's SSH public key, for --package")
+    p.add_argument('--min-free-gb', type=float, default=12)
+    p.add_argument('--stop-free-gb', type=float, default=8)
+    return p
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    # Out of the environment before anything is started: only the packaging container gets them.
+    keys = key_files.take()
+    cut = argv.index('--') if '--' in argv else len(argv)
+    a, extra = parser().parse_args(argv[:cut]), argv[cut + 1:]
+    if free(a.contexts) < a.min_free_gb * GIB:
+        raise SystemExit(f'under {a.min_free_gb:g} GB free at {a.contexts}: not started')
+    if a.out.exists() and any(a.out.iterdir()):
+        raise SystemExit(f'{a.out}: not empty; old files would stay beside the new ones')
+    if a.package:
+        if not a.stock or not a.stock.is_dir():
+            raise SystemExit('--package needs --stock, the stock firmware folder')
+        package.check_key(a.public_key, a.public)
+        if a.package.exists() and any(a.package.iterdir()):
+            raise SystemExit(f'{a.package}: not empty')
+        if a.public and None in pages(a.linux, a.reborn).values():
+            raise SystemExit('a public package names its source: origin of --linux and --reborn '
+                             'must be on GitHub')
+        key_files.say(key_files.render(keys))
+    elif keys:
+        print(f'{", ".join(keys)}: set, but without --package nothing gets them', flush=True)
+    # Each name is looked up once: a commit made while this runs must not name the build.
+    linux, reborn, builder = (resolved(repo, commit) for repo, commit in (
+        (a.linux, a.linux_commit), (a.reborn, a.reborn_commit), (HERE, a.builder_commit)))
+    try:
+        if a.reuse_contexts:
+            contexts.check_stamp(a.contexts, linux, reborn, builder)
+        else:
+            contexts.make(a.linux, linux, a.reborn, reborn, HERE, builder, a.contexts)
+        args = arguments(a.linux, linux, a.reborn, reborn)
+        args.update({key: value for key, value in (('WORK', a.work), ('NAME', a.name))
+                     if value})
+        args['VARIANT'] = 'public' if a.public else 'private'
+        named = {'proj': a.contexts / 'proj', 'reborn': a.contexts / 'reborn'}
+        cache = (a.cache or a.linux / '.cache').resolve()
+        folders = host_folders(a.linux, linux, a.reborn, reborn, cache,
+                               (a.rust_cache or cache / 'rust-dist').resolve())
+        named.update(folders)
+        for folder in folders.values():
+            contexts.check_folder(folder)
+    except contexts.Refused as error:
+        raise SystemExit(f'refused: {error}') from None
+    def docker(target, out=None, tag=None):
+        line = command(a.contexts, target, args, named, out, tag) + extra
+        line.append(str(a.contexts / 'image'))
+        print(' '.join(line), flush=True)
+        watch(line, a.contexts, a.stop_free_gb * GIB)
+
+    for target in [a.target] if a.target else ['kernel-out', 'output']:
+        docker(target, a.out if a.target or target == 'output' else None)
+    if a.package:
+        if not a.public:
+            subprocess.run(['ssh-keygen', '-lf', str(a.public_key)], check=True)
+        image = 'y2-package:' + args['GIT_COMMIT'][:12]
+        docker('package', tag=image)
+        a.package.mkdir(parents=True, exist_ok=True)
+        try:
+            packaged(a, image, keys, a.stop_free_gb * GIB)
+        finally:
+            quiet(['docker', '--context', 'rootless', 'rmi', image])
+
+
+if __name__ == '__main__':
+    main()

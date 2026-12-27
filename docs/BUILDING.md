@@ -103,7 +103,7 @@ On the first run this:
 
 A first build takes about 8–10 minutes on a 16-thread machine (kernel ≈2 min, Buildroot ≈6 min
 with the Bootlin cross toolchain). Buildroot builds packages in parallel (per-package
-directories) and keeps compiler output in `.cache/ccache`, so a later clean build is faster.
+directories).
 Resume a stage of an existing build with `--resume kernel|buildroot|artifacts`: about 1 minute,
 because only packages whose inputs changed are rebuilt (Reborn, fdk-aac and bluez-alsa are
 tracked by their inputs; this project's small helpers always rebuild). Logs for each stage are in
@@ -114,9 +114,9 @@ The result is `out/y2-build/BOOTIMG.img` (kernel and rescue initramfs) and
 
 ### Last.fm app key (optional)
 
-Last.fm needs an API account (last.fm/api/account/create). Put its key and shared secret, never in the source, into
-`~/.local/share/y2linux/lastfm-api.json` as `{"api_key": "…", "shared_secret": "…"}` with `chmod 600`. The build copies it
-into the image as `/usr/share/reborn/lastfm-api.json` (mode 0600); without it Settings → Last.fm says the build has no key
+Last.fm needs an API account (last.fm/api/account/create). Give its key and shared secret, never in the source, to the
+build in the variables `Y2_LASTFM_API_KEY` and `Y2_LASTFM_SHARED_SECRET` (both or neither). The build writes them into the
+image as `/usr/share/reborn/lastfm-api.json` (mode 0600); without them Settings → Last.fm says the build has no key
 and only the `.scrobbler.log` file works.
 
 ## 5. Test (optional, recommended)

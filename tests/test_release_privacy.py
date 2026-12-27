@@ -35,29 +35,20 @@ class Privacy(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 p.check_name(name)
         p.check_name('usr/share/reborn/lastfm-api.json')
-        import os
         from tools.production.build import lastfm_key
         with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            out = tmp / 'out'
+            out = Path(tmp) / 'out'
             out.mkdir()
-            source = tmp / 'lastfm-api.json'
-            self.assertFalse(lastfm_key(out, source))           # no key: no Last.fm
             key = '0123456789abcdef0123456789abcdef'
-            source.write_text(json.dumps({'api_key': key, 'shared_secret': key}))
-            source.chmod(0o644)
-            with self.assertRaisesRegex(SystemExit, 'chmod 600'):
-                lastfm_key(out, source)
-            source.chmod(0o600)
-            self.assertTrue(lastfm_key(out, source))
+            both = {'Y2_LASTFM_API_KEY': key, 'Y2_LASTFM_SHARED_SECRET': key}
+            self.assertFalse(lastfm_key(out, {}))               # no key: no Last.fm
+            self.assertTrue(lastfm_key(out, both))
             self.assertEqual(oct((out / 'lastfm-api.json').stat().st_mode & 0o777), '0o600')
             self.assertEqual(json.loads((out / 'lastfm-api.json').read_text())['api_key'], key)
-            source.write_text(json.dumps({'api_key': key, 'shared_secret': key, 'extra': 1}))
-            with self.assertRaisesRegex(SystemExit, 'exactly'):
-                lastfm_key(out, source)
+            with self.assertRaisesRegex(SystemExit, 'Y2_LASTFM_SHARED_SECRET'):
+                lastfm_key(out, {**both, 'Y2_LASTFM_SHARED_SECRET': 'short'})
             self.assertFalse((out / 'lastfm-api.json').exists())  # a bad key leaves none behind
-            source.unlink()
-            self.assertFalse(lastfm_key(out, source))
+            self.assertFalse(lastfm_key(out, {}))
             self.assertFalse((out / 'lastfm-api.json').exists())
         post = (Path(__file__).resolve().parents[1] / 'buildroot/board/y2/post-build-production.sh').read_text()
         self.assertIn('install -D -m 600 "$Y2_ARTIFACT_DIR/lastfm-api.json" "$target/usr/share/reborn/lastfm-api.json"', post)

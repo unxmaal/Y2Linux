@@ -1,0 +1,19 @@
+#!/bin/sh
+# Stand-in for git: a build step has no .git. Answers exactly the queries the build
+# makes; anything else is reported loudly. Values come from the environment; an
+# unset commit answers as "not a repository".
+q="$*"
+if [ "$1" = -C ]; then dir=$2; shift 2; else dir=.; fi
+a="$*"
+unknown() { echo "git stand-in: UNKNOWN QUERY in $PWD: git $q" | tee -a /tmp/git-unknown >&2; exit 99; }
+need() { [ -n "$1" ] || { echo "git stand-in: no value for: git $q (in $PWD)" >&2; exit 128; }; }
+case "$a" in
+  "rev-parse --verify --short HEAD") need "${Y2_GIT_COMMIT:-}"; printf '%.8s\n' "$Y2_GIT_COMMIT" ;;
+  "describe") need "${Y2_GIT_DESCRIBE:-}"; echo "$Y2_GIT_DESCRIBE" ;;
+  "config --get svn-remote.svn.url") exit 1 ;;
+  "update-index --refresh --unmerged"|"diff-index --name-only HEAD") exit 0 ;;
+  "rev-parse --short=12 HEAD:platform") need "${Y2_PLATFORM_TREE:-}"; echo "$Y2_PLATFORM_TREE" ;;
+  "rev-parse HEAD") case "$dir" in */Y2Reborn|*/Y2Reborn/*) need "${Y2_REBORN_COMMIT:-}"; echo "$Y2_REBORN_COMMIT" ;; *) unknown ;; esac ;;
+  "show -s --format=%ct HEAD") need "${Y2_GIT_TIME:-}"; echo "$Y2_GIT_TIME" ;;
+  *) unknown ;;
+esac
