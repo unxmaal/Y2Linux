@@ -1,5 +1,6 @@
 """The checks inside the image build: their stages, their stamps and the root's own check."""
 import io
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -20,6 +21,15 @@ STAMPS = {
     'platform-test': ('/stamp/platform-test', 'platform'),
     'reborn-test': ('/stamp/reborn-test', 'reborn'),
     'root-test': ('/root-test', 'root'),
+}
+
+
+# What an image that offers no updates says about them.
+UPDATES = {
+    'etc/y2linux/capabilities.json': '{"capabilities": {"ota": {"enabled": false}}}',
+    'etc/y2linux/update-channel.json': '{"name": "none"}',
+    'etc/y2linux/update-trust.json':
+        '{"keys": [{"id": "platform-v1-release", "purpose": "release", "status": "active"}]}',
 }
 
 
@@ -241,6 +251,10 @@ class Root(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'rootfs.tar'
             with tarfile.open(path, 'w') as tar:
+                for name, text in UPDATES.items():
+                    entry = tarfile.TarInfo('./' + name)
+                    entry.size = len(text)
+                    tar.addfile(entry, io.BytesIO(text.encode()))
                 for name in files:
                     tar.addfile(tarfile.TarInfo('./' + name), io.BytesIO())
                 if link:
@@ -254,7 +268,9 @@ class Root(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / 'rootfs.tar'
         with tarfile.open(path, 'w') as tar:
-            for name, text in contents.items():
+            for name, text in {**UPDATES, **contents}.items():
+                if text is None:
+                    continue
                 entry = tarfile.TarInfo('./' + name)
                 entry.size = len(text)
                 tar.addfile(entry, io.BytesIO(text.encode()))
@@ -301,13 +317,51 @@ class Root(unittest.TestCase):
         for text in (lastfm.replace('d', 'x'), '{"upload_key": ""}', '{"api_key": "' + 'ab' * 16 + '"}'):
             self.assertEqual(check_root.failures(self.root({'etc/other.conf': text}), 'public', NAMES), [])
 
+    def test_no_updates_before_the_forks_key_is_trusted(self):
+        capabilities, channel, trust = UPDATES
+        said = {capabilities: f'{capabilities}: ota is enabled',
+                channel: f'{channel}: it names a place for updates'}
+        key = {'id': 'unxmaal-release-1', 'purpose': 'release', 'status': 'active'}
+        ours = json.dumps({'keys': [*json.loads(UPDATES[trust])['keys'], key]})
+        offers = [(capabilities, {'capabilities': {'ota': {'enabled': True}}})]
+        offers += [(channel, {'name': 'none', field: value}) for field, value in (
+            ('manifest_url', 'https://x.invalid/m'), ('index_url', 'https://x.invalid/i'),
+            ('release_url', 'https://x.invalid/{tag}'), ('sources', [{'id': 'fork'}]))]
+        for name, offer in offers:
+            with self.subTest(name, offer=offer):
+                root = {name: json.dumps(offer)}
+                self.assertEqual(check_root.failures(self.root(root), 'public', NAMES), [
+                    f'{said[name]}, but {trust} holds no active release key of the fork'])
+                self.assertEqual(check_root.failures(self.root({**root, trust: ours}), 'public', NAMES), [])
+        # Upstream's keys, a development key and a revoked one are not the fork's release key.
+        for change in ({'id': 'platform-v2-release'}, {'purpose': 'development'}, {'status': 'revoked'}):
+            with self.subTest(change=change):
+                other = json.dumps({'keys': [{**key, **change}]})
+                self.assertEqual(len(check_root.failures(
+                    self.root({channel: '{"sources": [1]}', trust: other}), 'public', NAMES)), 1)
+
+    def test_what_says_whether_there_are_updates_must_be_readable(self):
+        for name in UPDATES:
+            for text in (None, '', '[]', '{'):
+                with self.subTest(name, text=text):
+                    found = check_root.failures(self.root({name: text}), 'private', NAMES)
+                    self.assertIn(f'{name} cannot be read, so it is not known whether the image '
+                                  'offers updates', found)
+
+    def test_this_tree_offers_no_updates_or_has_the_key(self):
+        project = IMAGE.parents[1]
+        sources = ('platform/capabilities.json', 'tools/update/channel.json', 'tools/update/trust.json')
+        root = {name: (project / source).read_text() for name, source in zip(UPDATES, sources)}
+        self.assertEqual(check_root.failures(self.root(root), 'public', NAMES), [])
+
     def test_the_contents_are_a_list(self):
         root = self.root({'etc/hostname': 'y2\n', 'bin/sh': 'x' * 70})
         said = check_root.contents(root, 'public', NAMES)
         for part in ('MediaTek', 'usr/share/reborn/lastfm-api.json', 'usr/share/y2linux/report-upload.json',
                      'libfreeaptx'):
             self.assertIn(part, said.split('\n\n')[0])
-        self.assertEqual(said.split('\n\n')[1].splitlines(), [
+        listed = [line for line in said.split('\n\n')[1].splitlines() if 'etc/y2linux/' not in line]
+        self.assertEqual(listed, [
             '- 0644         70 bin/sh', '- 0644          3 etc/hostname',
             f'l 0644          0 {LINK} -> /data/firmware/mt6582'])
 
