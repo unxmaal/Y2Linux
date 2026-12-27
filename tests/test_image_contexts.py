@@ -72,6 +72,21 @@ class Export(unittest.TestCase):
         contexts.export(self.repo, self.head, paths, dest)
         return dest
 
+    def test_another_content_of_the_same_size_has_another_time(self):
+        """BuildKit takes a file for unchanged when its size and time are, and then keeps the old bytes.
+        A rebase gives several commits one second."""
+        def times(name):
+            return {p.name: p.lstat().st_mtime_ns for p in (self.export(name) / 'a').iterdir()}
+        before = times('before')
+        second = git(self.repo, 'show', '-s', '--format=%ct', self.head)
+        self.head = commit(self.repo, {'a/one': 'two\n'})
+        self.assertEqual(git(self.repo, 'show', '-s', '--format=%ct', self.head), second)
+        after = times('after')
+        self.assertNotEqual(before['one'], after['one'])
+        self.assertEqual(before['run.sh'], after['run.sh'])
+        for time in (*before.values(), *after.values()):
+            self.assertEqual(time // 10**9, int(second))
+
     def test_uncommitted_change_stays_out(self):
         (self.repo / 'a/one').write_text('changed\n')
         self.assertEqual((self.export('out') / 'a/one').read_text(), 'one\n')

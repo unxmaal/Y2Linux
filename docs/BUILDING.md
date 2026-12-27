@@ -145,10 +145,12 @@ A build with `--package` in which the kernel, the third-party packages and the c
 BuildKit's cache and everything of ours is made and checked again took 814 to 820 s on the reference
 machine (12 of 12 processors, Xeon E5-2650 at 2 GHz), the slower one beside other work, and 970 s when
 the tests' FFmpeg had to be made too. A public build that makes its codecs anew took 1082 s.
-When the cache stands at docker's limit (`defaultKeepStorage`), docker can throw away
-layers this build has just made, as they have been used least. The `package` call then makes them once
-more: in one run that cost 8 minutes, and nothing else. `docker --context rootless buildx du` shows the
-cache's size.
+Docker keeps the cache near its limit (`defaultKeepStorage`) by removing old layers, and what it
+removed is made again: that costs time only. `docker --context rootless buildx du` shows the cache's
+size.
+
+BuildKit takes a file of the sources for unchanged when its size and time are. `contexts.py` therefore
+puts a part of the content's hash into each file's time, as two commits can have the same second.
 
 ### Last.fm app key (optional)
 
