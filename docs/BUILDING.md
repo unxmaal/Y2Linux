@@ -134,6 +134,15 @@ of the shares, all in `tools/image`, builds or runs again:
 
 None of them changes a byte of the image. The third-party packages are built again by none of them.
 
+A build with `--package` in which the kernel, the third-party packages and the codecs come from
+BuildKit's cache and everything of ours is made and checked again took 814 to 820 s on the reference
+machine (12 of 12 processors, Xeon E5-2650 at 2 GHz), the slower one beside other work, and 970 s when
+the tests' FFmpeg had to be made too. A public build that makes its codecs anew took 1082 s.
+When the cache stands at docker's limit (`defaultKeepStorage`), docker can throw away
+layers this build has just made, as they have been used least. The `package` call then makes them once
+more: in one run that cost 8 minutes, and nothing else. `docker --context rootless buildx du` shows the
+cache's size.
+
 ### Last.fm app key (optional)
 
 Last.fm needs an API account (last.fm/api/account/create). Give its key and shared secret, never in the source, to the
