@@ -4,6 +4,7 @@
 //! remote end, the owner's own disconnect, a codec the headphones refuse, a stream that never came,
 //! a codec change that ends the link (#94), a car that pairs from its own side (#116); and the
 //! owner's name for the player (Y2Reborn #217).
+mod folder;
 mod hostile;
 mod waking;
 
@@ -592,8 +593,7 @@ impl Harness {
             std::thread::spawn(move || serve(address, fake, stop, ready, controls))
         };
         served.recv_timeout(Duration::from_secs(5)).ok()?;
-        let dir = std::env::temp_dir().join(format!("y2-radiod-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = folder::scenario(name);
         std::fs::create_dir_all(dir.join("data/bluetooth")).ok()?;
         std::fs::create_dir_all(dir.join("etc/y2linux")).ok()?;
         std::fs::write(dir.join("data/bluetooth/enabled"), "1\n").ok()?;

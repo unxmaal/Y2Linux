@@ -124,8 +124,7 @@ fn a_codec_change_that_comes_due_at_the_end_of_a_pass_is_made() {
 
 /// A controller that does not run, with nothing to do for a minute.
 fn still(name: &str) -> (Controller, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("y2-radiod-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("root");
+    let dir = folder::scenario(name);
     let root = Root::new(&dir);
     let (events, _) = mpsc::channel();
     let (_, orders) = mpsc::channel();
