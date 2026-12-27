@@ -2,9 +2,10 @@
 """Build the image with BuildKit (docker context "rootless") from two commits.
 
 The kernel is built first and alone, then the checks one after the other (cheap ones first, the
-root's after what it needs), then everything else, so that no more than 6 jobs run. A check that
-fails ends the build: no output exists without every check's stamp. --fresh-tests makes the checks
-run again although nothing changed, as a release does.
+root's after what it needs), then everything else. No more than 12 jobs run, and no more than there
+are processors (helpers/jobs.sh); --jobs lowers that. The checks always run 6. A check that fails
+ends the build: no output exists without every check's stamp. --fresh-tests makes the checks run
+again although nothing changed, as a release does.
 Everything the build is given comes from the commits (contexts.py) or from host folders. The
 commits lock the files of downloads and buildroot-dl by hash, and the Rust archives, which are
 fetched here and checked again inside. The files of the locked environment are compared inside
@@ -35,6 +36,7 @@ from tools.production import source_notice  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
+JOBS = 12  # as helpers/jobs.sh
 # What is built, in this order, unless --target names one stage.
 TARGETS = ('kernel-out', 'kernel-check', 'quality-test', 'platform-test', 'reborn-test',
            'root-test', 'output')
@@ -113,6 +115,12 @@ def command(folder, target, args, named, out, tag=None):
         return line + ['--load', '--tag', tag]
     line += ['--output', f'type=local,dest={out}' if out else 'type=cacheonly']
     return line
+
+
+def jobs(a):
+    """The build argument of --jobs. None for the default: the number is part of the stages' keys,
+    so another one builds the kernel, our packages and the root again (the same bytes)."""
+    return {} if a.jobs == JOBS else {'JOBS': str(a.jobs)}
 
 
 def free(path):
@@ -210,6 +218,9 @@ def parser():
     p.add_argument('--target', help='build this one stage only')
     p.add_argument('--fresh-tests', action='store_true', help='run every check again although '
                    'nothing changed (TEST_RUN is part of their keys)')
+    p.add_argument('--jobs', type=int, choices=range(1, JOBS + 1), default=JOBS, metavar='N',
+                   help=f'no more than N jobs in all (1 to {JOBS}, default {JOBS}; never more than '
+                   'processors). Another number builds the kernel and what is above it again')
     p.add_argument('--public', action='store_true', help='public codec set (no aptX); with '
                    '--package also the public package (no SSH key, no local paths)')
     p.add_argument('--package', type=Path, help='also package into this new or empty folder')
@@ -253,6 +264,7 @@ def main(argv=None):
         args = arguments(a.linux, linux, a.reborn, reborn)
         args.update({key: value for key, value in (('WORK', a.work), ('NAME', a.name))
                      if value})
+        args.update(jobs(a))
         args['VARIANT'] = 'public' if a.public else 'private'
         if a.fresh_tests:
             args['TEST_RUN'] = f'{time.time_ns()}-{os.getpid()}'
