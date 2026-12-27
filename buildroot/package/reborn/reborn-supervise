@@ -47,15 +47,25 @@ lend() {
         chgrp 991 "$new" && chmod 640 "$new" && mv "$new" "/run/y2/$2" || rm -f "$new"
     new=
 } 2>/dev/null
+# Whether process $1 is over; one that nobody waited for yet is.
+# No `read` here: BusyBox's never returns in the EXIT trap after a TERM.
+over() { ! grep -qs '^State:.[^ZX]' "/proc/$1/status"; }
 stop_screen() {
     if [ -n "$screen" ]; then
         kill -TERM "$screen" 2>/dev/null || :
         # Right after the start a TERM can be lost (fork, no exec yet): ask again, then end it.
-        (sleep 1; kill -TERM "$screen"; sleep 1; kill -KILL "$screen") 2>/dev/null &
-        again=$!
-        wait "$screen" 2>/dev/null || :
-        kill -KILL "$again" 2>/dev/null || :
-        wait "$again" 2>/dev/null || :
+        # Stuck in the kernel it outlives that too, and is left behind.
+        looks=0
+        until over "$screen"; do
+            looks=$((looks + 1))
+            case $looks in
+                20) kill -TERM "$screen" 2>/dev/null || : ;;
+                40) kill -KILL "$screen" 2>/dev/null || : ;;
+                60) logger -t reborn-supervise "the screen program $screen does not end" 2>/dev/null; break ;;
+            esac
+            sleep 0.05
+        done
+        [ "$looks" -ge 60 ] || wait "$screen" 2>/dev/null || :
         screen=
         # y2-recovery-ui leaves the light on.
         [ -z "$text_screen" ] || echo 4 >"$LIGHT" 2>/dev/null || :
