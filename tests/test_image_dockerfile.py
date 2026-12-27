@@ -181,6 +181,11 @@ class Remaining(unittest.TestCase):
         for rest in copied:
             self.assertNotIn('per-package', rest)
             self.assertNotRegex(rest, r'buildroot/(build|host)/? ')
+            # Half of what it was: they are in the output folder already, and the container is given
+            # them from there. The root's step says what they are.
+            self.assertNotIn('buildroot/images', rest)
+        self.assertIn('$OUT/root-images.sha256', text_of('package'))
+        self.assertIn('sha256sum rootfs.tar rootfs.ext2 > $OUT/root-images.sha256', text_of('rootfs'))
 
     def test_packaging_gets_what_puts_the_keys_in(self):
         package = text_of('package')

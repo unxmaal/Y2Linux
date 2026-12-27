@@ -206,6 +206,16 @@ class Main(unittest.TestCase):
                           '--stock', str(stock))
         self.assertEqual(self.lines, [])
 
+    def test_the_packaging_image_is_loaded_without_compression(self):
+        # Written, read once and removed: compressing took longer than all of its copies.
+        line = build.command(Path('/c'), 'package', {}, {}, None, 'y2-package:x')
+        self.assertEqual(line[-2:], ['--output', 'type=docker,name=y2-package:x,compression=uncompressed'])
+
+    def test_a_package_needs_the_whole_build(self):
+        with self.assertRaisesRegex(SystemExit, '--package needs the whole build'):
+            self.run_main('--target', 'rootfs', '--package', str(self.root / 'package'))
+        self.assertEqual(self.lines, [])
+
     def test_a_failed_check_ends_the_build_and_nothing_is_packaged(self):
         (self.root / 'stock').mkdir()
         (self.root / 'owner.pub').write_text('made up\n')
