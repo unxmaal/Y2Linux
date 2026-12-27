@@ -142,8 +142,12 @@ upper one compiles our drivers and links:
 | A file of `kernel/platform`, `kernel/audio`, `kernel/usb`, `kernel/diagnostic` | The upper layer: our drivers and the link |
 | A header that the patched kernel includes (named at `kernel-base` in the `Dockerfile`), a patch, `production.config` | Both layers |
 
-When both layers are made anew, that costs more than one compile did: 989 s against 604 s for a changed
-`production.config`, measured once beside other work; a changed driver took 92 to 139 s.
+On the same machine, with nothing else running, one build each: with a kernel driver changed and all
+else from the cache, a build with `--package` took 508 s; the same with the kernel in one layer took
+914 s. With a driver, the platform and a small program changed and every check run again it took 955 s
+(Reborn with mogrix's rules, whose check alone takes 680 s). When both layers are made anew, that costs
+more than one compile did: 989 s against 604 s for a changed `production.config`, measured once beside
+other work.
 
 The build fails when an object of the lower layer comes from a file of ours (`helpers/kernel_base.py`), and
 a patch that includes a further header of ours does not compile until the `Dockerfile` names it.
