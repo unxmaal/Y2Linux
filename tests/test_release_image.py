@@ -8,7 +8,7 @@ from unittest import mock
 import unittest
 
 from tests.release_fixture import LINUX, REBORN, VERSIONS, ReleaseCase, digest, names, write
-from tools.production import release
+from tools.production import privacy, release
 
 LIST = 'root (public)\nno Last.fm or report-upload key (made up)\nno libfreeaptx\n\n- 0644          3 etc/hostname\n'
 
@@ -76,6 +76,20 @@ class FromImage(ReleaseCase):
         self.assertEqual([Path(argv[1]).name for argv in self.steps if argv[0] == 'python3'],
                          ['privacy.py', 'privacy.py'])
         self.assertEqual(len(self.steps), 2)
+
+    def test_the_real_privacy_check_accepts_what_is_signed(self):
+        # It refuses any Y2DATA.img: the update has none, the first-install package does.
+        checked, step = [], self.step
+
+        def run(steps, name, argv, **more):
+            if '--tree' in argv:
+                folder = Path(argv[argv.index('--tree') + 1])
+                privacy.tree(folder)
+                checked.extend(names(folder))
+            return step(steps, name, argv, **more)
+        with mock.patch.object(self, 'step', run):
+            self.make()
+        self.assertEqual(checked, [name for name in names(self.unsigned / 'update') if name != 'SHA256SUMS'])
 
     def test_it_can_be_signed(self):
         self.make()
