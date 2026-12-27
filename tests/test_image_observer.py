@@ -53,9 +53,20 @@ class SelfTest(unittest.TestCase):
             self.assertNotIn(more, head)
 
     def test_nothing_else_that_was_built_is_started(self):
-        runs = [rest for name in stages() for word, rest in stages()[name][1] if word == 'RUN']
-        self.assertEqual(len([r for r in runs if re.search(r'\bqemu-', r)]), 1)
+        started = [(name, rest) for name in stages() for word, rest in stages()[name][1]
+                   if word == 'RUN' and re.search(r'\bqemu-', rest)]
+        self.assertEqual([name for name, _ in started], ['observer-test', 'legal-run'])
         self.assertNotRegex(script()[1], r'reborn|y2-platform|shutdown|poweroff|reboot')
+        # The release's own check of the installed programs, and only that.
+        self.assertRegex(started[1][1], r'python3 \$PROJECT/tools/production/check_installed_arm\.py '
+                                        r'--build \$OUT --chroot$')
+
+    def test_only_a_release_waits_for_the_installed_programs(self):
+        users = [name for name in stages() if name != 'legal-run' and (
+            stages()[name][0].split()[0] == 'legal-run' or 'legal-run' in text_of(name))]
+        self.assertEqual(users, ['legal'])
+        self.assertEqual([name for name in stages() if name != 'legal'
+                          and re.search(r'(--from=|^)legal\b(?!-)', text_of(name))], [])
 
     def test_the_output_waits_for_it(self):
         self.assertIn('--from=observer-test /observer-selftest /checks/observer-selftest',
