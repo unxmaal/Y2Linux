@@ -168,9 +168,7 @@ class Sign(ReleaseCase):
 
     def test_a_key_that_cannot_sign_leaves_no_assets(self):
         self.key.chmod(0o644)
-        if self.public is None:
-            self.key.unlink()
-        with self.assertRaises((ValueError, OSError)):
+        with self.assertRaisesRegex(SystemExit, str(self.key)):
             self.sign()
         self.assertFalse(self.assets.exists())
 
@@ -274,6 +272,79 @@ class Trust(ReleaseCase):
         with self.alone(), self.assertRaises(SystemExit) as stopped:
             self.run_main('sign', '--label', '7', '--key', self.key, '--key-id', KEY_ID, '--first-index')
         self.assertIn(str(own), str(stopped.exception))
+
+    def unusable_keys(self):
+        """Paths that are no key, each with a word on why."""
+        folder = self.root / 'keys/folder'
+        folder.mkdir()
+        link = self.root / 'keys/link'
+        link.symlink_to(self.key)
+        yield self.root / 'keys/none', 'No such file'
+        yield folder, '64 bytes'
+        yield link, ''
+        for name, data, mode, why in (('short', b'made-up-secret', 0o600, '64 bytes'), ('empty', b'', 0o600, '64 bytes'),
+                                      ('long', b'made-up-secret' * 9, 0o600, '64 bytes'),
+                                      ('open', b'made-up-secret'.ljust(64), 0o644, '0600'),
+                                      ('closed', b'made-up-secret'.ljust(64), 0, 'Permission denied')):
+            if mode or os.geteuid():  # root reads everything
+                path = self.root / 'keys' / name
+                write(path, data)
+                path.chmod(mode)
+                yield path, why
+
+    def test_a_path_that_is_no_key_is_one_message(self):
+        for path, why in self.unusable_keys():
+            for command in (self.sign, self.withdraw):
+                self.key = path
+                with self.subTest(path.name, command=command.__name__), self.alone(), \
+                        mock.patch.object(package, 'sign', side_effect=AssertionError('signed')), \
+                        self.assertRaises(SystemExit) as stopped:
+                    command()
+                said = str(stopped.exception)
+                self.assertIn(str(path), said)
+                self.assertIn(why, said)
+                self.assertNotIn('\n', said)
+                self.assertNotIn('made-up-secret', said)
+                self.assertEqual(names(self.release), self.before)
+
+    def test_a_missing_libsodium_is_one_message(self):
+        with mock.patch.object(package, 'public_half', side_effect=RuntimeError('install libsodium')), \
+                self.assertRaisesRegex(SystemExit, 'install libsodium'):
+            self.sign()
+
+    def test_an_input_that_is_none_is_one_message(self):
+        unsigned, none = self.release / 'unsigned', self.root / 'none'
+        with self.assertRaisesRegex(SystemExit, str(none)):
+            self.sign('--input', none)
+        with self.assertRaisesRegex(SystemExit, str(self.key)):
+            self.sign('--input', self.key)
+        for name in ('build.json', 'update/metadata/versions.json'):
+            for text in (None, 'no json', '[]', '{}'):
+                copy = self.root / 'copy'
+                shutil.copytree(unsigned, copy)
+                (copy / name).unlink()
+                if text is not None:
+                    write(copy / name, text)
+                release.write_sums(copy)
+                with self.subTest(name, text=text), self.assertRaises(SystemExit) as stopped:
+                    self.sign('--input', copy)
+                self.assertIn(str(copy / name), str(stopped.exception))
+                shutil.rmtree(copy)
+        if os.geteuid():
+            (unsigned / 'root-contents.txt').chmod(0)
+            with self.assertRaisesRegex(SystemExit, 'cannot be read: root-contents.txt'):
+                self.sign()
+        self.assertEqual(names(self.release), self.before)
+
+    def test_an_index_that_is_none_is_one_message(self):
+        for path in (self.root / 'none', self.root, self.key):
+            with self.subTest(path.name), self.assertRaises(SystemExit) as stopped:
+                self.sign(index=('--previous-index', path))
+            self.assertEqual(str(stopped.exception), f'{path}: not a release index')
+            with self.subTest(path.name, trust=True), self.assertRaises(SystemExit) as stopped:
+                self.trust = path
+                self.sign()
+            self.assertEqual(str(stopped.exception), f'{path}: not a readable trust file')
 
     def withdraw(self):
         self.run_main('withdraw', '--repo', 'somebody/Y2Linux', '--tag', 'baseline-7', '--reason', 'bad', '--yes',
