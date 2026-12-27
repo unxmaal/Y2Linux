@@ -244,19 +244,19 @@ class BootOrder(unittest.TestCase):
 
     def test_storage_discovery_polls_in_small_steps(self):
         init = (ROOT / 'initramfs/production/init').read_text()
-        loop = init[init.index('# Allow asynchronous controller discovery'):init.index('[ -n "$datadev" ] || rescue')]
+        loop = init[init.index('# Allow asynchronous controller discovery'):init.index('rescue "missing Y2DATA: ')]
         self.assertIn('sleep 0.05', loop)
         self.assertNotIn('sleep 1\n', loop)
         # F23 (report 5497435a): data alone no longer ends the wait at once, and the root is
         # probed again before a boot rescues for a missing root.
         self.assertIn('[ -n "$datadev" ] && [ -n "$rootdev" ] && break', loop)
-        tail = init[init.index('[ -n "$datadev" ] || rescue'):init.index("rescue 'missing/invalid internal Y2ROOT'")]
+        tail = init[init.index('rescue "missing Y2DATA: '):init.index('rescue "missing Y2ROOT: ')]
         self.assertEqual(tail.count('y2_find_partition Y2ROOT'), 1)
 
     def test_storage_discovery_ends_by_the_clock_however_long_a_look_takes(self):
         # A look starts dozens of programs: 800 of them took many minutes with "Preparing storage" on the screen.
         init = (ROOT / 'initramfs/production/init').read_text()
-        loop = init[init.index('# Allow asynchronous controller discovery'):init.index('[ -n "$datadev" ] || rescue')]
+        loop = init[init.index('# Allow asynchronous controller discovery'):init.index('[ -n "$datadev" ] ||\n')]
         self.assertTrue(loop.rstrip().endswith('done'))
         for look in (5, 40, 150):  # hundredths of a second
             for there, least, most in (('', 38, 43), ('Y2DATA', 1, 7), ('Y2ROOT', 38, 43), ('Y2ROOT Y2DATA', 0, 4)):

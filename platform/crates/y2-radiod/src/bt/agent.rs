@@ -45,7 +45,8 @@ impl Agent {
         self.welcomed = None;
     }
 
-    pub fn deadline(&self) -> Option<Instant> {
+    /// The first deadline after `started`.
+    pub fn deadline(&self, started: Instant) -> Option<Instant> {
         let question = self.question.as_ref().map(|(_, _, at)| *at + ANSWER_WITHIN);
         let welcome = self
             .welcomed
@@ -54,6 +55,7 @@ impl Agent {
         [question, self.visible_until, welcome]
             .into_iter()
             .flatten()
+            .filter(|at| *at > started)
             .min()
     }
 
