@@ -41,6 +41,32 @@ class Build(ReleaseCase):
             self.build()
         self.assertFalse([argv for argv in self.steps if '--private' in argv or str(self.key) in argv])
 
+    def test_a_forbidden_file_or_key_ends_it(self):
+        for name in ('usr/share/reborn/lastfm-api.json', 'usr/share/y2linux/report-upload.json',
+                     'usr/lib/libfreeaptx.so.0', 'lib/firmware/WMT_SOC.cfg'):
+            with self.subTest(name), self.assertRaises(SystemExit) as stopped:
+                self.more_in_root = {name: 'MADE-UP-VALUE'}
+                self.build()
+            self.assertIn(name, str(stopped.exception))
+            self.assertNotIn('MADE-UP', str(stopped.exception))
+            self.assertFalse((self.out / 'release-7/unsigned').exists())
+
+    def test_a_key_in_the_environment_is_refused_before_the_build(self):
+        for name in ('Y2_LASTFM_API_KEY', 'Y2_LASTFM_SHARED_SECRET', 'Y2_REPORT_UPLOAD_KEY'):
+            with self.subTest(name), mock.patch.dict(os.environ, {name: 'MADE-UP-VALUE'}), \
+                    self.assertRaisesRegex(SystemExit, name) as stopped:
+                self.build()
+            self.assertNotIn('MADE-UP', str(stopped.exception))
+        self.assertEqual(self.steps, [])
+
+    def test_the_contents_of_the_root_are_beside_what_is_signed_and_in_no_asset(self):
+        self.build()
+        said = (self.unsigned / 'root-contents.txt').read_text()
+        self.assertIn('no libfreeaptx', said)
+        self.assertIn(' etc/hostname\n', said)
+        self.sign()
+        self.assertNotIn('root-contents.txt', names(self.out / 'release-7/assets'))
+
     def test_without_zip_nothing_is_built(self):
         with mock.patch.object(ReleaseCase, 'step', side_effect=AssertionError('built')), \
                 mock.patch.object(release, 'git', lambda *_: ''), \

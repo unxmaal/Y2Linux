@@ -11,6 +11,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -52,6 +53,8 @@ ROOT = b''.join(struct.pack('<I', n) + bytes(65532) for n in range(130)) + b'end
 
 class ReleaseCase(unittest.TestCase):
     """self.build() is `release.py build` with the slow steps replaced by files."""
+
+    more_in_root = {}
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -133,6 +136,16 @@ class ReleaseCase(unittest.TestCase):
 
     def fill_root(self):
         """What the build leaves of the root file system."""
+        images = self.workspace / 'buildroot/images'
+        images.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(images / 'rootfs.tar', 'w') as tar:
+            for name, text in {'etc/hostname': 'y2\n', **self.more_in_root}.items():
+                entry = tarfile.TarInfo('./' + name)
+                entry.size = len(text)
+                tar.addfile(entry, io.BytesIO(text.encode()))
+            entry = tarfile.TarInfo('./lib/firmware/mediatek/mt6582')
+            entry.type, entry.linkname = tarfile.SYMTYPE, '/data/firmware/mt6582'
+            tar.addfile(entry)
 
     def zip(self, argv, cwd=None, **_):
         """The one program the assembling starts; its own when it is installed."""
