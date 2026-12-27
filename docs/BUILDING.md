@@ -199,10 +199,14 @@ refuses when a push to `origin` of either checkout would go anywhere but to `--r
 `$KEY_ID` is the key's id in `tools/update/trust.json`.
 
 `build` takes no key. It leaves `out/release-<label>/unsigned`: the images to sign, the finished
-archives, the facts of the build (`build.json`) and `SHA256SUMS`, whose own sum it prints. `sign` makes
+archives, the facts of the build (`build.json`), a list of everything in the root file system
+(`root-contents.txt`) and `SHA256SUMS`, whose own sum it prints. `sign` makes
 `out/release-<label>/assets` from it: the compressed and signed update, the archives and the signed
 release index (`--first-index` instead of `--previous-index` when the repository serves none yet). Before
 it signs it stops when a sum is wrong, a file is missing, or one is there that the list does not name.
+
+A release holds no MediaTek file, no libfreeaptx and no Last.fm or report-upload key: `build` refuses to
+start while one of the key variables is set, and ends when one of these is in the root, naming its path.
 
 `sign` can run on another computer. Copy the `unsigned` folder there and add `--input FOLDER`. It needs a
 checkout of Y2Linux, Python 3.11 or later and libsodium (macOS: `brew install python libsodium`), and

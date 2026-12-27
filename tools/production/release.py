@@ -208,6 +208,9 @@ def deterministic_tar(output, root, members, epoch):
 def build(args):
     if not shutil.which('zip'):
         raise SystemExit('install zip: it packs the first-install package at the end of the build')
+    given = [name for name in root_check().key_files.VARIABLES if os.environ.get(name)]
+    if given:
+        raise SystemExit(f'{", ".join(given)}: set, and a public release has no keys')
     for repo in (PROJECT, REBORN):
         if git(repo, 'status', '--porcelain'):
             raise SystemExit(f'{repo.name}: commit the reviewed source first')
@@ -237,6 +240,7 @@ def build(args):
     if not fresh:
         command += ['--resume', 'kernel']
     steps.run('build', command, log='build.log')
+    contents = public_contents(folder)
     versions = json.loads((folder / 'versions.json').read_text())
     version = versions['release_version']
     base = args.base_package.resolve() if args.base_package else previous_package(release)
@@ -300,6 +304,7 @@ def build(args):
                'base_package': str(base), 'production_tests': ran, 'firmware_found': scan,
                'images': {path.name: sha256(path) for path in images},
                'durations_s': steps.durations}
+    (unsigned / CONTENTS).write_text(contents)
     (unsigned / FACTS).write_text(json.dumps(summary, indent=2) + '\n')
     write_sums(unsigned)
     (release / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
@@ -308,6 +313,24 @@ def build(args):
     print(f'not signed yet: {unsigned}\n{SUMS} of it: {sha256(unsigned / SUMS)}')
     if not args.no_prune:
         prune(args.keep)
+
+
+def root_check():
+    """tools/image/helpers/check_root.py: what a root may hold, and its list."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from tools.image.helpers import check_root
+    return check_root
+
+
+def public_contents(folder):
+    """The list of what the built root holds; ends the build when that is nothing for the public."""
+    check_root = root_check()
+    rootfs = folder / 'buildroot/images/rootfs.tar'
+    names = check_root.provisioned(PROJECT)
+    found = check_root.failures(rootfs, 'public', names)
+    if found:
+        raise SystemExit('the root is not for the public:\n- ' + '\n- '.join(found))
+    return check_root.contents(rootfs, 'public', names)
 
 
 def source_assets(assets, first, legal_info, versions):
@@ -379,7 +402,8 @@ def previous_package(current=None):
 
 # ---------------------------------------------------------------- sign
 
-UNSIGNED = 'unsigned'  # in out/release-<label>: update/, assets/, FACTS and SUMS
+UNSIGNED = 'unsigned'  # in out/release-<label>: update/, assets/, FACTS, CONTENTS and SUMS
+CONTENTS = 'root-contents.txt'
 FACTS = 'build.json'
 SUMS = 'SHA256SUMS'
 
