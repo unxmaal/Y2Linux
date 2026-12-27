@@ -30,9 +30,11 @@ class Runner(unittest.TestCase):
         self.put('sys/firmware/y2_pmic/power_status', 'chrstatus=0x0046\n')
         self.put('sys/bus/platform/drivers/mmc/unbind', '')
         self.put('sys/bus/platform/drivers/mmc/11240000.mmc', '')
-        for name in ('bin/busybox', 'usr/libexec/y2-recovery-ui', 'usr/sbin/y2-radio', 'usr/bin/aplay',
+        for name in ('bin/busybox', 'usr/sbin/y2-radio', 'usr/bin/aplay',
                      'etc/init.d/S02y2-data', 'etc/init.d/S41y2-connectivity'):
             self.tool(name, f'echo "{name} $*" >>{self.root}/calls')
+        # It runs beside the runner and may outlive it: a line written then meets the folder's removal.
+        self.tool('usr/libexec/y2-recovery-ui', ':')
         self.plan('')
         self.falls(1000)
 
