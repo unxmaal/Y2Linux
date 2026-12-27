@@ -356,8 +356,11 @@ def main(argv=None):
         print(' '.join(line), flush=True)
         watch(line, a.contexts, a.stop_free_gb * GIB, named=True)
 
-    for target in [a.target] if a.target else TARGETS:
-        written = (a.target or target == 'output') and not a.docker_context
+    targets = [a.target] if a.target else [*TARGETS]
+    if a.package:
+        targets[-1] = 'output-and-package'  # the same files; the package's stage beside the checks
+    for target in targets:
+        written = (a.target or target == targets[-1]) and not a.docker_context
         docker(target, a.out if written else None)
     if a.package:
         if not a.public:

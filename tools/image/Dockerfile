@@ -707,3 +707,8 @@ COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/logs /logs
 COPY --link --from=small $WORK/Y2Linux/out/$NAME/carry/logs /logs
 COPY --link --from=platform $WORK/Y2Linux/out/$NAME/carry/logs /logs
 COPY --link --from=reborn-build $WORK/Y2Linux/out/$NAME/carry/logs /logs
+
+# With --package: output, and the package's stage made in the same docker call, so that its copies
+# run beside the checks and not after them. The one file it adds is a stamp output has already.
+FROM output AS output-and-package
+COPY --link --from=package /checks/root /checks/root
