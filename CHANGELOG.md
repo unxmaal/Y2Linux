@@ -1,0 +1,117 @@
+# Changelog
+
+What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github.com/SchulzCode/Y2Linux) 1.0.0-beta.9.3.71 (19 December 2026). Upstream's own changes are not repeated here. The music player has [its own changelog](https://github.com/unxmaal/Y2Reborn/blob/main/CHANGELOG.md).
+
+- Each part is one test image, newest first, with the day it was built. The letters are this fork's own; no public release has been made from it yet.
+- Numbers lead to the pull request with the details and the tests.
+- Every change is tested by programs, most images also in an emulator. **On a Y2** says what was seen on a real player.
+
+## Not in an image yet
+
+- A stuck screen program no longer holds the player back at the start. (#109)
+- CI tests the two halves of a change in both repositories together. (#111)
+
+## Image O, 27 December 2026
+
+**On a Y2:** installed; no results yet.
+
+- Bluetooth music that is more than a second late is dropped, and the log says how much. (#108)
+- A fresh install ends an update that was stuck. (#107)
+
+## Image N, 27 December 2026
+
+Emulator only.
+
+- Wi-Fi stays off the antenna while music plays over Bluetooth and its network is out of reach. (#106)
+- The image build makes the kernel in two layers. (#105)
+
+## Image L, 27 December 2026
+
+Emulator only.
+
+- Updates can come from one of several named sources, and the player may choose. No image names more than one yet. (#99, #100)
+- A stop of the player waits for no pause and leaves nothing running. (#101)
+- Image build: checks run beside the build (#102), a changed source file is never taken for the old one (#103), one command fetches all it reads (#104).
+
+## Image K, 27 December 2026
+
+**On a Y2:** a night asleep took the battery from 99 % to 92 %. Music over Bluetooth stuttered badly in a car; the cause is not known yet.
+
+- Bluetooth headphones that answer slowly connect at once. Before, it could take up to a minute. (#97)
+- A start that finds no storage says which check failed, and the search ends by the clock. (#93, #98)
+- A lost stop signal does not hold the player up on the failure screen. (#89)
+- A power test image: sleep, measure, restart, report. (#88)
+- Releases are built without a key and signed apart, and never published without a named repository. (#91, #87)
+- Image build: it runs the tests (#83), a failed group hides no other (#82), twelve jobs and nothing built twice (#96), a weekly run of its checks (#92).
+- Tests: faster platform checks (#86), a steady clock and counted cases (#90), steadier tests (#85, #94, #95), GitHub actions pinned by commit (#84).
+
+## Image J, 27 December 2026
+
+Emulator only, but for the first two: they were tried **on a Y2** with image I, before they were merged, and worked.
+
+- The front buttons raise interrupts instead of being asked 50 times a second. (#28)
+- A charger plugged in while the battery is almost full starts in the last stage of charging, without an error. (#22)
+- SD cards are safer: not mounted while a check still works on them (#76), back after a killed repair, grow or format (#78), away until the player has noticed a repair (#71), and a repair has the time it needs and ends with its command (#77, #80).
+- ext4 cards belong to the player. (#69)
+- A card put in later gets the crash report. (#72)
+- The boot record names the start scripts that failed. (#73)
+- The image is built with BuildKit. (#81)
+- Tests: GitHub runs the script tests in BusyBox (#75) and those that need root, a card, the fonts or a QR reader (#68, #70); the platform gate goes by exit status (#67). A package's source notice names its repository (#74, #79).
+
+## Image I, 26 December 2026
+
+The player no longer runs as root. **On a Y2:** buttons, sleep and charging near full worked.
+
+- The player gives up root, FM radio and file sharing included. (#66, #62)
+- The owner's copy of the firmware is opened once and through no link. (#63)
+- A broken folder of the player shows the failure screen. (#64)
+- Every number in a firmware image has a limit. (#65)
+
+## Image H, 26 December 2026
+
+**On a Y2:** start, playback, Wi-Fi, Bluetooth, sleep and waking, SD card, USB copy and FM radio worked.
+
+The way to a player without root
+
+- The player has its own user and groups, and a command starts it that way. (#32, #57)
+- What it may ask the platform for stands in a fixed list, Wi-Fi commands too. (#35, #50, #59)
+- Its devices, state files, sleep locks, power off and the radio service are open to its group. (#33, #36, #37, #40, #43, #44, #47)
+- Its files, memory cards and new files on internal storage belong to it, also those that come over SFTP. (#42, #45, #49, #51, #60, #61)
+- Root reads the player's files without following links, and the start script's files are where only root can write. (#58, #46)
+- Copies in memory of what lies in closed folders, the boot record included. (#55, #56)
+- A damaged cover picture does not stop the change of owner. (#48)
+
+The rest
+
+- Power: a state file is written only when it changes, and shutdown and USB are states to wait for. (#24, #25)
+- The failure screen says why the player did not start, also when the storage takes no file. (#27, #52)
+- The boot screen hands the display to the player, never loses a stop signal and never waits for a writer. (#30, #31, #38)
+- Boot and charging screens use Reborn's current layouts. (#29)
+- The state folder exists before the player starts. (#26)
+- Room for the app launcher's service. (#41)
+- Old boot records go in the order of their names (#53); tests and checks (#34, #39, #54).
+
+## Image G, 25 December 2026
+
+Emulator only.
+
+- A sleep whose settle count reads out of range is put off, not counted as failed. (#12)
+- The player starts before the radios. (#14)
+- The rescue screen shows why the start failed, turns off after ten minutes on battery, and comes when the kernel modules cannot be copied. (#16, #15, #20)
+- An empty or cut Wi-Fi settings file is repaired at the start. (#17)
+- Apps without root can look up host names. Seen working **on a Y2** with image H. (#23)
+- A settings reset takes the copies of the player's session too. (#19)
+- This fork ships no upstream release channel, so Software Update installs nothing from there. (#18)
+- Builds and tests: pinned Alpine tools (#13), the boot screen's milestone check (#21).
+
+## Image F, 24 December 2026
+
+The first image with this fork's changes. **On a Y2:** it started and played; apps without root could not look up host names.
+
+- One failed sleep no longer blocks sleep until the next update: it is tried again after 1 and 4 hours, and each decision is noted. (#10)
+- Setup, format, grow and repair never erase what could not be read. One bad voltage reading no longer upsets the battery percentage. (#6)
+- Error reports keep out names, addresses and keys that got through before. Uploads and USB recover after a fault. (#7)
+- Wi-Fi and Bluetooth recover from lost networks, players and pairings. (#8)
+- The watcher of the Bluetooth encoder's rate sleeps between its samples. (#5)
+- Less work while no owner key is installed: the SSH check waits five seconds. (#4)
+- Tests and tools: every test module runs, and CI checks the list (#1, #11), a fork's change is tested with the fork's other repository (#9), the power comparison takes an unreadable sensor (#3), more time for the handover test (#2).
