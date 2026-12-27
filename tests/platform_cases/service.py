@@ -98,6 +98,10 @@ def last_check(result='checked', age=0.0):
     return lambda: json.dumps({'schema': 1, 'time': time.time() - age, 'attempt': time.time() - age, 'result': result})
 
 
+SOURCES = {'/data/.y2data-schema': '1', '/etc/y2linux/update-channel.json': json.dumps({'schema': 1, 'sources': [
+    {'id': 'own', 'title': 'Own', 'manifest_url': 'https://github.com/own/r/manifest.json'},
+    {'id': 'upstream', 'title': 'Upstream', 'manifest_url': 'https://github.com/up/r/manifest.json', 'one_way': True}]})}
+
 ONLINE = {'/run/y2/network.json': '{"state":"Online"}'}
 
 CASES = [
@@ -113,6 +117,12 @@ CASES = [
     ('update-status-unreadable', ['update', 'status'], {'files': {'/data/updates/state.json': 'x'}}),
     ('update-status-url-option', ['update', 'status', '--url', 'https://x/manifest.json'], {}),
     ('update-status-bare-option', ['update', 'status', '--url'], {}),
+    # Where updates come from: two sources in the image, the owner's choice on the data partition.
+    ('update-status-sources', ['update', 'status'], {'files': {**SOURCES, '/data/updates/source.json': '{"id": "gone"}'}}),
+    ('update-source', ['update', 'source', '--source', 'upstream'], {'files': {
+        **SOURCES, '/data/updates/download.json': '{"schema": 1, "state": "Checked"}'}}),
+    ('update-source-unknown', ['update', 'source', '--source', 'nobody'], {'files': SOURCES}),
+    ('update-source-queued', ['update', 'source', '--source', 'upstream'], {'files': {**SOURCES, **QUEUED}}),
     ('update-option-first', ['update', '--package', '/x', 'status'], {}),
     ('update-unknown-action', ['update', 'install'], {}),
     # update check / stage

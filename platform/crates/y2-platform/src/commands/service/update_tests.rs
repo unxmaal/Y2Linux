@@ -1014,7 +1014,7 @@ fn records_that_cannot_be_read_are_refused() {
     let fixture = policy();
     fixture.put_json("/data/updates/channel.json", &json!({"manifest_url": 5}));
     // `update check`: a refusal record before anything is written.
-    let reply = run(&fixture.root, "check", None, None, None).unwrap();
+    let reply = run(&fixture.root, "check", None, None, None, None).unwrap();
     assert_eq!(
         (reply.code, reply.stdout.as_str()),
         (
@@ -1040,7 +1040,7 @@ fn records_that_cannot_be_read_are_refused() {
         "/run/y2/update-health.json",
         &json!({"boot_id": "boot-a", "deadline_monotonic_s": "soon"}),
     );
-    let reply = run(&fixture.root, "health-ack", None, None, None).unwrap();
+    let reply = run(&fixture.root, "health-ack", None, None, None, None).unwrap();
     assert_eq!(
         (reply.code, reply.stdout.as_str()),
         (
@@ -1582,4 +1582,119 @@ fn an_update_short_of_space_keeps_the_players_log_folder() {
     assert!(!fixture.exists("/data/logs/players"));
     assert!(!fixture.exists("/data/logs/other"));
     assert_eq!(fixture.read(kept), "why");
+}
+
+/// An image that names two sources, as the fork's: its own first, upstream as the choice.
+fn two_sources(fixture: &Fixture) {
+    let place = |id: &str, one_way: bool| {
+        json!({"id": id, "title": id.to_uppercase(), "one_way": one_way,
+               "manifest_url": format!("https://github.com/{id}/r/releases/latest/download/manifest.json"),
+               "index_url": format!("https://github.com/{id}/r/releases/latest/download/releases.json"),
+               "release_url": format!("https://github.com/{id}/r/releases/download/{{tag}}/manifest.json")})
+    };
+    fixture.put_json(
+        CHANNEL,
+        &json!({"schema": 1, "sources": [place("own", false), place("upstream", true)],
+                "allowed_redirect_hosts": ["github.com"]}),
+    );
+}
+
+fn chosen(root: &Root) -> (String, String, String) {
+    let channel = channel(root);
+    let ManifestUrl::Text(manifest) = channel.manifest_url else {
+        panic!("no manifest")
+    };
+    let index = channel.index.expect("an index");
+    assert_eq!(channel.allowed_redirect_hosts, ["github.com"]);
+    (channel.name.unwrap(), manifest, index.base().unwrap())
+}
+
+#[test]
+fn updates_come_from_the_first_source_until_another_is_chosen() {
+    let _serial = serial();
+    let fixture = policy();
+    two_sources(&fixture);
+    let root = &fixture.root;
+    let at = |id: &str| {
+        let base = format!("https://github.com/{id}/r/releases/latest/download/");
+        (id.to_owned(), format!("{base}manifest.json"), base)
+    };
+    assert_eq!(chosen(root), at("own"));
+    for (id, code) in [("upstream", 0), ("own", 0), ("upstream", 0), ("nobody", 1)] {
+        fixture.put_json(
+            "/data/updates/download.json",
+            &json!({"schema": 1, "state": "Checked"}),
+        );
+        fixture.put_json(
+            "/data/updates/last-check.json",
+            &json!({"schema": 1, "result": "checked"}),
+        );
+        let reply = run(root, "source", None, None, None, Some(id)).unwrap();
+        assert_eq!(reply.code, code, "{id}: {}", reply.stdout);
+        // What the other source offered is not offered as this one's.
+        assert_eq!(
+            fixture.path("/data/updates/download.json").exists(),
+            code == 1
+        );
+        assert_eq!(
+            fixture.path("/data/updates/last-check.json").exists(),
+            code == 1
+        );
+    }
+    assert_eq!(chosen(root), at("upstream"));
+    let shown = serde_json::to_value(status(root)).unwrap();
+    assert_eq!(
+        shown["sources"],
+        json!([{"id": "own", "title": "OWN", "chosen": false, "one_way": false},
+               {"id": "upstream", "title": "UPSTREAM", "chosen": true, "one_way": true}])
+    );
+    // The same one again forgets nothing.
+    fixture.put_json(
+        "/data/updates/download.json",
+        &json!({"schema": 1, "state": "Checked"}),
+    );
+    run(root, "source", None, None, None, Some("upstream")).unwrap();
+    assert!(fixture.path("/data/updates/download.json").exists());
+    // A choice this image does not name (or cannot read) is the first source.
+    for choice in [r#"{"id": "gone"}"#, r#"{"id": 5}"#, "{"] {
+        fixture.put("/data/updates/source.json", choice);
+        assert_eq!(chosen(root), at("own"), "{choice}");
+    }
+    // The owner's own manifest still wins, without an index.
+    fixture.put_json("/data/updates/channel.json", &json!({"manifest_url": URL}));
+    assert!(channel(root).index.is_none());
+}
+
+#[test]
+fn the_source_stays_while_an_update_runs_or_waits() {
+    let _serial = serial();
+    let fixture = policy();
+    two_sources(&fixture);
+    let root = &fixture.root;
+    let refused = |why: &str| {
+        let reply = run(root, "source", None, None, None, Some("upstream")).unwrap();
+        assert!(
+            reply.code == 1 && reply.stdout.contains(why),
+            "{}",
+            reply.stdout
+        );
+        assert_eq!(chosen(root).0, "own");
+    };
+    let lock = stage_lock(&fixture.path("/data/updates")).unwrap();
+    refused(IN_PROGRESS);
+    drop(lock);
+    fixture.put_json(
+        "/data/updates/state.json",
+        &json!({"schema": 2, "state": "Queued"}),
+    );
+    refused("update_pending");
+}
+
+#[test]
+fn an_image_with_one_channel_shows_no_choice() {
+    let fixture = policy();
+    let shown = serde_json::to_value(status(&fixture.root)).unwrap();
+    assert!(shown.get("sources").is_none());
+    let reply = run(&fixture.root, "source", None, None, None, Some("stable")).unwrap();
+    assert!(reply.stdout.contains("update_source_unknown"));
 }
