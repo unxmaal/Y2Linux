@@ -33,7 +33,7 @@ fn the_longest_repair_fits_into_its_limit() {
     let names: Vec<_> = commands.iter().map(|(name, _)| &**name).collect();
     assert_eq!(
         names,
-        ["umount", "blkid", "fsck.fat", "blkid", "fsck.fat", "blkid", "mount", "blkid"]
+        ["umount", "blkid", "fsck.fat", "blkid", "fsck.fat", "blkid", "mount"]
     );
     let own = commands.iter().map(|(_, seconds)| seconds).sum::<f64>()
         + run.waited.as_secs_f64().ceil()
@@ -41,8 +41,8 @@ fn the_longest_repair_fits_into_its_limit() {
         + RELEASE_SECONDS
         + COPY_SECONDS
         + UNMOUNT_SECONDS; // what a killed `media own` left mounted
-                           // 10 umount, 160 blkid, 1800 repair, 30 its end, 20 check, 30 mount, 2, 128, 120
-    assert_eq!(own, 2300.0);
+                           // 10 umount, 120 blkid, 1800 repair, 30 its end, 20 check, 30 mount, 2, 128, 120
+    assert_eq!(own, 2260.0);
     let limit = Request::MediaRepair.limit().as_secs_f64();
     assert!(own + MARGIN <= limit, "{own} s and a margin in {limit} s");
 }
