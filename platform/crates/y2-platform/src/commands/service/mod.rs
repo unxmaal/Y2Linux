@@ -15,7 +15,7 @@ mod wifi;
 use super::Command;
 use y2p_core::Root;
 
-const UPDATE_ACTIONS: [&str; 10] = [
+const UPDATE_ACTIONS: [&str; 11] = [
     "status",
     "check",
     "stage",
@@ -26,6 +26,7 @@ const UPDATE_ACTIONS: [&str; 10] = [
     "auto-check",
     "probe-recovery",
     "recovery-status",
+    "source",
 ];
 
 /// The `time` command's record (clock and TLS readiness), as its fields.
@@ -33,20 +34,21 @@ fn time_status(root: &Root) -> super::time::Status {
     super::time::record(root)
 }
 
-/// `update <action>` with `--url URL`, `--package DIR` and `--sequence N` as the parser's canonical
+/// `update <action>` with `--url URL`, `--package DIR`, `--sequence N` and `--source ID` as the parser's canonical
 /// form gives them.
 fn update_route(args: &[&str]) -> Option<Command> {
     let (action, rest) = args.split_first()?;
     if !UPDATE_ACTIONS.contains(action) {
         return None;
     }
-    let (mut url, mut package, mut sequence) = (None, None, None);
+    let (mut url, mut package, mut sequence, mut source) = (None, None, None, None);
     let mut rest = rest;
     while let [option, value, tail @ ..] = rest {
         match *option {
             "--url" if url.is_none() => url = Some(value.to_string()),
             "--package" if package.is_none() => package = Some(value.to_string()),
             "--sequence" if sequence.is_none() => sequence = Some(value.parse::<i64>().ok()?),
+            "--source" if source.is_none() => source = Some(value.to_string()),
             _ => return None,
         }
         rest = tail;
@@ -56,7 +58,8 @@ fn update_route(args: &[&str]) -> Option<Command> {
     }
     let action = action.to_string();
     Some(Box::new(move |root| {
-        update::run(root, &action, url.as_deref(), package.as_deref(), sequence)
+        let (url, package, source) = (url.as_deref(), package.as_deref(), source.as_deref());
+        update::run(root, &action, url, package, sequence, source)
     }))
 }
 

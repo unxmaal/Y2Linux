@@ -167,7 +167,7 @@ fn shortened(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-/// The routed form: `update <action> [--url URL] [--package DIR] [--sequence N]`; `sequence` is the
+/// The routed form: `update <action> [--url URL] [--package DIR] [--sequence N] [--source ID]`; `sequence` is the
 /// release a stage was approved for (Update Now passes the one the page showed).
 pub fn run(
     root: &Root,
@@ -175,6 +175,7 @@ pub fn run(
     url: Option<&str>,
     package: Option<&str>,
     sequence: Option<i64>,
+    source: Option<&str>,
 ) -> Outcome {
     let result = (|| -> Result<Value> {
         match action {
@@ -194,6 +195,7 @@ pub fn run(
             "apply" | "rollback" => apply(root, action == "rollback"),
             "cancel" => cancel_update(root),
             "health-ack" => health_ack(root),
+            "source" => choose(root, source),
             _ => Ok(json!(status(root))),
         }
     })();

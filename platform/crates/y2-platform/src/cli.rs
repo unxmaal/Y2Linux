@@ -250,12 +250,13 @@ pub const COMMANDS: &[Command] = &[
     command("update", &[
         positional("action").choices(&[
             "status", "check", "stage", "apply", "rollback", "cancel", "health-ack", "auto-check", "probe-recovery",
-            "recovery-status",
+            "recovery-status", "source",
         ]),
         option("--url").help("HTTPS manifest.json URL (default: the release channel)"),
         option("--package").help("owner-supplied local signed package directory"),
         Arg::new("--sequence", Kind::One(Type::Int), false)
             .help("stage only: download only the release with this sequence (the approved one)"),
+        option("--source").help("source only: an id of update status's sources"),
     ]),
     command("time-bootstrap", &[]),
     command("time", &[]),
