@@ -358,7 +358,13 @@ def image_parts(args, release, steps):
     """What tools/image/build.py left: --package --public, whose image needs every check's stamp and which
     validated itself, and --target legal, which checked the installed programs."""
     first, legal = args.from_image / 'install', args.legal
-    for name, options in (('package-privacy', ['--tree', first]),
+    # What is signed, as in the other way: the check refuses a Y2DATA.img, which only the first install has.
+    signed = {'BOOTIMG.img': 'BOOTIMG.img', 'Y2ROOT.img': 'Y2ROOT.img',
+              'metadata/versions.json': 'metadata/versions.json', 'recovery-install/RECOVERY.img': 'RECOVERY.img'}
+    update = {name: release / 'update' / name for name in signed}
+    for name, source in signed.items():
+        link(first / source, update[name])
+    for name, options in (('package-privacy', ['--tree', release / 'update']),
                           ('root-privacy', ['--root-image', first / 'Y2ROOT.img'])):
         steps.run(name, ['python3', 'tools/production/privacy.py', *options])
     for path in legal.glob('*'):
@@ -367,8 +373,6 @@ def image_parts(args, release, steps):
     # source_assets() adds a note to the folder: to one of our own.
     legal_info = release / 'legal-info'
     shutil.copytree(legal / 'legal-info', legal_info, copy_function=link)
-    update = {name: first / name for name in ('BOOTIMG.img', 'Y2ROOT.img', 'metadata/versions.json')}
-    update['recovery-install/RECOVERY.img'] = first / 'RECOVERY.img'
     return first, legal_info, update, (legal / 'checks/root').read_text().removesuffix(PASSED), {
         'build': str(args.from_image), 'legal': str(legal)}
 
