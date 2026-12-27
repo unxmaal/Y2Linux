@@ -88,6 +88,7 @@ changes while one is open.
 | `/data/bluetooth/preferred-audio` | daemon (the trusted headset that connected last) | daemon |
 | `/data/bluetooth/radiod.json` | daemon (codec choice, devices that connect only when asked, #78) | daemon, error reports |
 | `/data/bluetooth/codec-history.json` | daemon | daemon |
+| `/data/bluetooth/flush-limit` | the owner, by hand: `off` leaves the next links without a limit for late music | daemon |
 | `/data/system/platform/bluetooth-journal.jsonl` | daemon (state changes, calls, disconnect reasons, recovery) | error reports |
 | `/run/y2/radiod-state.json` | daemon | service daemon (coexistence, Wi-Fi power save), error reports |
 | `/data/bluetooth/bluez/<adapter>/settings` `Alias=` | BlueZ, when the daemon sets the player's name | BlueZ, error reports (to replace the name) |
@@ -115,6 +116,23 @@ back-pressure only reaches the client. Three BlueALSA and platform rules follow:
   connected on 2.4 GHz the controller is told that network's channels (AFH host channel classification) and
   told again every 30 s; `clear` when Wi-Fi leaves. On the player the link left all 23 channels of the
   router's within 2 s (before: 66-70 of 79 in use, 4 of the router's left out).
+
+## A limit for late music packets (2026-12-27)
+
+For each new link, whoever opened it, `y2-radiod` sets the controller's automatic flush timeout to the stock
+firmware's 1.0 s (`y2p-core` `hci/flush.rs`): a music packet the controller could not deliver within that time is
+dropped instead of sent late. Host-tested only: that it helps a car or headphones is not shown.
+
+- Only music can be dropped: BlueZ marks its media channel flushable and the kernel marks everything else "never".
+  A controller without that mark (LMP feature 54) gets no limit.
+- The time counts in the controller. What waits in the kernel's queue and in BlueALSA is not touched, so a stall
+  shorter than about a second drops nothing: of the stalls of 200 to 461 ms in the report of 2026-12-27 it would have
+  changed none.
+- Rows in the Bluetooth journal: `flush_limit` (handle, ms, the controller's status, or `off`), `flush_limit_failed`
+  (each refusal once), `music_dropped` (how often packets were dropped within 5 s, from which wall-clock time, over
+  how many seconds; nothing while nothing is dropped) and `music_link` when music starts (`role`: whether the player is
+  the link's `central` or `peripheral`).
+- To compare without it: `echo off > /data/bluetooth/flush-limit`, then connect the headphones again.
 
 Reborn's audio thread runs at the same real-time priority as BlueALSA's encoder threads, and a Bluetooth
 start waits 8 s (BlueZ gives headphones 6 s to answer a stream start).

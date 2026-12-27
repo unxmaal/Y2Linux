@@ -260,8 +260,12 @@ fn link_to(fd: &OwnedFd, device: u16, address: &str) -> io::Result<ConnInfo> {
 
 /// The player's part in a link with this mode: the central sets the pace.
 fn role_of(link_mode: u32) -> &'static str {
-    let _ = link_mode;
-    ""
+    const HCI_LM_MASTER: u32 = 1;
+    if link_mode & HCI_LM_MASTER != 0 {
+        "central"
+    } else {
+        "peripheral"
+    }
 }
 
 /// The player's part in the link to `address`: "central" or "peripheral".

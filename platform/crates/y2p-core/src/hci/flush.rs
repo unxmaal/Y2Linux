@@ -14,6 +14,8 @@ use super::*;
 pub const STOCK_LIMIT: u16 = 0x0640;
 const OPCODE: u16 = 0x0c28;
 const EVENT_FLUSH_OCCURRED: u8 = 0x11;
+/// A wait without an end still has one for `poll`.
+const A_DAY: Duration = Duration::from_secs(86_400);
 
 /// What became of asking for a limit.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,25 +28,42 @@ pub enum Limited {
 
 /// Whether the adapter knows packets that are never dropped (LMP feature 54).
 fn keeps_marked(features: &[u8; 8]) -> bool {
-    let _ = features;
-    false
+    features[6] & 0x40 != 0
 }
 
 fn command(handle: u16, slots: u16) -> [u8; 8] {
-    let _ = (handle, slots);
-    [0; 8]
+    let [o0, o1] = OPCODE.to_le_bytes();
+    let [h0, h1] = handle.to_le_bytes();
+    let [s0, s1] = slots.to_le_bytes();
+    [0x01, o0, o1, 4, h0, h1, s0, s1]
 }
 
 /// The controller's status for our command, if `packet` is its answer: Command Complete, or Command
 /// Status from one that does not know the command.
 fn answer(packet: &[u8]) -> Option<u8> {
-    let _ = packet;
-    None
+    let ours = OPCODE.to_le_bytes();
+    match packet {
+        [0x04, EVENT_COMMAND_COMPLETE, _, _, o0, o1, status, ..]
+        | [0x04, EVENT_COMMAND_STATUS, _, status, _, o0, o1, ..]
+            if [*o0, *o1] == ours =>
+        {
+            Some(*status)
+        }
+        _ => None,
+    }
 }
 
 /// Send the command over `fd` and wait for its answer.
 fn ask(fd: &OwnedFd, handle: u16, slots: u16, within: Duration) -> io::Result<Option<u8>> {
-    let _ = (fd, handle, slots, within);
+    sys::write(fd.as_fd(), &command(handle, slots))?;
+    let deadline = Instant::now() + within;
+    let mut buffer = [0u8; 260];
+    while readable(fd, deadline) {
+        let length = sys::read(fd.as_fd(), &mut buffer)?;
+        if let Some(status) = answer(&buffer[..length]) {
+            return Ok(Some(status));
+        }
+    }
     Ok(None)
 }
 
@@ -79,8 +98,31 @@ impl Drops {
     /// Sleep until the next report and return its link; none when `within` passes first. An error
     /// is the end: the adapter is gone.
     pub fn next(&self, within: Option<Duration>) -> io::Result<Option<u16>> {
-        let _ = (&self.0, within);
-        Err(io::ErrorKind::Unsupported.into())
+        let until = within.map(|within| Instant::now() + within);
+        let mut buffer = [0u8; 260];
+        loop {
+            let left = until.map_or(A_DAY, |at| at.saturating_duration_since(Instant::now()));
+            let mut ready = [libc::pollfd {
+                fd: self.0.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            }];
+            match sys::poll(&mut ready, left, sys::Rounding::Up) {
+                Ok(0) if until.is_some() => return Ok(None),
+                Ok(0) => continue,
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+            let length = sys::read(self.0.as_fd(), &mut buffer)?;
+            match &buffer[..length] {
+                [] => return Err(io::ErrorKind::UnexpectedEof.into()),
+                [0x04, EVENT_FLUSH_OCCURRED, _, h0, h1, ..] => {
+                    return Ok(Some(u16::from_le_bytes([*h0, *h1])));
+                }
+                _ => {}
+            }
+        }
     }
 }
 

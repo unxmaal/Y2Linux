@@ -36,16 +36,75 @@ impl Default for Flush {
 }
 
 impl Controller {
+    /// For every device: a first pairing is not known as headphones yet when its link comes, and
+    /// without music there is nothing the controller may drop.
     pub(super) fn limit_flush(&mut self, dev: &world::Dev, device: u16) {
-        let _ = (dev, device, SWITCH, STOCK_LIMIT, watch::<fn(Value)>);
-        let _ = (&self.flush.limit, &self.flush.listen, &self.flush.listener);
-        let _ = &self.flush.refused;
+        if self
+            .root
+            .read(SWITCH)
+            .is_some_and(|text| text.trim() == "off")
+        {
+            self.journal.event("flush_limit", json!({"off": true}));
+            return;
+        }
+        let refusal = match (self.flush.limit)(device, &dev.address, STOCK_LIMIT) {
+            Ok(Limited::Asked {
+                handle,
+                status: status @ (Some(0) | None),
+            }) => {
+                let ms = u32::from(STOCK_LIMIT) * 5 / 8;
+                let fields = json!({"handle": handle, "ms": ms, "status": status});
+                self.journal.event("flush_limit", fields);
+                self.listen_for_drops(device);
+                return;
+            }
+            Ok(Limited::Asked { status, .. }) => json!({"status": status}),
+            Ok(Limited::Unmarked) => json!({"unsupported": true}),
+            Err(error) => json!({"error": error.to_string()}),
+        };
+        if self.flush.refused.as_ref() != Some(&refusal) {
+            self.journal.event("flush_limit_failed", refusal.clone());
+            self.flush.refused = Some(refusal);
+        }
+    }
+
+    /// Its own thread: the packets of a bad link must not wake the controller each. It ends with the
+    /// adapter; the next link then starts another.
+    fn listen_for_drops(&mut self, device: u16) {
+        if (self.flush.listener.as_ref()).is_some_and(|listener| !listener.is_finished()) {
+            return;
+        }
+        self.flush.listener = (self.flush.listen)(device).ok().and_then(|drops| {
+            let journal = self.journal.clone();
+            std::thread::Builder::new()
+                .name("radiod-drops".into())
+                .spawn(move || watch(&drops, TOGETHER, |row| journal.event("music_dropped", row)))
+                .ok()
+        });
     }
 }
 
 /// One row for the packets dropped within `together`, until the adapter is gone.
-fn watch<R: FnMut(Value)>(drops: &Drops, together: Duration, row: R) {
-    let _ = (drops, together, row, Instant::now(), json!({}), TOGETHER);
+fn watch<R: FnMut(Value)>(drops: &Drops, together: Duration, mut row: R) {
+    while let Ok(Some(handle)) = drops.next(None) {
+        let from = y2p_core::clock::wall();
+        let first = Instant::now();
+        let (mut flushes, mut last) = (1u32, first);
+        while let Some(left) = together.checked_sub(first.elapsed()) {
+            let Ok(Some(_)) = drops.next(Some(left)) else {
+                break;
+            };
+            flushes += 1;
+            last = Instant::now();
+        }
+        let ms = last.duration_since(first).as_millis();
+        row(json!({
+            "handle": handle,
+            "flushes": flushes,
+            "from": (from * 1000.0).round() / 1000.0,
+            "seconds": ms as f64 / 1000.0,
+        }));
+    }
 }
 
 #[cfg(test)]

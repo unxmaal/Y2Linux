@@ -365,8 +365,9 @@ impl Arbiter {
 
 /// The adapter and the address in a BlueZ device path.
 fn music_link(path: &str) -> Option<(u16, String)> {
-    let _ = path;
-    None
+    let (adapter, device) = path.rsplit_once('/')?;
+    let address = device.strip_prefix("dev_")?.replace('_', ":");
+    Some((y2p_core::hci::adapter_index(adapter)?, address))
 }
 
 #[cfg(test)]
