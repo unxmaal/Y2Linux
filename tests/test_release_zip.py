@@ -92,6 +92,8 @@ class FirstInstallArchive(unittest.TestCase):
             if path.is_file():
                 (again / path.relative_to(self.folder)).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(path, again / path.relative_to(self.folder))
+        for folder in (again, again / 'metadata'):
+            folder.chmod(0o755)
         for number, path in enumerate(again.rglob('*')):
             os.utime(path, (1000 + number, 1000 + number))
         self.folder = again

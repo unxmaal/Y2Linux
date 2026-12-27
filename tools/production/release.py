@@ -49,6 +49,8 @@ import sys
 import tarfile
 import tempfile
 import time
+import zipfile
+import zlib
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -206,8 +208,6 @@ def deterministic_tar(output, root, members, epoch):
 
 
 def build(args):
-    if not shutil.which('zip'):
-        raise SystemExit('install zip: it packs the first-install package at the end of the build')
     given = [name for name in root_check().key_files.VARIABLES if os.environ.get(name)]
     if given:
         raise SystemExit(f'{", ".join(given)}: set, and a public release has no keys')
@@ -333,17 +333,45 @@ def public_contents(folder):
     return check_root.contents(rootfs, 'public', names)
 
 
+def pack_zip(output, folder, name, epoch):
+    """The folder as `name`/ in the form `zip -q -r -6` gave it, but in the order of the names (a folder
+    before what is in it) and with the time `epoch`: the same files give the same bytes."""
+    # The images barely compress; 6 instead of 9 costs ~1 % size.
+    with zipfile.ZipFile(output, 'x', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        entries = {f'{name}/': folder}
+        for path in folder.rglob('*'):
+            if path.is_symlink():
+                raise SystemExit(f'{path}: a link in the first-install package')
+            entries[f'{name}/{path.relative_to(folder).as_posix()}' + '/' * path.is_dir()] = path
+        for inside, path in sorted(entries.items()):
+            status = path.stat()
+            info = zipfile.ZipInfo(inside, time.gmtime(epoch)[:6])
+            info.create_system, info.create_version = 3, 30  # Unix, as Info-ZIP 3.0
+            info.external_attr = status.st_mode << 16 | (0x10 if path.is_dir() else 0)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            data = b'' if path.is_dir() else path.read_bytes() if status.st_size < SMALL else None
+            if data is None:
+                # ZipInfo's own level is deflate's default, which is 6. The size decides on zip64.
+                info.file_size = status.st_size
+                with path.open('rb') as source, archive.open(info, 'w') as target:
+                    shutil.copyfileobj(source, target, 1 << 20)
+                continue
+            deflate = zlib.compressobj(6, zlib.DEFLATED, -15)
+            if len(deflate.compress(data) + deflate.flush()) >= len(data):  # no gain: stored
+                info.compress_type, info.extract_version = zipfile.ZIP_STORED, 10
+            archive.writestr(info, data, compresslevel=6)
+
+
+SMALL = 1 << 20  # files below it are read whole
+
+
 def source_assets(assets, first, legal_info, versions):
     """The assets no key signs: the first-install package and the archives of the sources."""
     assets.mkdir(parents=True)
     version = versions['release_version']
-    name = f'Y2Linux-{version}-first-install'
-    staging = assets.parent / name
-    shutil.copytree(first, staging)
-    # The images barely compress; -6 instead of -9 costs ~1 % size.
-    subprocess.run(['zip', '-q', '-r', '-6', assets / f'{name}.zip', name], cwd=staging.parent, check=True)
-    shutil.rmtree(staging)
     epoch = int(json.loads((PROJECT / 'buildroot/inputs.lock.json').read_text())['source_date_epoch'])
+    name = f'Y2Linux-{version}-first-install'
+    pack_zip(assets / f'{name}.zip', first, name, epoch)
     own = sorted(path.name for path in (legal_info / 'sources').iterdir()
                  if path.name.startswith(('y2-', 'reborn')))
     third = assets.parent / 'third-party.tar'

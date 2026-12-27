@@ -185,7 +185,7 @@ player before `publish`.
 python3 tools/production/release.py bump --version 1.0.0-beta.7.10 --sequence 6300  # identity in both repositories
 # review, run the checks, commit Y2Linux and Y2Reborn
 python3 tools/production/release.py sync-contract                  # only after platform/crates/y2p-contract changed; commit Y2Reborn
-python3 tools/production/release.py build --label 73 --stock "$STOCK"  # ≈2 min; needs `zip`
+python3 tools/production/release.py build --label 73 --stock "$STOCK"  # ≈2 min
 curl -fsSLO https://github.com/OWNER/Y2Linux/releases/latest/download/releases.json
 python3 tools/production/release.py sign --label 73 --key "$KEY" --key-id "$KEY_ID" --previous-index releases.json
 # write the report and docs, commit them (only docs/ and readme.md may change after the build)
