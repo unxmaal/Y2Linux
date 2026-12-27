@@ -8,6 +8,10 @@ export Y2_ARTIFACT_TEST_ROOT=/build Y2_PRODUCTION_TEST=1 PYTHONPATH=/project/tes
 # Export sanitised host UAPI from our already pinned kernel for native UI tests.
 make -C /src O=/build/host-headers ARCH=x86 headers > /build/test-headers.log 2>&1
 export C_INCLUDE_PATH=/build/host-headers/usr/include
+# Every group runs; the last lines name those that failed, by their first module.
+failed=
+python3() { command python3 "$@" || failed="$failed $3"; }
+trap 'rc=$?; for group in $failed; do echo "FAILED: the group of $group"; rc=1; done; exit $rc' EXIT
 python3 -m unittest tests.test_report_upload tests.test_report_fetch tests.test_first_owner tests.test_feature_qualification tests.test_release_composition tests.test_source_notice tests.test_release_privacy tests.test_release_tool tests.test_system_update_fallback tests.test_radio_firmware -v
 python3 -m unittest tests.test_hardware_ceiling -v
 python3 -m unittest tests.test_bluetooth_aac_abr tests.test_bluetooth_afh tests.test_stp_psm tests.test_bluetooth_catchup tests.test_bluetooth_filler tests.test_exfat_partial_block tests.test_wifi_listen_channels tests.test_similar_issues tests.test_bluetooth_sbc_abr tests.test_cpu_c3_uart tests.test_cpu_idle_harness tests.test_cpu_idle_completion tests.test_cpu_fix03 tests.test_cpu_fix02 tests.test_cpu_fix01 tests.test_cpu_final tests.test_cpu_dvfs tests.test_workload_qos tests.test_slow_idle tests.test_storage_recovery tests.test_hardware_final_contract -v
