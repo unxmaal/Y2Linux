@@ -94,11 +94,12 @@ COPY --from=proj kernel/platform /src/drivers/y2
 COPY --from=proj kernel/audio /src/sound/soc/mediatek/mt6582
 
 FROM kernel-source AS kernel
-ARG KERNEL_EPOCH BUILD_USER BUILD_HOST JOBS=6
+ARG KERNEL_EPOCH BUILD_USER BUILD_HOST JOBS=
 ENV SOURCE_DATE_EPOCH=$KERNEL_EPOCH KBUILD_BUILD_TIMESTAMP=@$KERNEL_EPOCH
 ENV KBUILD_BUILD_USER=$BUILD_USER KBUILD_BUILD_HOST=$BUILD_HOST KBUILD_BUILD_VERSION=1
 COPY --parents --from=proj kernel/config/production.config tools/build/check_config.py \
     kernel/platform kernel/usb kernel/diagnostic /project/
+COPY helpers/jobs.sh /usr/local/lib/
 WORKDIR /build
 # The object tree is removed in the same step: only the results and one generated header stay.
 RUN --network=none <<SH
@@ -106,7 +107,7 @@ set -eu
 config=/project/kernel/config/production.config
 make -C /src O=/build/kernel KCONFIG_ALLCONFIG=$config allnoconfig
 python3 /project/tools/build/check_config.py /build/kernel/.config $config
-nice make -C /src O=/build/kernel -j$JOBS Image zImage modules
+nice make -C /src O=/build/kernel -j$(sh /usr/local/lib/jobs.sh kernel) Image zImage modules
 mkdir /out /headers
 cd /build/kernel
 tar -cf - .config System.map vmlinux arch/arm/boot/Image arch/arm/boot/zImage \
@@ -242,9 +243,9 @@ RUN --network=none --mount=type=bind,from=rust-dist,target=/dist \
     python3 /usr/local/lib/rust.py unpack /in/rust-toolchain.lock.json /dist /toolchain
 
 # Our packages, in three branches side by side. Each leaves in $OUT/carry what the root needs of
-# its packages: stamps, file lists and own files. At most 6 jobs in all: 1, 2 and 3.
+# its packages: stamps, file lists and own files. They share the jobs (jobs.sh).
 FROM codecs AS branch
-COPY helpers/branch.sh helpers/carry.py helpers/rsync_guard.sh /usr/local/lib/
+COPY helpers/branch.sh helpers/carry.py helpers/jobs.sh helpers/rsync_guard.sh /usr/local/lib/
 COPY --chown=1000:1000 --parents --from=proj buildroot/external.desc buildroot/external.mk $PROJECT/
 
 FROM branch AS small
@@ -260,7 +261,8 @@ COPY --chown=1000:1000 --from=linux-source /src/include/uapi/linux/openat2.h \
     $PROJECT/.cache/sources/linux-6.18/include/uapi/linux/
 COPY --chown=1000:1000 --from=kernel /headers/unistd-eabi.h \
     $OUT/kernel/arch/arm/include/generated/uapi/asm/
-RUN --network=none sh /usr/local/lib/branch.sh small 1 y2-connectivity y2-font-noto-cjk \
+ARG JOBS=
+RUN --network=none sh /usr/local/lib/branch.sh small y2-connectivity y2-font-noto-cjk \
     y2-font-noto-emoji y2-font-noto-symbols y2-font-noto-symbols2 y2-gpu-check y2-mtp y2-update
 
 FROM branch AS platform
@@ -268,12 +270,12 @@ COPY --chown=1000:1000 --parents --from=proj buildroot/package/y2-platform platf
 COPY --chown=1000:1000 --from=br-config /platform/Config.in $PROJECT/buildroot/
 COPY --chown=1000:1000 --from=br-config /platform/y2_production_defconfig \
     $PROJECT/buildroot/configs/
-ARG PLATFORM_TREE
+ARG PLATFORM_TREE JOBS=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain/bin,target=/opt/rust/bin \
     --mount=type=bind,from=rust,source=/toolchain/lib,target=/opt/rust/lib <<SH
 set -eu
 export Y2_PLATFORM_CARGO=/opt/rust/bin/cargo Y2_PLATFORM_TREE=$PLATFORM_TREE
-sh /usr/local/lib/branch.sh platform 2 y2-platform
+sh /usr/local/lib/branch.sh platform y2-platform
 SH
 
 FROM branch AS reborn-build
@@ -282,12 +284,12 @@ COPY --chown=1000:1000 --parents --from=proj buildroot/package/reborn \
 COPY --chown=1000:1000 --from=br-config /reborn/Config.in $PROJECT/buildroot/
 COPY --chown=1000:1000 --from=br-config /reborn/y2_production_defconfig $PROJECT/buildroot/configs/
 COPY --chown=1000:1000 --from=reborn . $REBORN/
-ARG REBORN_COMMIT
+ARG REBORN_COMMIT JOBS=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain/bin,target=/opt/rust/bin \
     --mount=type=bind,from=rust,source=/toolchain/lib,target=/opt/rust/lib <<SH
 set -eu
 export REBORN_CARGO=/opt/rust/bin/cargo Y2_REBORN_COMMIT=$REBORN_COMMIT
-sh /usr/local/lib/branch.sh reborn 3 reborn
+sh /usr/local/lib/branch.sh reborn reborn
 SH
 
 # The root takes the branches' install results and builds none of our packages again.
@@ -299,16 +301,19 @@ COPY --chown=1000:1000 --from=reborn Cargo.toml $REBORN/
 COPY --chown=1000:1000 --from=small $OUT/carry/buildroot/ $OUT/buildroot/
 COPY --chown=1000:1000 --from=platform $OUT/carry/buildroot/ $OUT/buildroot/
 COPY --chown=1000:1000 --from=reborn-build $OUT/carry/buildroot/ $OUT/buildroot/
-COPY --chown=1000:1000 --parents --from=proj buildroot/board tools/production/codec_manifest.py \
+# Without the fragment busybox was built with: it is in the third-party stage, whose key it is part
+# of. A second copy has the commit's time, and Buildroot built busybox again when that was newer.
+COPY --chown=1000:1000 --parents --from=proj --exclude=**/busybox.fragment buildroot/board \
+    tools/production/codec_manifest.py \
     tools/production/codec-sources.json tools/production/service_guards.py \
     tools/production/verify-ffmpeg.py tools/production/release.json \
     initramfs/production/storage.sh platform/capabilities.json tools/update/trust.json \
     tools/update/channel.json kernel/config/production.config $PROJECT/
 COPY --chown=1000:1000 --from=linux-source /src/Makefile $PROJECT/.cache/sources/linux-6.18/
-COPY helpers/versions.py helpers/rsync_guard.sh /usr/local/lib/
+COPY helpers/versions.py helpers/jobs.sh helpers/rsync_guard.sh /usr/local/lib/
 COPY --chown=1000:1000 --from=programs /tmp/prog/ $OUT/
 COPY --chown=1000:1000 --from=observer /y2-observer $OUT/
-ARG GIT_COMMIT GIT_TIME GIT_DESCRIBE BUILD_ID REBORN_COMMIT PLATFORM_TREE
+ARG GIT_COMMIT GIT_TIME GIT_DESCRIBE BUILD_ID REBORN_COMMIT PLATFORM_TREE JOBS=
 RUN --network=none <<SH
 set -eu
 # The third-party step's list, printed there.
@@ -327,12 +332,16 @@ cp $OUT/buildroot/.config $OUT/config.full
 sh /usr/local/lib/rsync_guard.sh root $BRSRC/package/pkg-utils.mk
 log=$OUT/logs/rootfs.log
 # BR2_JLEVEL is given here, not in the defconfig: the .config keeps the commit's own value.
-br -j2 BR2_JLEVEL=3 all > $log 2>&1 || { tail -n 120 $log; exit 1; }
+br -j2 BR2_JLEVEL=$(sh /usr/local/lib/jobs.sh root) all > $log 2>&1 || { tail -n 120 $log; exit 1; }
 grep -h '>>> ' $log | sed 's/\x1b\[[0-9;]*m//g;s/\x1b(B//g' | awk '{print $2}' |
     sort -u > $OUT/logs/rootfs.built
 echo "rootfs: steps for:" $(cat $OUT/logs/rootfs.built)
-if grep -E '^(reborn|y2-)' $OUT/logs/rootfs.built; then
-    echo 'rootfs built one of our packages again'; exit 1
+# Every package is built below: the third-party ones by name, ours by theirs.
+[ -s $OUT/logs/third.built ]
+again=$(grep -xF -f $OUT/logs/third.built $OUT/logs/rootfs.built || :
+    grep -E '^(reborn|y2-)' $OUT/logs/rootfs.built || :)
+if [ -n "$again" ]; then
+    echo "rootfs built again:" $again; exit 1
 fi
 python3 $PROJECT/tools/production/verify-ffmpeg.py --buildroot-output $OUT/buildroot
 [ ! -e /tmp/git-unknown ] ||
@@ -435,6 +444,7 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rus
     --mount=type=tmpfs,target=/tmp,size=1g \
     --mount=type=tmpfs,target=$PROJECT/platform/target <<SH
 set -eu
+renice -n 10 -p $$ >/dev/null
 umask 022
 export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=6
 export Y2_ALL_TESTS=1
@@ -503,6 +513,7 @@ ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
     --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=$REBORN/target <<SH
 set -eu
+renice -n 10 -p $$ >/dev/null
 umask 022
 export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=6
 export PKG_CONFIG_PATH=/ffmpeg/lib/pkgconfig LD_LIBRARY_PATH=/ffmpeg/lib
