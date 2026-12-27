@@ -95,7 +95,7 @@ class ReleaseCase(unittest.TestCase):
             self.key.chmod(0o600)
             self.public = None
             half = mock.patch.object(package, 'public_half', lambda private: hashlib.sha256(
-                Path(private).read_bytes()).digest(), create=True)
+                package.secret_key(private).raw).digest())
             half.start()
             self.addCleanup(half.stop)
             sodium = mock.patch.object(package, 'sign', lambda raw, private: hashlib.sha512(

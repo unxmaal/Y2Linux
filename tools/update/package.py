@@ -71,12 +71,17 @@ def keygen(private):
 
 def secret_key(private):
     """The key in a buffer the caller wipes."""
-    fd = os.open(private, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, 'rb') as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size != 64:
-            raise ValueError('expected private mode-0600 libsodium Ed25519 key')
-        return ctypes.create_string_buffer(stream.read(64), 64)
+    try:
+        fd = os.open(private, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size != 64:
+                raise ValueError(f'{private}: not a libsodium Ed25519 key file of 64 bytes and mode 0600')
+            return ctypes.create_string_buffer(os.read(fd, 64), 64)
+        finally:
+            os.close(fd)
+    except OSError as error:
+        raise ValueError(f'{private}: the key cannot be read ({error.strerror})') from None
 
 
 def public_half(private):
@@ -85,7 +90,7 @@ def public_half(private):
     public, again = ctypes.create_string_buffer(32), ctypes.create_string_buffer(64)
     try:
         if sodium().crypto_sign_seed_keypair(public, again, secret) or again.raw != secret.raw:
-            raise ValueError('not a libsodium Ed25519 key: its two halves do not belong together')
+            raise ValueError(f'{private}: not a libsodium Ed25519 key, its two halves do not belong together')
         return public.raw
     finally:
         ctypes.memset(secret, 0, 64)
