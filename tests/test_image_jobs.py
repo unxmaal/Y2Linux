@@ -71,6 +71,12 @@ class Stages(unittest.TestCase):
         self.assertIn('jobs.sh root', text_of('rootfs'))
         self.assertIn('br() { nice make ', text_of('rootfs'))
 
+    def test_the_checks_are_niced_too(self):
+        for name in ('platform-test', 'reborn-test'):
+            text = text_of(name)
+            self.assertIn('\nset -eu\nrenice -n 10 -p $$ >/dev/null\n', text, name)
+            self.assertLess(text.index('renice'), text.index('cargo fmt'), name)
+
     def test_the_lower_number_reaches_every_stage_that_shares(self):
         for name in ('kernel', 'small', 'platform', 'reborn-build', 'rootfs'):
             declared = [rest for word, rest in stages()[name][1] if word == 'ARG']
@@ -86,6 +92,12 @@ class Option(unittest.TestCase):
         self.assertEqual(build.jobs(self.parsed()), {})
         # The default given by hand is the default: no other key.
         self.assertEqual(build.jobs(self.parsed('--jobs', '12')), {})
+
+    def test_the_help_says_what_another_number_costs(self):
+        said = ' '.join(build.parser().format_help().split())
+        self.assertIn('part of the stages\' keys: another one builds the kernel, our packages and '
+                      'the root once more', said)
+        self.assertIn('The checks always run 6', said)
 
     def test_a_lower_number_is_given_to_the_stages(self):
         self.assertEqual(build.jobs(self.parsed('--jobs', '6')), {'JOBS': '6'})
