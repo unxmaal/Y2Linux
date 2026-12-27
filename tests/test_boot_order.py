@@ -259,7 +259,7 @@ class BootOrder(unittest.TestCase):
         loop = init[init.index('# Allow asynchronous controller discovery'):init.index('[ -n "$datadev" ] ||\n')]
         self.assertTrue(loop.rstrip().endswith('done'))
         for look in (5, 40, 150):  # hundredths of a second
-            for there, least, most in (('', 38, 43), ('Y2DATA', 1, 7), ('Y2ROOT', 38, 43), ('Y2ROOT Y2DATA', 0, 4)):
+            for there, least, most in (('', 39, 47), ('Y2DATA', 1, 7), ('Y2ROOT', 39, 47), ('Y2ROOT Y2DATA', 0, 4)):
                 with self.subTest(look=look, there=there), tempfile.TemporaryDirectory() as p:
                     Path(p, 'uptime').write_text('7.90 1.00\n')
                     script = '''
@@ -273,6 +273,23 @@ echo "$rootdev $datadev"'''
                     took = float(Path(p, 'uptime').read_text().split()[0]) - 7.9
                     self.assertTrue(least <= took <= most, 'took %.1f s' % took)
                     self.assertEqual(Path(p, 'tty0').exists(), most > 40)
+
+    def test_a_chip_that_appears_late_is_still_found(self):
+        init = (ROOT / 'initramfs/production/init').read_text()
+        loop = init[init.index('# Allow asynchronous controller discovery'):init.index('[ -n "$datadev" ] ||\n')]
+        for look in (5, 150):
+            for appears in (2, 35, 39, 40):  # seconds after the search began; at 40 the last look finds it
+                with self.subTest(look=look, appears=appears), tempfile.TemporaryDirectory() as p:
+                    Path(p, 'uptime').write_text('7.00 1.00\n')
+                    script = '''
+tick() { read -r t _ <%s/uptime; t=$((${t%%.*} * 100 + 1${t#*.} - 100 + $1)); printf '%%d.%%02d 1.00\\n' $((t / 100)) $((t %% 100)) >%s/uptime; }
+sleep() { tick 5; }
+y2_find_partition() { [ "${t:-0}" -ge %d ] && there=1 || there=; tick %d; [ -z "$there" ] || echo /dev/$1; }
+''' % (p, p, 700 + appears * 100, look) + loop.replace('/proc/uptime', p + '/uptime').replace('/dev/tty0', p + '/tty0').replace(
+                        'y2_find_partition Y2', 'read -r t _ <%s/uptime; t=$((${t%%.*} * 100 + 1${t#*.} - 100)); y2_find_partition Y2' % p) + '''
+echo "$rootdev $datadev"'''
+                    result = subprocess.run(['sh', '-c', script], capture_output=True, text=True, timeout=50)
+                    self.assertEqual(result.stdout.split(), ['/dev/Y2ROOT', '/dev/Y2DATA'], result.stderr)
 
 
 if __name__ == '__main__':

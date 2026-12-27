@@ -168,7 +168,7 @@ y2_stage storage_discovery
 # after three seconds, so the update journal still routes to the recovery.
 # By the clock: one look starts dozens of programs, so counted tries took minutes.
 read -r up rest < /proc/uptime
-began=${up%.*} alone='' told=''
+began=${up%.*} alone='' told='' last=''
 while :; do
     rootdev=$(y2_find_partition Y2ROOT 79324c69-6e75-4801-8000-000000000101 166912 1679360)
     datadev=$(y2_find_partition Y2DATA 79324c69-6e75-4801-8000-000000000102 2104320 1638400)
@@ -179,7 +179,9 @@ while :; do
         alone=${alone:-$up}
         [ $((up-alone)) -lt 3 ] || break
     fi
-    [ $((up-began)) -lt 40 ] || break
+    # One whole look more after the time is up.
+    [ -z "$last" ] || break
+    [ $((up-began)) -lt 40 ] || last=1
     if [ -z "$told" ] && [ $((up-began)) -ge 10 ]; then
         told=1
         printf '\nY2Linux Storage06: locating internal root/data\nNo SD card required.\n' > /dev/tty0
