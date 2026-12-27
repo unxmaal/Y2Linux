@@ -552,11 +552,13 @@ rm -rf /var/tmp/reborn
 echo passed > /stamp/reborn-test
 SH
 
-# The finished root: FFmpeg's components, no MediaTek radio file, libfreeaptx by variant.
+# The finished root: FFmpeg's components, no MediaTek radio file, libfreeaptx by variant, no key in the
+# public one. Its stamp is the list of what is in the root.
 FROM base AS root-test
 COPY --parents --from=proj tools/production/verify-ffmpeg.py tools/connectivity/provision.py \
     docs/knowledge/evidence/m5-firmware-inventory.json /project/
-COPY helpers/check_root.py /usr/local/lib/
+COPY helpers/check_root.py helpers/key_files.py /usr/local/lib/
+COPY helpers/templates /usr/local/lib/templates
 # Not the whole Buildroot folder: BuildKit reads every file of a mount to know whether it changed.
 COPY --parents --from=rootfs $OUT/buildroot/./build/ffmpeg-*/config*.h /built/
 ARG VARIANT=private
@@ -565,8 +567,8 @@ RUN --network=none --mount=type=bind,from=rootfs,source=$OUT/buildroot/target,ta
     --mount=type=bind,from=rootfs,source=$OUT/buildroot/images/rootfs.tar,target=/rootfs.tar <<SH
 set -eu
 python3 /project/tools/production/verify-ffmpeg.py --buildroot-output /built
-python3 /usr/local/lib/check_root.py /rootfs.tar $VARIANT /project
-echo passed > /root-test
+python3 /usr/local/lib/check_root.py /rootfs.tar $VARIANT /project > /root-test
+echo passed >> /root-test
 SH
 
 # What packaging reads, and no more: package.py loads this into docker's image store. From the

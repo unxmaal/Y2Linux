@@ -14,7 +14,7 @@ with a fresh unpack of the locked archives (helpers/env.py says what is left out
 The owner's keys are variables, never files: Y2_LASTFM_API_KEY with Y2_LASTFM_SHARED_SECRET, and
 Y2_REPORT_UPLOAD_KEY. BuildKit is not given them: the root leaves it without keys, and the
 packaging container of --package reads them from stdin and renders them into it
-(helpers/keyroot.py).
+(helpers/keyroot.py). A public package has none: with one set it is refused.
 """
 import argparse
 import contextlib
@@ -251,6 +251,8 @@ def main(argv=None):
         if a.public and None in pages(a.linux, a.reborn).values():
             raise SystemExit('a public package names its source: origin of --linux and --reborn '
                              'must be on GitHub')
+        if a.public and keys:
+            raise SystemExit(f'{", ".join(keys)}: set, and a public package has no keys')
         key_files.say(key_files.render(keys))
     elif keys:
         print(f'{", ".join(keys)}: set, but without --package nothing gets them', flush=True)
