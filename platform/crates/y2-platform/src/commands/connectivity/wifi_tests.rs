@@ -722,6 +722,27 @@ impl Recovery {
 }
 
 #[test]
+fn during_bluetooth_music_every_minute_without_the_network_asks_again() {
+    let mut wifi = Recovery::blind();
+    let scanning = json!({"association": "SCANNING", "radio_present": true});
+    for (at, music, asks) in [
+        (100.0, true, true),
+        (200.0, true, true),
+        (300.0, false, true),
+        (400.0, false, false),
+    ] {
+        wifi.fixture.put_json(
+            "/run/y2/radiod-state.json",
+            &crate::commands::connectivity::radio_policy::radio_policy_tests::radiod_state(music),
+        );
+        assert!(wifi.observe(&scanning, at, true).is_none());
+        wifi.not_found(4);
+        let asked = wifi.observe(&scanning, at + 60.0, true).is_some();
+        assert_eq!(asked, asks, "{at}");
+    }
+}
+
+#[test]
 fn scans_that_never_see_the_saved_network_switch_wifi_off_and_on_once() {
     // F60 (report fa30bf96): after a wake the supplicant scanned for 45 s and never saw the saved
     // network; Wi-Fi off and on connected in 5 s.

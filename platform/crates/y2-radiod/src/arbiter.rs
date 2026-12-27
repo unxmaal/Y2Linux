@@ -22,6 +22,8 @@ pub enum Event {
 
 /// How long Wi-Fi waits at a wake for the headset that was connected before the sleep.
 const WAKE_HOLD: Duration = Duration::from_secs(12);
+/// How long the music must have ended before Wi-Fi comes back: longer than a gap between two songs.
+const QUIET_AFTER: Duration = Duration::from_secs(30);
 const CEILING: &str = "/run/y2/bt-codec-ceiling";
 const STATE: &str = "/run/y2/radiod-state.json";
 
@@ -40,8 +42,15 @@ struct Arbiter {
     sequence: u64,
     /// A Bluetooth stream played at the last look (Wi-Fi's power save follows it).
     streaming: bool,
+    /// Wi-Fi found no saved network during Bluetooth music and is off until the music has ended.
+    quiet: Option<Quiet>,
     /// The playing stream's encoder rate goes to the report rows.
     rate: rate::Watch,
+}
+
+/// Until when Wi-Fi stays off for the music; `None` while it plays.
+struct Quiet {
+    until: Option<Instant>,
 }
 
 /// `y2-radiod`: exit status 1 when another instance runs or the socket cannot be made.
@@ -76,6 +85,7 @@ pub fn serve(root: &Root) -> i32 {
         subscribers: Vec::new(),
         sequence: 0,
         streaming: false,
+        quiet: None,
         rate: rate::Watch::default(),
     };
     arbiter.start();
@@ -96,9 +106,9 @@ impl Arbiter {
 
     fn run(&mut self, events: Receiver<Event>) {
         loop {
-            // Nothing to wake for but events, and the end of a wake's Wi-Fi hold.
-            let received = match &self.hold {
-                Some((_, at)) => events.recv_timeout(at.saturating_duration_since(Instant::now())),
+            // Nothing to wake for but events, and the end of what holds Wi-Fi off.
+            let received = match self.next_wake() {
+                Some(at) => events.recv_timeout(at.saturating_duration_since(Instant::now())),
                 None => events.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match received {
@@ -107,7 +117,14 @@ impl Arbiter {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             self.release_hold(Instant::now());
+            self.release_quiet(Instant::now());
         }
+    }
+
+    fn next_wake(&self) -> Option<Instant> {
+        let hold = self.hold.as_ref().map(|(_, at)| *at);
+        let quiet = self.quiet.as_ref().and_then(|quiet| quiet.until);
+        hold.into_iter().chain(quiet).min()
     }
 
     fn event(&mut self, event: Event) {
@@ -165,7 +182,18 @@ impl Arbiter {
                 self.apply_wifi(on);
                 client.reply(Reply::done());
             }
+            // The platform's restart for a saved network it cannot find. The player's own is a Join.
+            Request::WifiRestart if self.streaming && client.uid != server::PLAYER => {
+                self.apply_wifi(false);
+                self.quiet = Some(Quiet { until: None });
+                self.wifi.held = true;
+                self.journal
+                    .event("wifi_quiet_for_music", serde_json::json!({}));
+                self.publish();
+                client.reply(Reply::done());
+            }
             Request::WifiRestart => {
+                self.quiet = None;
                 let gone = wifi::restart(&self.root);
                 self.journal
                     .event("wifi_restart", serde_json::json!({"gone": gone}));
@@ -233,6 +261,15 @@ impl Arbiter {
         }
     }
 
+    fn release_quiet(&mut self, now: Instant) {
+        let until = self.quiet.as_ref().and_then(|quiet| quiet.until);
+        if until.is_some_and(|until| now >= until) {
+            self.journal
+                .event("wifi_after_music", serde_json::json!({}));
+            self.apply_wifi(self.wifi.wanted);
+        }
+    }
+
     /// Wi-Fi's power save follows Bluetooth streaming at once (the service daemon's policy pass
     /// comes only every 30 s): the policy reads this daemon's state. Its own thread, never waited for.
     fn follow_streaming(&mut self) {
@@ -248,6 +285,9 @@ impl Arbiter {
             return;
         }
         self.streaming = streaming;
+        if let Some(quiet) = &mut self.quiet {
+            quiet.until = (!streaming).then(|| Instant::now() + QUIET_AFTER);
+        }
         if !self.wifi.on || !self.root.is_real() {
             return;
         }
@@ -268,6 +308,7 @@ impl Arbiter {
     }
 
     fn apply_wifi(&mut self, on: bool) {
+        self.quiet = None;
         wifi::set(&self.root, on);
         self.wifi.held = false;
         self.refresh_wifi();

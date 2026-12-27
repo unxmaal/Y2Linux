@@ -3,6 +3,7 @@
 use super::journal::{journal, round1};
 use super::monitor::{EventMonitor, CREDENTIAL_ERRORS};
 use super::wpa::{digits, int, rows, signed, wpa};
+use crate::commands::connectivity::radio_policy::bluetooth_streams;
 use crate::commands::network::{wlan_rfkill_soft, wlan_switched_off};
 use crate::commands::observation::snapshot::Wifi;
 use serde::Serialize;
@@ -22,7 +23,8 @@ use y2p_core::{command, json::Object, Root};
 /// found four others, a Join said not found); Wi-Fi off and on in Reborn connected in 5 s at
 /// -59 dBm. Once scans have missed every saved network RESTART_SCANS times over RESTART_AFTER_S,
 /// do what that switch does, ever more rarely (RESTART_GAPS_S) until a connect: the network may just
-/// not be there.
+/// not be there. During Bluetooth music the radio daemon only switches Wi-Fi off until the music has
+/// ended, so that needs no gap.
 pub struct WifiRecovery {
     root: Root,
     since: Option<f64>,
@@ -187,6 +189,7 @@ impl WifiRecovery {
     ) -> Option<&'static str> {
         let monitor = monitor?;
         let not_found = monitor.total("NETWORK-NOT-FOUND");
+        let music = bluetooth_streams(&self.root);
         let (since, before) = *self.unseen.get_or_insert((now, not_found));
         if !matches!(state, Some("SCANNING" | "DISCONNECTED" | "INACTIVE"))
             || credential
@@ -195,7 +198,7 @@ impl WifiRecovery {
             || not_found.saturating_sub(before) < Self::RESTART_SCANS
             || self
                 .restarted
-                .is_some_and(|(at, times)| now - at < Self::gap(times))
+                .is_some_and(|(at, times)| now - at < Self::gap(times) && !music)
         {
             return None;
         }
@@ -203,7 +206,9 @@ impl WifiRecovery {
         if look.saved.is_empty() || !look.seen().is_empty() {
             return None;
         }
-        self.restarted = Some((now, self.restarted.map_or(1, |(_, times)| times + 1)));
+        if !music {
+            self.restarted = Some((now, self.restarted.map_or(1, |(_, times)| times + 1)));
+        }
         self.unseen = None;
         let radio = restart_radio(&self.root);
         let restart = Restart {

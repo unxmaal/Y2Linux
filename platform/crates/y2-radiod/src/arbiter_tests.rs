@@ -186,8 +186,20 @@ fn a_wifi_restart_during_bluetooth_music_leaves_wifi_off_until_the_music_has_end
 #[test]
 fn wifi_held_for_the_music_obeys_the_owners_switch_and_sleep() {
     for (request, on) in [
-        (Request::WifiPower { on: true, persist: false }, true),
-        (Request::WifiPower { on: false, persist: false }, false),
+        (
+            Request::WifiPower {
+                on: true,
+                persist: false,
+            },
+            true,
+        ),
+        (
+            Request::WifiPower {
+                on: false,
+                persist: false,
+            },
+            false,
+        ),
         (Request::Quiesce { radio: Radio::Wifi }, false),
     ] {
         let (mut arbiter, _told, dir) = arbiter(&format!("owner-{on}-{}", request_name(&request)));
