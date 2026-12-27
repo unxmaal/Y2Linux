@@ -146,7 +146,10 @@ def tree(repo, commit, paths):
 
 
 def export(repo, commit, paths, dest, strip=''):
-    """The committed bytes of paths under dest; modes 644 or 755, every time the commit's."""
+    """The committed bytes of paths under dest; modes 644 or 755, every time in the commit's second.
+
+    BuildKit keeps the bytes it has of a file whose size and time are unchanged, and two commits can
+    have one second (a rebase makes them): so the part of the second is taken from the content."""
     entries = tree(repo, commit, paths)
     time = int(git(repo, 'show', '-s', '--format=%ct', commit))
     blobs = git(repo, 'cat-file', '--batch',
@@ -154,7 +157,7 @@ def export(repo, commit, paths, dest, strip=''):
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     folders, offset = {dest}, 0
-    for mode, _, name in entries:
+    for mode, blob, name in entries:
         start = blobs.index(b'\n', offset) + 1
         size = int(blobs[offset:start].split()[2])
         body, offset = blobs[start:start + size], start + size + 1
@@ -166,7 +169,8 @@ def export(repo, commit, paths, dest, strip=''):
         else:
             path.write_bytes(body)
             path.chmod(0o755 if mode == '100755' else 0o644)
-        os.utime(path, (time, time), follow_symlinks=False)
+        when = time * 10**9 + int(blob, 16) % 10**9
+        os.utime(path, ns=(when, when), follow_symlinks=False)
     for folder in folders:
         folder.chmod(0o755)
         os.utime(folder, (time, time))
