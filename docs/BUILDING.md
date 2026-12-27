@@ -112,6 +112,28 @@ library search paths of its own location; resume it in place or build afresh.
 The result is `out/y2-build/BOOTIMG.img` (kernel and rescue initramfs) and
 `out/y2-build/buildroot/images/` (root filesystem).
 
+### The build in containers (BuildKit)
+
+`tools/image/build.py` builds the same image from two commits with BuildKit, runs the checks and can
+package (`--help` lists the options). It needs a rootless docker under the context name `rootless`,
+and the folders `tools/build/prepare.py` fills. It makes four docker calls: the quality limits, before
+anything is compiled; the kernel; the short checks; then everything else, with the platform's and
+Reborn's checks beside it. The first check that fails ends the build and is named in its last line;
+then no output exists. An older output or package folder is refused and left as it is.
+
+It runs 12 jobs in all, the checks' counted, and never more than there are processors, except that
+each of the five steps side by side has at least one. `--jobs N` (5 to 12) lowers that. What a change
+of the shares, all in `tools/image`, builds or runs again:
+
+| Change | Again |
+| --- | --- |
+| `helpers/check_jobs.sh` (the checks' shares) | The platform's and Reborn's checks and their FFmpeg; nothing of the image |
+| `helpers/jobs.sh` (the build's shares) | Our packages, the root and what is made from it; not the kernel, not those two checks |
+| `--jobs N` | The kernel, our packages, the root and those two checks |
+| The kernel step's own count (`Dockerfile`) | The kernel and what uses it |
+
+None of them changes a byte of the image. The third-party packages are built again by none of them.
+
 ### Last.fm app key (optional)
 
 Last.fm needs an API account (last.fm/api/account/create). Give its key and shared secret, never in the source, to the
