@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Create an owner-personalized SPFT candidate from built files; no device access."""
-import argparse, json, os, shutil, subprocess, sys
+import argparse, json, os, shlex, shutil, subprocess, sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.production.layout import TARGETS, STOCK_SCATTER_SHA256, digest, require, make_scatter, make_public_scatter, scatter_rows, sparse_encode, sparse_identity, addressing_contract, make_readback_plan
@@ -12,6 +12,24 @@ REBORN=PROJECT.parent/'Y2Reborn'
 BUILDROOT_SOURCE=PROJECT/'.cache/sources' / ('buildroot-' + json.loads((PROJECT/'buildroot/inputs.lock.json').read_text())['version'])
 STOCK=Path('/home/luca/Dokumente/Code/Y2Player/y2_v3.2.0_FM-20260813')
 RESTORE={'boot.img':'5ef1bdf28481ee0bf5f3528c1ddd91cf3f4d2d5f39e4d0ea049a8137a30f6af6','system.img':'5a7a92f3a95374f31abe8b3ddbd68c5c2ce5677547db3d1cbc21653d24c76989','userdata.img':'552e325ecf2faffeb9351022147bbfda3b7cebe25df491b2d732e85c5c68f27c'}
+
+def data_image(build,seed,image,key):
+    """The empty data filesystem with the owner's key, made with the build's own tools."""
+    require(not seed.exists(),'fresh data seed required')
+    seed.mkdir();(seed/'.y2data-schema').write_text('1\n')
+    for directory in ('settings','apps','y2player','logs','cache','updates','ssh/authorized_keys.d','ssh/host-keys'):(seed/directory).mkdir(parents=True,exist_ok=True)
+    for directory in ('ssh','ssh/authorized_keys.d','ssh/host-keys'):(seed/directory).chmod(0o700)
+    (seed/'ssh/authorized_keys.d/authorized_keys').write_bytes(key);(seed/'ssh/authorized_keys.d/authorized_keys').chmod(0o600)
+    # fakeroot applies root ownership to the filesystem without host privilege.
+    fakeroot=build/'buildroot/host/bin/fakeroot';mkfs=build/'buildroot/host/sbin/mkfs.ext4'
+    with image.open('wb') as f:f.truncate(TARGETS['USRDATA']['size'])
+    script=build/'make-data.sh'
+    script.write_text('#!/bin/sh\nset -eu\nchown -R 0:0 '+shlex.quote(str(seed))+'\n'+shlex.join([str(mkfs),'-q','-F','-L','Y2DATA','-U',TARGETS['USRDATA']['uuid'],'-O','^64bit','-E','lazy_itable_init=0,lazy_journal_init=0,hash_seed='+TARGETS['USRDATA']['uuid'],'-d',str(seed),str(image)])+'\n')
+    # The build's epoch is the filesystem's time and the latest a file in it can have: the seed was
+    # made just now, and two packagings of one build are to give the same image.
+    epoch=json.loads((PROJECT/'buildroot/inputs.lock.json').read_text())['source_date_epoch']
+    env=dict(os.environ,SOURCE_DATE_EPOCH=str(epoch),FAKEROOTDONTTRYCHOWN='1')
+    subprocess.run([str(fakeroot),'--','sh',str(script)],env=env,check=True)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--build',type=Path,default=PROJECT/'out/y2linux-production-build-v1-r6');p.add_argument('--output',type=Path,default=PROJECT/'out/y2linux-production-v1-r6');p.add_argument('--public-key',type=Path,default=Path.home()/'.ssh/y2linux_ed25519.pub',help='existing owner public key; never generates an identity');p.add_argument('--stock',type=Path,default=STOCK,help='unpacked stock Innioasis Y2 FM firmware folder: boot.img, system.img, userdata.img, MT6582_Android_scatter.txt');p.add_argument('--data-template',type=Path,help='reuse a verified layout-1 data template unchanged');p.add_argument('--public',action='store_true',help='RELEASE-49 public package: no SSH key, no local paths, one scatter with RECOVERY');a=p.parse_args()
@@ -66,20 +84,7 @@ def main():
         subprocess.run(['cp','--sparse=always',str(template),str(out/'Y2DATA.img')],check=True)
         require(digest(out/'Y2DATA.img')==digest(template),'unchanged data template hash')
     else:
-        seed=a.build/('data-seed-'+out.name);require(not seed.exists(),'fresh data seed required')
-        seed.mkdir();(seed/'.y2data-schema').write_text('1\n')
-        for directory in ('settings','apps','y2player','logs','cache','updates','ssh/authorized_keys.d','ssh/host-keys'):(seed/directory).mkdir(parents=True,exist_ok=True)
-        for directory in ('ssh','ssh/authorized_keys.d','ssh/host-keys'):(seed/directory).chmod(0o700)
-        (seed/'ssh/authorized_keys.d/authorized_keys').write_bytes(key);(seed/'ssh/authorized_keys.d/authorized_keys').chmod(0o600)
-        # fakeroot applies root ownership to the filesystem without host privilege.
-        fakeroot=a.build/'buildroot/host/bin/fakeroot';mkfs=a.build/'buildroot/host/sbin/mkfs.ext4'
-        image=out/'Y2DATA.img'
-        with image.open('wb') as f:f.truncate(TARGETS['USRDATA']['size'])
-        import shlex
-        script=a.build/'make-data.sh'
-        script.write_text('#!/bin/sh\nset -eu\nchown -R 0:0 '+shlex.quote(str(seed))+'\n'+shlex.join([str(mkfs),'-q','-F','-L','Y2DATA','-U',TARGETS['USRDATA']['uuid'],'-O','^64bit','-E','lazy_itable_init=0,lazy_journal_init=0,hash_seed='+TARGETS['USRDATA']['uuid'],'-d',str(seed),str(image)])+'\n')
-        env=os.environ.copy();env['E2FSPROGS_FAKE_TIME']='1787518700';env['FAKEROOTDONTTRYCHOWN']='1'
-        subprocess.run([str(fakeroot),'--','sh',str(script)],env=env,check=True)
+        data_image(a.build,a.build/('data-seed-'+out.name),out/'Y2DATA.img',key)
     # The key in the finished filesystem must match the selected existing .pub,
     # including on first initialization. Never publish an unchecked template.
     validate_seed(out/'Y2DATA.img',key)
