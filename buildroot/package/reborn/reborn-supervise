@@ -50,7 +50,12 @@ lend() {
 stop_screen() {
     if [ -n "$screen" ]; then
         kill -TERM "$screen" 2>/dev/null || :
+        # Right after the start a TERM can be lost (fork, no exec yet): ask again, then end it.
+        (sleep 1; kill -TERM "$screen"; sleep 1; kill -KILL "$screen") 2>/dev/null &
+        again=$!
         wait "$screen" 2>/dev/null || :
+        kill -KILL "$again" 2>/dev/null || :
+        wait "$again" 2>/dev/null || :
         screen=
         # y2-recovery-ui leaves the light on.
         [ -z "$text_screen" ] || echo 4 >"$LIGHT" 2>/dev/null || :

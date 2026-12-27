@@ -418,6 +418,23 @@ class Supervise(unittest.TestCase):
         self.begin()
         self.wait(lambda: len(self.lines('reborn.log')) == 10)
 
+    def test_a_screen_that_misses_the_stop_does_not_hold_the_player_up(self):
+        """A TERM between fork and exec is lost in the shell's own handler: the first one is lost here."""
+        for name, trap in (('the first', 'trap "exit 0" TERM'), ('each', ':')):
+            with self.subTest(name):
+                self.stay()
+                (self.root / 'reborn.log').unlink(missing_ok=True)
+                self.tool('usr/libexec/y2-recovery-ui',
+                          "trap '%s' TERM\n: > %s\nwhile :; do sleep 0.02; done\n" % (trap, self.root / 'ui-up'))
+                self.begin()
+                self.wait((self.root / 'ui-up').exists)
+                card = self.root / 'sys/block/mmcblk1'
+                card.mkdir()
+                self.wait(lambda: len(self.lines('reborn.log')) == 10)
+                self.stop()
+                card.rmdir()
+                (self.root / 'ui-up').unlink()
+
     def test_a_stop_before_the_screen_starts_leaves_no_text(self):
         self.text_screen()
         self.stay()

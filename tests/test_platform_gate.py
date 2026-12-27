@@ -17,13 +17,17 @@ exit "$STATUS"
 '''
 PYTHON = '''#!/bin/sh
 case "$*" in
-    *unittest*) stage=goldens; [ "$STAGE" = goldens ] || echo OK ;;
+    *platform_recorded.py*) stage=goldens; echo "$*" >>"$CALLS.recorded"
+        [ "$STAGE" = goldens ] || printf 'OK\\n7 of 7 recorded cases compared\\n' ;;
+    *unittest*) stage=inventory; [ "$STAGE" = inventory ] || echo OK ;;
     *code-quality*) stage=quality ;; *record-compat*) stage=records ;; *reborn-contract*) stage=cases ;;
 esac
 [ "$stage" = "$STAGE" ] || exit 0
 printf '%b' "$SAYS"
 exit "$STATUS"
 '''
+# The power conversation needs a user namespace.
+UNSHARE = '#!/bin/sh\nexit "${NO_NAMESPACE:-0}"\n'
 
 
 class PlatformGate(unittest.TestCase):
@@ -35,7 +39,7 @@ class PlatformGate(unittest.TestCase):
         (self.root/'Y2Linux/platform').mkdir()
         (self.root/'Y2Reborn').mkdir()
         shutil.copy(ROOT/'tools/development/platform-gate.sh', self.gate)
-        for name, text in (('cargo', CARGO), ('python3', PYTHON)):
+        for name, text in (('cargo', CARGO), ('python3', PYTHON), ('unshare', UNSHARE)):
             path = self.root/'bin'/name
             path.parent.mkdir(exist_ok=True)
             path.write_text(text)
@@ -57,14 +61,15 @@ class PlatformGate(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout.splitlines()[-1:]), (0, ['GATE OK']), done.stdout + done.stderr)
 
     def test_a_stage_that_is_killed_or_fails_without_a_word(self):
-        for stage in ('fmt', 'clippy', 'check', 'test', 'build', 'quality', 'goldens', 'records', 'cases', 'contract'):
+        for stage in ('fmt', 'clippy', 'check', 'test', 'build', 'quality', 'goldens', 'inventory', 'records', 'cases', 'contract'):
             for status in (1, 137):
                 with self.subTest(stage=stage, status=status):
                     self.refused(stage, status)
 
     def test_a_last_line_that_looks_well_does_not_hide_the_status(self):
         self.refused('test', 101, 'test result: ok. 9 passed; 0 failed\\n')
-        self.refused('goldens', 1, 'OK\\n')
+        self.refused('goldens', 1, 'OK\\n7 of 7 recorded cases compared\\n')
+        self.refused('inventory', 1, 'OK\\n')
         self.refused('contract', 101, 'test result: ok. 1 passed; 0 failed\\n')
 
     def test_a_warning_is_refused_and_cargo_is_asked_for_no_colour(self):
@@ -72,15 +77,32 @@ class PlatformGate(unittest.TestCase):
         self.refused('check', 0, 'warning: unused variable\\n')
         self.assertEqual({line.split()[0] for line in (self.root/'calls').read_text().splitlines()}, {'never'})
 
-    def test_skipped_cases_are_named_and_refused_where_all_must_run(self):
-        skipped = 'test_x (a.B) ... skipped \'no user namespace\'\\nOK (skipped=1)\\n'
-        done = self.run_gate('goldens', 0, skipped)
-        self.assertEqual(done.returncode, 0, done.stdout)
-        self.assertIn('no user namespace', done.stdout)
-        self.refused('goldens', 0, skipped, Y2_ALL_TESTS='1')
+    def test_the_recorded_cases_are_counted_and_none_is_left_out(self):
+        for more in ({}, {'Y2_ALL_TESTS': '1'}):
+            done = self.run_gate(**more)
+            self.assertIn('7 of 7 recorded cases compared', done.stdout.splitlines())
+        self.assertEqual((self.root/'calls.recorded').read_text(), 'tests/platform_recorded.py\n' * 2)
+
+    def test_a_recorded_case_that_was_not_compared_is_named(self):
+        done = self.run_gate('goldens', 1, 'OK\\ngroup/lost: not compared\\n6 of 7 recorded cases compared\\n')
+        self.assertEqual((done.returncode, done.stdout.splitlines()[-1]), (1, 'GATE FAIL goldens (exit 1)'))
+        self.assertIn('group/lost: not compared', done.stdout)
+
+    def test_without_a_user_namespace_the_case_is_named_and_refused_where_all_must_run(self):
+        says = ("test_x (a.B) ... skipped 'no user namespace'\\nOK (skipped=1)\\n"
+                '6 of 7 recorded cases compared, left out by name: power/power-conversation\\n')
+        done = self.run_gate('goldens', 0, says, NO_NAMESPACE='1')
+        self.assertEqual((done.returncode, done.stdout.splitlines()[-1]), (0, 'GATE OK'), done.stdout)
+        self.assertIn("skipped 'no user namespace'", done.stdout)
+        self.assertIn('left out by name: power/power-conversation', done.stdout)
+        self.assertEqual((self.root/'calls.recorded').read_text(),
+                         'tests/platform_recorded.py --without power/power-conversation\n')
+        done = self.run_gate('goldens', 0, says, NO_NAMESPACE='1', Y2_ALL_TESTS='1')
+        self.assertEqual((done.returncode, done.stdout.splitlines()[-1]), (1, 'GATE FAIL goldens: skipped'))
 
     def test_no_cases_at_all_is_refused(self):
-        self.refused('goldens', 0, 'NO TESTS RAN\\n')
+        self.refused('goldens', 0, 'OK\\n')
+        self.refused('inventory', 0, 'NO TESTS RAN\\n')
 
     def test_without_y2reborn_beside_it(self):
         (self.root/'Y2Reborn').rmdir()

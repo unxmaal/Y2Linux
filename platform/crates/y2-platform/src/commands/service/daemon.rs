@@ -7,7 +7,8 @@
 //! health-ack` and `boot-stage application_ready`. Threads of their own answer the player's
 //! requests (requests.rs) and its Wi-Fi requests (wifi.rs); the loop does not know of them.
 //!
-//! Below a fixture root the loop does not wait and ends after `Y2_DAEMON_TICKS` passes, and the
+//! Below a fixture root the loop does not wait and ends after `Y2_DAEMON_TICKS` passes, on a clock
+//! that moves `PASS` a pass (what the passes record does not depend on the host's speed), and the
 //! children are recorded, never started (process.rs; tests/platform_cases/service.py
 //! `daemon_ticks`).
 // SPDX-License-Identifier: GPL-2.0-only
@@ -27,8 +28,12 @@ use crate::commands::{
 use crate::reply::At;
 use crate::reply::{atomic_json, private_directory, Failure, Outcome};
 use serde_json::{json, Map, Value};
-use std::{env, sync::atomic::Ordering};
-use y2p_core::{command, json::ObjectExt, py::is_true, root::read, Root};
+use std::{
+    env,
+    sync::{atomic::Ordering, Arc},
+    time::Duration,
+};
+use y2p_core::{clock::Manual, command, json::ObjectExt, py::is_true, root::read, Root};
 
 mod channels;
 mod coexistence;
@@ -66,6 +71,8 @@ const REPORT_LIMIT_S: f64 = 600.0;
 /// A blocked upload (battery, clock) is not retried every pass.
 const REPORT_SEND_GAP_S: f64 = 300.0;
 const PLATFORM: &str = "/usr/sbin/y2-platform";
+/// How far a fixture's clock moves with each pass.
+const PASS: Duration = Duration::from_millis(1);
 
 /// Same meaning as the kernel's backlight_is_blank(): Reborn blanks with bl_power=4
 /// (FB_BLANK_POWERDOWN) and leaves brightness unchanged.
@@ -255,6 +262,8 @@ impl Service {
             if ticks.is_none() {
                 let left = interval - (root.clock().monotonic() - before);
                 self.monitor.wait(left.max(0.05), Some(wake.fd()));
+            } else {
+                root.clock().sleep(PASS);
             }
             done += 1;
             if ticks.is_some_and(|n| done >= n) {
@@ -283,6 +292,16 @@ pub fn serve(root: &Root) -> Outcome {
         env::var("Y2_DAEMON_TICKS")
             .ok()
             .and_then(|t| t.parse().ok())
+    };
+    let root = &match ticks {
+        None => root.clone(),
+        // It starts at the kernel's time: a fixture's records are stamped with that.
+        Some(_) => {
+            let now = root.clock();
+            let clock = Manual::at(now.monotonic_ns(), now.boottime_ns());
+            root.clone()
+                .with_clock(Arc::new(clock.with_wall(now.wall_ns())))
+        }
     };
     let mut service = Service {
         root: root.clone(),
