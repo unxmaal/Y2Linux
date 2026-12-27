@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -248,6 +249,20 @@ class Root(unittest.TestCase):
                     tar.addfile(entry)
             return check_root.failures(path, variant, NAMES)
 
+    def root(self, contents):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / 'rootfs.tar'
+        with tarfile.open(path, 'w') as tar:
+            for name, text in contents.items():
+                entry = tarfile.TarInfo('./' + name)
+                entry.size = len(text)
+                tar.addfile(entry, io.BytesIO(text.encode()))
+            entry = tarfile.TarInfo('./' + LINK)
+            entry.type, entry.linkname = tarfile.SYMTYPE, '/data/firmware/mt6582'
+            tar.addfile(entry)
+        return path
+
     def test_each_variant_as_it_should_be(self):
         self.assertEqual(self.failures('public'), [])
         self.assertEqual(self.failures('private', [APTX]), [])
@@ -268,6 +283,48 @@ class Root(unittest.TestCase):
         self.assertIn('private', self.failures('private')[0])
         # Kconfig's or a plugin's name alone is not the library.
         self.assertTrue(self.failures('private', ['usr/share/freeaptx.txt']))
+
+    def test_a_key_file_in_the_public_variant_is_named_and_its_value_is_not(self):
+        for name in ('usr/share/reborn/lastfm-api.json', 'usr/share/y2linux/report-upload.json'):
+            # Whatever is in it: the file has no business there.
+            for text in ('', 'MADE-UP-VALUE'):
+                with self.subTest(name, text=text):
+                    self.assertEqual(check_root.failures(self.root({name: text}), 'public', NAMES),
+                                     [f'key file in the public variant: {name}'])
+
+    def test_a_key_under_another_name_is_found_by_its_form(self):
+        lastfm = '{"api_key": "%s", "shared_secret": "%s"}' % ('deadbeef' * 4, 'feedc0de' * 4)
+        report = '{\n  "upload_key":"MADE-UP-upload-key-0000000000000000"\n}'
+        for text in (lastfm, report, '\0binary\xff' + lastfm + '\0'):
+            found = check_root.failures(self.root({'etc/other.conf': text}), 'public', NAMES)
+            self.assertEqual(found, ['key in the public variant: etc/other.conf'])
+        for text in (lastfm.replace('d', 'x'), '{"upload_key": ""}', '{"api_key": "' + 'ab' * 16 + '"}'):
+            self.assertEqual(check_root.failures(self.root({'etc/other.conf': text}), 'public', NAMES), [])
+
+    def test_the_contents_are_a_list(self):
+        root = self.root({'etc/hostname': 'y2\n', 'bin/sh': 'x' * 70})
+        said = check_root.contents(root, 'public', NAMES)
+        for part in ('MediaTek', 'usr/share/reborn/lastfm-api.json', 'usr/share/y2linux/report-upload.json',
+                     'libfreeaptx'):
+            self.assertIn(part, said.split('\n\n')[0])
+        self.assertEqual(said.split('\n\n')[1].splitlines(), [
+            '- 0644         70 bin/sh', '- 0644          3 etc/hostname',
+            f'l 0644          0 {LINK} -> /data/firmware/mt6582'])
+
+    def test_a_refused_root_gives_no_list(self):
+        root = self.root({'usr/share/reborn/lastfm-api.json': 'MADE-UP-VALUE'})
+        done = subprocess.run([sys.executable, str(IMAGE / 'helpers/check_root.py'), str(root), 'public',
+                               str(IMAGE.parents[1])], capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (1, ''))
+        self.assertIn('usr/share/reborn/lastfm-api.json', done.stderr)
+        self.assertNotIn('MADE-UP', done.stderr)
+
+    def test_the_list_is_in_the_output(self):
+        text = text_of('root-test')
+        self.assertIn('check_root.py /rootfs.tar $VARIANT /project > /root-test\n', text)
+        self.assertIn('echo passed >> /root-test', text)
+        for name in ('helpers/check_root.py', 'helpers/key_files.py', 'helpers/templates'):
+            self.assertIn(name, text)
 
     def test_an_unknown_variant_is_refused(self):
         with self.assertRaises(ValueError):

@@ -3,17 +3,50 @@
 
 No MediaTek radio file (the names validate.py takes from tools/connectivity/provision.py, and the
 ones contexts.py refuses), only the link to the owner's copy on Y2DATA. The public variant holds
-nothing of libfreeaptx; the private one must hold it.
+nothing of libfreeaptx and no Last.fm or report-upload key; the private one must hold libfreeaptx.
+A root that passes is printed as a list: what was looked for, then every entry. A refusal names
+paths, never a value.
 """
 import fnmatch
 import json
 from pathlib import Path
+import re
+import stat
 import sys
 import tarfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import key_files  # noqa: E402
 
 # As contexts.REFUSED names the radio firmware.
 PATTERNS = ('WIFI_RAM_CODE*', 'WMT_SOC.cfg', 'mt6572_82_patch*', 'modem_*.img', 'mt6627_fm_*.bin')
 LINK = ('lib/firmware/mediatek/mt6582', '/data/firmware/mt6582')
+
+
+KEY_FILES = tuple(target for _, target, _, _ in key_files.FILES)
+
+
+def key_forms():
+    """For each key file, the patterns of its fields with values of the right form."""
+    forms = []
+    for _, target, names, _ in key_files.FILES:
+        template = key_files.TEMPLATES / (target.rsplit('/', 1)[-1] + '.in')
+        forms.append([re.compile(rf'"{re.escape(field)}"\s*:\s*"{names[value[2:-1]][0]}"'.encode())
+                      for field, value in json.loads(template.read_text()).items()])
+    return forms
+
+
+def keys(stream, members):
+    """Key files by their path, and anything else that holds what one of them would."""
+    forms, found = key_forms(), []
+    for name, member in sorted(members.items()):
+        if name in KEY_FILES:
+            found.append(f'key file in the public variant: {name}')
+        elif member.isreg():
+            data = stream.extractfile(member).read()
+            if any(all(field.search(data) for field in form) for form in forms):
+                found.append(f'key in the public variant: {name}')
+    return found
 
 
 def provisioned(project):
@@ -29,7 +62,7 @@ def failures(rootfs, variant, names):
         raise ValueError(f'unknown variant {variant!r}')
     with tarfile.open(rootfs) as stream:
         members = {m.name.removeprefix('./'): m for m in stream}
-    found = []
+        found = keys(stream, members) if variant == 'public' else []
     for name in sorted(members):
         base = name.rsplit('/', 1)[-1]
         if base in names or any(fnmatch.fnmatch(base, p) for p in PATTERNS):
@@ -46,12 +79,29 @@ def failures(rootfs, variant, names):
     return found
 
 
+def contents(rootfs, variant, names):
+    """The list of a root that failures() has nothing against."""
+    lines = [f'root ({variant})', f'no MediaTek radio file ({len(names)} names and {", ".join(PATTERNS)})']
+    if variant == 'public':
+        lines += [f'no Last.fm or report-upload key ({", ".join(KEY_FILES)}, or their form in any file)',
+                  'no libfreeaptx']
+    lines.append('')
+    with tarfile.open(rootfs) as stream:
+        for member in sorted(stream, key=lambda m: m.name.removeprefix('./')):
+            kind = ('l' if member.issym() else 'h' if member.islnk() else 'd' if member.isdir() else
+                    '-' if member.isreg() else 'c' if member.ischr() else 'b' if member.isblk() else 'p')
+            link = f' -> {member.linkname}' if member.linkname else ''
+            lines.append(f'{kind} {stat.S_IMODE(member.mode):04o} {member.size:10} '
+                         f'{member.name.removeprefix("./")}{link}')
+    return '\n'.join(lines) + '\n'
+
+
 def main(rootfs, variant, project):
     names = provisioned(Path(project))
     found = failures(rootfs, variant, names)
     if found:
         raise SystemExit('root rejected:\n- ' + '\n- '.join(found))
-    print(f'root ({variant}): none of {len(names)} radio files, libfreeaptx as it must be')
+    print(contents(rootfs, variant, names), end='')
 
 
 if __name__ == '__main__':
