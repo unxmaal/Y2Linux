@@ -201,6 +201,103 @@ class Sign(ReleaseCase):
             self.refused(['3.11'])
 
 
+class Trust(ReleaseCase):
+    """What the player's y2-update-core would refuse is not signed."""
+
+    def setUp(self):
+        super().setUp()
+        self.build()
+        self.release = self.out / 'release-7'
+        self.before = names(self.release)
+
+    def refused(self, *words):
+        with mock.patch.object(package, 'sign', side_effect=AssertionError('signed')), \
+                self.assertRaises(SystemExit) as stopped:
+            self.sign()
+        said = str(stopped.exception)
+        for word in (str(self.trust), *words):
+            self.assertIn(word, said)
+        for secret in (self.key.read_bytes().hex(), self.trusted['public_key_hex']):
+            self.assertNotIn(secret[:16], said)
+        self.assertEqual(names(self.release), self.before)  # nothing written
+
+    def test_an_unknown_id_is_refused(self):
+        self.write_trust({**self.trusted, 'id': 'another'})
+        self.refused(KEY_ID)
+
+    def test_another_key_under_a_known_id_is_refused(self):
+        self.write_trust({**self.trusted, 'public_key_hex': '7f' * 32})
+        self.refused(KEY_ID)
+
+    def test_a_file_that_is_no_trust_file_is_refused(self):
+        key = self.trusted
+        for text in ('no json', '[]', '{}', '{"schema": 1}', '{"schema": 1, "keys": {}}',
+                     json.dumps({'schema': 2, 'keys': [key]}), json.dumps({'schema': 1, 'keys': ['x']}),
+                     json.dumps({'schema': 1, 'keys': [key, *({**key, 'id': str(n)} for n in range(16))]}),
+                     json.dumps({'schema': 1, 'keys': [{'id': KEY_ID, 'status': 'active'}]}),
+                     json.dumps({'schema': 1, 'keys': [{**key, 'public_key_hex': 'zz' * 32}]}),
+                     json.dumps({'schema': 1, 'keys': [{**key, 'maximum_sequence': 'x'}]})):
+            with self.subTest(text[:60]):
+                self.trust.write_text(text)
+                self.refused()
+        self.trust.write_bytes(b'\xff\xfe')
+        self.refused()
+        self.trust.unlink()
+        self.refused()
+
+    def test_a_key_that_is_not_active_or_named_twice_is_refused(self):
+        for status in ('revoked', '', 'Active'):
+            self.write_trust({**self.trusted, 'status': status})
+            self.refused(KEY_ID)
+        self.write_trust(self.trusted, {**self.trusted, 'status': 'revoked'})
+        self.refused(KEY_ID)
+
+    def test_a_sequence_outside_the_keys_range_is_refused(self):
+        for limits in ({'minimum_sequence': 701}, {'maximum_sequence': 699}):
+            self.write_trust({**self.trusted, **limits})
+            self.refused(KEY_ID, '700')
+        self.write_trust({**self.trusted, 'minimum_sequence': 700, 'maximum_sequence': 700})
+        self.sign()
+
+    def test_a_development_key_passes_as_on_the_player(self):
+        # y2-update-core asks for the purpose only when a manifest wants a downgrade, which none here does.
+        self.write_trust({**self.trusted, 'purpose': 'development', 'allow_downgrade': True})
+        self.sign()
+
+    def test_the_checkouts_own_file_is_the_default(self):
+        own = self.project / 'tools/update/trust.json'
+        write(own, json.dumps({'schema': 1, 'keys': []}))
+        with self.alone(), self.assertRaises(SystemExit) as stopped:
+            self.run_main('sign', '--label', '7', '--key', self.key, '--key-id', KEY_ID, '--first-index')
+        self.assertIn(str(own), str(stopped.exception))
+
+    def withdraw(self):
+        self.run_main('withdraw', '--repo', 'somebody/Y2Linux', '--tag', 'baseline-7', '--reason', 'bad', '--yes',
+                      '--key', self.key, '--key-id', KEY_ID, '--trust', self.trust)
+
+    def test_withdraw_checks_the_key_before_its_first_connection(self):
+        for changed in ({'id': 'another'}, {'public_key_hex': '7f' * 32}, {'status': 'revoked'}):
+            self.write_trust({**self.trusted, **changed})
+            with self.subTest(changed), self.alone(), self.assertRaises(SystemExit) as stopped:
+                self.withdraw()
+            self.assertIn(KEY_ID, str(stopped.exception))
+            self.assertIn(str(self.trust), str(stopped.exception))
+
+    def test_withdraw_does_not_offer_what_the_key_may_not_sign(self):
+        self.write_trust({**self.trusted, 'minimum_sequence': 700})
+        manifests = {f'baseline-{n}': json.dumps({'release_version': str(n), 'sequence': n * 100}).encode()
+                     for n in (6, 7)}
+        index = {**INDEX, 'withdrawn': [], 'latest': package.index_entry('baseline-7', manifests['baseline-7'])}
+        with self.alone(), mock.patch.object(release, 'current_index', lambda _: index), \
+                mock.patch.object(release, 'github_releases', lambda _: [
+                    {'tag_name': tag, 'prerelease': False} for tag in manifests]), \
+                mock.patch.object(release, 'served', lambda url: manifests[url.split('/')[-2]]), \
+                mock.patch.object(release, 'gh', side_effect=AssertionError('gh')), \
+                mock.patch.object(package, 'sign', side_effect=AssertionError('signed')), \
+                self.assertRaisesRegex(SystemExit, '600'):
+            self.withdraw()
+
+
 class Publish(ReleaseCase):
     """publish sends what was signed; it signs nothing."""
 

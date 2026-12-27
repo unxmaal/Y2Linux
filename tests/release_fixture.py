@@ -94,10 +94,22 @@ class ReleaseCase(unittest.TestCase):
             write(self.key, os.urandom(64))
             self.key.chmod(0o600)
             self.public = None
+            half = mock.patch.object(package, 'public_half', lambda private: hashlib.sha256(
+                Path(private).read_bytes()).digest(), create=True)
+            half.start()
+            self.addCleanup(half.stop)
             sodium = mock.patch.object(package, 'sign', lambda raw, private: hashlib.sha512(
                 Path(private).read_bytes() + raw).digest())
         sodium.start()
         self.addCleanup(sodium.stop)
+        self.trust = self.root / 'trust.json'
+        self.trusted = {'id': KEY_ID, 'purpose': 'release', 'status': 'active', 'minimum_sequence': 1,
+                        'maximum_sequence': 2147483647, 'allow_downgrade': False,
+                        'public_key_hex': (self.public or hashlib.sha256(self.key.read_bytes()).digest()).hex()}
+        self.write_trust(self.trusted)
+
+    def write_trust(self, *keys, **more):
+        self.trust.write_text(json.dumps({'schema': 1, 'keys': list(keys), **more}))
 
     def new_key(self, library):
         import ctypes
@@ -174,4 +186,5 @@ class ReleaseCase(unittest.TestCase):
 
     def sign(self, *more, label='7', index=('--first-index',)):
         with self.alone():
-            return self.run_main('sign', '--label', label, '--key', self.key, '--key-id', KEY_ID, *index, *more)
+            return self.run_main('sign', '--label', label, '--key', self.key, '--key-id', KEY_ID,
+                                 '--trust', self.trust, *index, *more)
