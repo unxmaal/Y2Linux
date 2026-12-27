@@ -99,7 +99,6 @@ ENV SOURCE_DATE_EPOCH=$KERNEL_EPOCH KBUILD_BUILD_TIMESTAMP=@$KERNEL_EPOCH
 ENV KBUILD_BUILD_USER=$BUILD_USER KBUILD_BUILD_HOST=$BUILD_HOST KBUILD_BUILD_VERSION=1
 COPY --parents --from=proj kernel/config/production.config tools/build/check_config.py \
     kernel/platform kernel/usb kernel/diagnostic /project/
-COPY helpers/jobs.sh /usr/local/lib/
 WORKDIR /build
 # The object tree is removed in the same step: only the results and one generated header stay.
 RUN --network=none <<SH
@@ -107,7 +106,10 @@ set -eu
 config=/project/kernel/config/production.config
 make -C /src O=/build/kernel KCONFIG_ALLCONFIG=$config allnoconfig
 python3 /project/tools/build/check_config.py /build/kernel/.config $config
-nice make -C /src O=/build/kernel -j$(sh /usr/local/lib/jobs.sh kernel) Image zImage modules
+# It runs alone. Counted here: in the file of the shares another one would compile the kernel again.
+jobs=$(nproc)
+[ $jobs -le ${JOBS:-12} ] || jobs=${JOBS:-12}
+nice make -C /src O=/build/kernel -j$jobs Image zImage modules
 mkdir /out /headers
 cd /build/kernel
 tar -cf - .config System.map vmlinux arch/arm/boot/Image arch/arm/boot/zImage \
@@ -376,7 +378,7 @@ RUN --network=none \
     sh /usr/local/lib/images.sh $VARIANT
 
 # The tests. Each leaves a stamp that output and package copy, so neither exists without them. The
-# platform's and Reborn's run beside the build (jobs.sh); the first that fails ends all of it;
+# platform's and Reborn's run beside the build (check_jobs.sh); the first that fails ends all of it;
 # what they compile is in a tmpfs and in no layer. TEST_RUN is part of each one's key: empty as a
 # rule, so that unchanged inputs run nothing; build.py --fresh-tests gives it a new value.
 FROM base AS test-base
@@ -451,7 +453,7 @@ COPY --chown=1000:1000 --parents --from=proj platform tests/platform_golden.py \
     docs/knowledge/evidence/m5-firmware-inventory.json $PROJECT/
 COPY --chown=1000:1000 --parents --from=reborn docs/ui/previews/v3/boot-layout.json \
     crates/reborn-platform/src/power.rs $REBORN/
-COPY helpers/cargo_test.sh helpers/jobs.sh /usr/local/lib/
+COPY helpers/cargo_test.sh helpers/check_jobs.sh /usr/local/lib/
 ARG JOBS= ALONE=
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
@@ -460,7 +462,7 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rus
 set -eu
 renice -n 10 -p $$ >/dev/null
 umask 022
-jobs=$(sh /usr/local/lib/jobs.sh platform-test)
+jobs=$(sh /usr/local/lib/check_jobs.sh platform-test)
 export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=$jobs
 export Y2_ALL_TESTS=1
 user() { HOME=/home/builder setpriv --reuid=1000 --regid=1000 --clear-groups "$@"; }
@@ -495,7 +497,7 @@ SH
 # FFmpeg for this machine, which Reborn's tests link: the version and archive of the image's.
 FROM test-base AS ffmpeg-host
 COPY --parents --from=proj tools/production/ffmpeg9.py /in/
-COPY helpers/jobs.sh /usr/local/lib/
+COPY helpers/check_jobs.sh /usr/local/lib/
 ARG JOBS= ALONE=
 RUN --network=none --mount=type=bind,from=dl,source=ffmpeg,target=/dl \
     --mount=type=tmpfs,target=/build <<SH
@@ -510,7 +512,7 @@ cd /build
     { tail -n 40 /build/configure.log; exit 1; }
 # Left out without a word when zlib's headers are missing; covers and skins need it.
 grep -q 'CONFIG_PNG_DECODER 1' config_components.h || { echo 'FFmpeg without PNG'; exit 1; }
-nice make -j$(sh /usr/local/lib/jobs.sh reborn-test) >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
+nice make -j$(sh /usr/local/lib/check_jobs.sh reborn-test) >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
 make install >/dev/null
 rm -rf /ffmpeg/share
 SH
@@ -524,7 +526,7 @@ COPY --chown=1000:1000 --from=reborn . $REBORN/
 # The image's fallback fonts, checked against their packages' hashes.
 COPY --parents --from=dl y2-font-noto-* /fonts/
 COPY --parents --from=proj tools/development/test-fonts.py buildroot/package/y2-font-* $PROJECT/
-COPY helpers/cargo_test.sh helpers/jobs.sh /usr/local/lib/
+COPY helpers/cargo_test.sh helpers/check_jobs.sh /usr/local/lib/
 USER builder
 ARG JOBS= ALONE=
 ARG TEST_RUN=
@@ -533,7 +535,7 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rus
 set -eu
 renice -n 10 -p $$ >/dev/null
 umask 022
-jobs=$(sh /usr/local/lib/jobs.sh reborn-test)
+jobs=$(sh /usr/local/lib/check_jobs.sh reborn-test)
 export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=$jobs
 export PKG_CONFIG_PATH=/ffmpeg/lib/pkgconfig LD_LIBRARY_PATH=/ffmpeg/lib
 # On the layer's disk, as on a host: one test reads a folder in the order ext4 gives.

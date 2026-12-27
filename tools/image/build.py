@@ -4,7 +4,7 @@
 The quality limits are checked first and alone, before anything is compiled. Then the kernel is
 built, alone too, then the short checks, then everything else with the platform's and Reborn's
 checks beside it. No more than 12 jobs run, the checks' counted, and no more than there are
-processors (helpers/jobs.sh); --jobs lowers that. The first check that fails ends the build, which
+processors (helpers/jobs.sh, check_jobs.sh); --jobs lowers that. The first check that fails ends the build, which
 names it last: no output exists without every check's stamp. --fresh-tests makes the checks run
 again although nothing changed, as a release does.
 Everything the build is given comes from the commits (contexts.py) or from host folders. The
@@ -39,7 +39,7 @@ from tools.production import source_notice  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
-JOBS = 12  # as helpers/jobs.sh
+JOBS = 12  # as helpers/jobs.sh, helpers/check_jobs.sh and the kernel's step
 FEWEST = 5  # steps side by side: two checks, three branches
 # What is built, in this order, unless --target names one stage. output needs every check's stamp.
 TARGETS = ('quality-test', 'kernel-out', 'early', 'output')
@@ -142,6 +142,14 @@ def command(folder, target, args, named, out, tag=None, docker='rootless'):
     return line
 
 
+def job_number(value):
+    """The number of --jobs."""
+    if value.isascii() and value.isdigit() and FEWEST <= int(value) <= JOBS:
+        return int(value)
+    raise argparse.ArgumentTypeError(f'{value} is not a number from {FEWEST} to {JOBS}: five steps run '
+                                     'side by side, each with one job at least')
+
+
 def jobs(a):
     """The build argument of --jobs. None for the default: the number is part of the stages' keys,
     so another one builds the kernel, our packages and the root again (the same bytes) and runs
@@ -159,11 +167,12 @@ def free(path):
 
 def pass_on(stream, failed):
     """Write each line of stream to our stderr; the steps that failed are added to failed."""
-    for line in stream:
-        sys.stderr.write(line.decode(errors='replace'))
-        sys.stderr.flush()
-        if found := FAILED.match(line):
-            failed.append(found[1].decode(errors='replace'))
+    with stream:
+        for line in stream:
+            sys.stderr.write(line.decode(errors='replace'))
+            sys.stderr.flush()
+            if found := FAILED.match(line):
+                failed.append(found[1].decode(errors='replace'))
 
 
 def watch(line, disk, floor, data=None, named=False):
@@ -267,7 +276,7 @@ def parser():
                    'nothing is written to --out')
     p.add_argument('--fresh-tests', action='store_true', help='run every check again although '
                    'nothing changed (TEST_RUN is part of their keys)')
-    p.add_argument('--jobs', type=int, choices=range(FEWEST, JOBS + 1), default=JOBS, metavar='N',
+    p.add_argument('--jobs', type=job_number, default=JOBS, metavar='N',
                    help=f"no more than N jobs in all, the checks' counted ({FEWEST} to {JOBS}, default "
                    f"{JOBS}), and never more than processors. N is part of the stages' keys: another "
                    'one builds the kernel, our packages and the root once more and runs the checks '
