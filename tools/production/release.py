@@ -474,12 +474,15 @@ def check_sums(folder):
 
 
 def check_key(args):
-    """The trust file's entry for --key-id, if --key is that key: what players would accept."""
+    """The trust file's entry for --key-id, if --key is that key: what players would accept,
+    and only a key for releases, as a development key is one that may allow a downgrade."""
     package = package_tools()
     try:
         entry = package.trusted_key(args.trust, args.key_id)
     except ValueError as error:
         raise SystemExit(str(error)) from None
+    if entry.get('purpose') != 'release':
+        raise SystemExit(f'{args.trust}: the key {args.key_id} is not for releases (its purpose is not "release")')
     if package.public_half(args.key).hex() != entry['public_key_hex']:
         raise SystemExit(f'{args.trust}: the key given is not the one listed as {args.key_id}')
     return entry
