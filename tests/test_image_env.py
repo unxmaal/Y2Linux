@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tarfile
 import tempfile
@@ -135,8 +136,23 @@ class Stages(unittest.TestCase):
         self.assertEqual(runs[0].count('apk add --no-network'), 2)
         self.assertLess(runs[0].index('/packages/base/'), runs[0].index('/packages/extra/'))
 
+    def test_what_differs_from_one_preparation_to_the_next_is_in_no_key(self):
+        """prepare.py's log holds the time and its folders the umask. A stage's key is what it copies,
+        so the first copy drops them and the second is taken by its content."""
+        copy = [rest.split() for word, rest in stages()['env-copy'][1] if word == 'COPY']
+        self.assertEqual(copy, [['--from=env', '--chmod=go-w',
+                                 *(f'--exclude={name}' for name in env.IGNORED), '/', '/']])
+        self.assertEqual(stages()['locked-env'][0], 'scratch')
+        self.assertEqual([rest for word, rest in stages()['locked-env'][1] if word == 'COPY'],
+                         ['--from=env-copy / /'])
+
+    def test_only_the_comparison_and_the_first_copy_see_the_folder(self):
+        whole = {name for name, (_, words) in stages().items() for word, rest in words
+                 if '--from=env ' in rest or re.search(r'from=env,(?!source=)', rest)}
+        self.assertEqual(whole, {'env-copy', 'env-check'})
+
     def test_the_env_context_the_build_uses_is_the_one_compared(self):
-        self.assertIn('--from=env / /', text_of('locked-env'))
+        self.assertIn('--from=env ', text_of('env-copy'))
         check = text_of('env-check')
         self.assertIn('from=env,target=/env', check)
         self.assertIn('from=env-base,target=/fresh', check)

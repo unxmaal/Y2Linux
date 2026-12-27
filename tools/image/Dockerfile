@@ -2,7 +2,7 @@
 # check=error=true
 # The Y2 system image from committed sources. tools/image/build.py makes the contexts and passes
 # every argument; nothing here asks git, and only the apt step has a network.
-#   locked-env -> linux-source -> kernel-source -> kernel
+#   env-copy -> locked-env -> linux-source -> kernel-patched -> kernel-base -> kernel
 #   env-unpack -> env-base -> env-check (compares the env folder) -> output
 #   locked-env -> observer -> observer-test -> output
 #   base -> rust (mounted into platform and reborn-build)
@@ -44,8 +44,14 @@ ENV Y2_ARTIFACT_DIR=$OUT LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1 CARGO_BUILD_J
 RUN --network=none install -d -o builder -g builder "$WORK"
 
 # The locked Alpine userspace of tools/build: the kernel and y2-observer are made in it, as today.
+# Two copies: the first leaves out what one preparation writes otherwise than the next (apk's log with
+# the time, the marker, the folders' umask; env.py ignores the same). The second is known by its content,
+# so a userspace prepared anew does not build the kernel anew.
+FROM scratch AS env-copy
+COPY --from=env --chmod=go-w --exclude=.y2-build-lock --exclude=var/log/apk.log / /
+
 FROM scratch AS locked-env
-COPY --from=env / /
+COPY --from=env-copy / /
 ENV PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 # The same userspace made again from the locked archives, as tools/build/prepare.py makes it.
@@ -87,27 +93,58 @@ mkdir -p /src
 tar -xf /tmp/linux.tar.xz -C /src --strip-components=1
 SH
 
-FROM linux-source AS kernel-source
+FROM linux-source AS kernel-patched
 COPY --parents --from=proj kernel/patches /tmp/project/
 COPY helpers/apply.py /tmp/apply.py
 RUN --network=none python3 /tmp/apply.py /src /tmp/project/kernel/patches
+
+# The whole source, for the device trees.
+FROM kernel-patched AS kernel-source
 COPY --from=proj kernel/platform /src/drivers/y2
 COPY --from=proj kernel/audio /src/sound/soc/mediatek/mt6582
 
-FROM kernel-source AS kernel
+# The kernel's lower layer: every object that is not ours, so that a change of a driver compiles only
+# ours. Our folders are empty here but for the headers the patched kernel includes, all named: they are
+# in this stage's key, and one that is not named does not compile. kernel_base.py checks the result.
+FROM kernel-patched AS kernel-base
 ARG KERNEL_EPOCH BUILD_USER BUILD_HOST JOBS=
 ENV SOURCE_DATE_EPOCH=$KERNEL_EPOCH KBUILD_BUILD_TIMESTAMP=@$KERNEL_EPOCH
 ENV KBUILD_BUILD_USER=$BUILD_USER KBUILD_BUILD_HOST=$BUILD_HOST KBUILD_BUILD_VERSION=1
+COPY --from=proj kernel/platform/spm.h /src/drivers/y2/
 COPY --parents --from=proj kernel/config/production.config tools/build/check_config.py \
-    kernel/platform kernel/usb kernel/diagnostic /project/
+    kernel/platform/boot.h kernel/platform/clocks.h \
+    kernel/platform/cpu-dvfs.h kernel/platform/local-timer.h \
+    kernel/platform/msdc-rpm-policy.h kernel/platform/pm-journal.h \
+    kernel/platform/pm-replay-trace.h kernel/platform/storage-layout.h \
+    kernel/platform/storage-modes.h kernel/platform/storage-policy.h \
+    kernel/platform/storage-tuning.h kernel/platform/usb-pm.h \
+    /project/
+COPY helpers/kernel_base.py /tmp/
 WORKDIR /build
-# The object tree is removed in the same step: only the results and one generated header stay.
 RUN --network=none <<SH
 set -eu
 config=/project/kernel/config/production.config
+mkdir -p /src/sound/soc/mediatek/mt6582
+: > /src/drivers/y2/Makefile
+: > /src/sound/soc/mediatek/mt6582/Makefile
 make -C /src O=/build/kernel KCONFIG_ALLCONFIG=$config allnoconfig
 python3 /project/tools/build/check_config.py /build/kernel/.config $config
 # It runs alone. Counted here: in the file of the shares another one would compile the kernel again.
+jobs=$(nproc)
+[ $jobs -le ${JOBS:-12} ] || jobs=${JOBS:-12}
+# Every object, built in or of a module; nothing is linked, as that needs ours.
+nice make -C /src O=/build/kernel -j$jobs KBUILD_MODULES=y .
+python3 /tmp/kernel_base.py /build/kernel /src/drivers/y2/spm.h /project/kernel/platform/*.h
+SH
+
+FROM kernel-base AS kernel
+ARG JOBS=
+COPY --from=proj kernel/platform /src/drivers/y2
+COPY --from=proj kernel/audio /src/sound/soc/mediatek/mt6582
+COPY --parents --from=proj kernel/platform kernel/usb kernel/diagnostic /project/
+# The object tree is removed in the same step: only the results and one generated header stay.
+RUN --network=none <<SH
+set -eu
 jobs=$(nproc)
 [ $jobs -le ${JOBS:-12} ] || jobs=${JOBS:-12}
 nice make -C /src O=/build/kernel -j$jobs Image zImage modules
@@ -192,7 +229,7 @@ SH
 # The codec set. Third-party is the same for both; the public one is taken apart here.
 FROM third-party AS codecs
 COPY --chown=1000:1000 --from=br-config /codecs/y2_production_defconfig $PROJECT/buildroot/configs/
-COPY helpers/codecs.sh /usr/local/lib/
+COPY helpers/codecs.sh helpers/rsync_guard.sh helpers/carry.py /usr/local/lib/
 ARG VARIANT=private
 RUN --network=none sh /usr/local/lib/codecs.sh $VARIANT
 

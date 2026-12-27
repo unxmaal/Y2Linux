@@ -245,6 +245,58 @@ class PublicCodecs(unittest.TestCase):
                 self.assertEqual(done.returncode != 0, fails, done.stdout)
 
 
+    MAKE = """#!/bin/sh
+echo "$*" >> $T/calls
+case "$*" in *' bluez-alsa printvars '*)
+    cp $T/br/package/pkg-utils.mk $T/seen
+    d=$T/out/buildroot/build/bluez-alsa-4; p=$T/out/buildroot/per-package/bluez-alsa
+    mkdir -p $d $p/target/usr/bin $p/target/usr/lib $p/host
+    echo licence > $d/COPYING; : > $d/.stamp_installed
+    echo bluez-alsa,./usr/bin/bluealsa > $d/.files-list.txt
+    echo own > $p/target/usr/bin/bluealsa; echo glib > $p/target/usr/lib/libglib.so
+    echo "BLUEZ_ALSA_DIR=$d" ;;
+esac
+"""
+
+    def public(self, top, line=LINKED):
+        for name in ('br/package', 'bin', 'lib', 'out/logs', 'out/buildroot/build',
+                     'out/buildroot/per-package/libglib2/target/usr/lib'):
+            (top / name).mkdir(parents=True)
+        (top / 'out/buildroot/.config').write_text('')
+        (top / 'out/buildroot/per-package/libglib2/target/usr/lib/libglib.so').write_text('glib\n')
+        (top / 'br/package/pkg-utils.mk').write_text(f'a\n{line}\n{FINAL}\n')
+        (top / 'bin/make').write_text(self.MAKE)
+        (top / 'bin/make').chmod(0o755)
+        for name in ('rsync_guard.sh', 'carry.py'):
+            shutil.copy(IMAGE / 'helpers' / name, top / 'lib')
+        script = (IMAGE / 'helpers/codecs.sh').read_text().replace('/usr/local/lib/', f'{top}/lib/')
+        return subprocess.run(['sh', '-c', script, 'codecs.sh', 'public'], capture_output=True, text=True,
+                              env={'PATH': f'{top}/bin:/usr/bin:/bin', 'T': str(top), 'OUT': f'{top}/out',
+                                   'BRSRC': f'{top}/br', 'PROJECT': str(top)})
+
+    @unittest.skipUnless(shutil.which('sh'), 'needs sh')
+    def test_the_layer_gets_only_bluez_alsas_own_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            top = Path(folder)
+            done = self.public(top)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn(f'{TAB * 3}rsync -a \\\n', (top / 'seen').read_text())
+            self.assertEqual((top / 'br/package/pkg-utils.mk').read_text(), f'a\n{LINKED}\n{FINAL}\n')
+            package = top / 'out/buildroot/per-package/bluez-alsa'
+            self.assertEqual([str(p.relative_to(package)) for p in package.rglob('*') if p.is_file()],
+                             ['target/usr/bin/bluealsa'])
+            self.assertTrue((package / 'host').is_dir())
+            self.assertTrue((top / 'out/buildroot/build/bluez-alsa-4/COPYING').is_file())
+            self.assertEqual(sorted(p.name for p in (top / 'out').iterdir()), ['buildroot', 'logs'])
+
+    @unittest.skipUnless(shutil.which('sh'), 'needs sh')
+    def test_another_line_of_buildroot_fails_the_public_codecs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = self.public(Path(folder), LINKED.replace('rsync -a', 'rsync -aX'))
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn('not the expected one', done.stderr)
+
+
 class Variant(unittest.TestCase):
     """The public codec set: the defconfigs cfg.py writes."""
 
