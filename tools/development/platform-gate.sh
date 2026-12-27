@@ -8,7 +8,8 @@
 #   tools/development/platform-gate.sh <baseline dir>          # gate a change byte for byte (critical code)
 #   tools/development/platform-gate.sh --baseline <new dir>    # record the byte baseline from the current tree
 #
-# The default (PLATFORM-RUST-IDIOMATIC-PLAN.md §2): the golden suite (parsed JSON; text exactly), the /data
+# The default (PLATFORM-RUST-IDIOMATIC-PLAN.md §2): the golden suite (parsed JSON; text exactly; it
+# says how many recorded cases were compared and fails when one was not), the /data
 # record compatibility check against the last release (tools/development/record-compat.py) and Reborn's
 # contract test (tools/development/reborn-contract.py, then `cargo test` in ../Y2Reborn) replace the byte
 # comparison. A deliberate output change re-records its goldens (Y2_RECORD_GOLDENS=1) and is reviewed with
@@ -52,10 +53,13 @@ stage() {
 no_warning() { ! printf '%s\n' "$log" | grep -qE '^(warning|error)' || fail "$1"; }
 armv7() { PKG_CONFIG_ALLOW_CROSS=1 cargo check --offline --locked -q --target armv7-unknown-linux-gnueabihf; }
 goldens() {
-    Y2_PLATFORM_RUST="$project/platform/target/debug/y2-platform" PYTHONPATH=.:tests python3 -m unittest -v \
-        tests.test_platform_differential tests.test_platform_argparse tests.test_platform_devices \
-        tests.test_platform_reports tests.test_platform_observation tests.test_platform_suspend tests.test_platform_power_rpc \
-        tests.test_runner_inventory tests.test_platform_gate
+    # Without a user namespace the power conversation cannot run: left out by name, and named as skipped.
+    without=
+    unshare -r true 2>/dev/null || without='--without power/power-conversation'
+    # shellcheck disable=SC2086  # two words or none
+    Y2_PLATFORM_RUST="$project/platform/target/debug/y2-platform" PYTHONPATH=.:tests \
+        python3 tests/platform_recorded.py $without || return
+    PYTHONPATH=.:tests python3 -m unittest -v tests.test_runner_inventory tests.test_platform_gate
 }
 contract() { (cd "$reborn" && cargo test --offline -q -p reborn-platform reborn_reads_the_platform); }
 cd platform || exit 1
@@ -73,8 +77,9 @@ if [ -z "$baseline" ]; then
     cd "$project" || exit 1
     stage goldens goldens
     printf '%s\n' "$log" | tail -1 | grep -q '^OK' || fail goldens
+    printf '%s\n' "$log" | grep '^[0-9]* of [0-9]* recorded cases compared' || fail goldens
     # Y2_ALL_TESTS=1 (CI): a test that did not run is a failure.
-    if printf '%s\n' "$log" | tail -1 | grep -q skipped; then
+    if printf '%s\n' "$log" | grep -q '^OK (.*skipped'; then
         printf '%s\n' "$log" | grep '\.\.\. skipped'
         [ "${Y2_ALL_TESTS:-}" != 1 ] || fail 'goldens: skipped'
     fi

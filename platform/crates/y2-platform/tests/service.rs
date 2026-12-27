@@ -7,7 +7,8 @@ mod common;
 
 use common::{Fixture, Run};
 use serde_json::json;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::io::Write;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const PLATFORM: &str = "/usr/sbin/y2-platform";
 
@@ -161,4 +162,33 @@ fn removed_firmware_is_noticed_at_the_next_maintenance_pass() {
     // Firmware in place and a copy waiting: the maintenance pass scans to delete it.
     fixture.put("/media/sd/Firmware/system.img", "x");
     assert!(started(&tick(&fixture), &scan));
+}
+
+#[test]
+fn a_slow_machine_does_not_change_what_the_passes_record() {
+    let mut fixture = fixture();
+    online(&mut fixture);
+    // The first pass waits 300 ms for the display's state: a FIFO, opened for writing once the
+    // daemon reads it (after its start) and by then a plain file for the second pass.
+    fixture.put("/sys/class/backlight/panel/brightness", "200\n");
+    let power = fixture.path("/sys/class/backlight/panel/bl_power");
+    let made = std::process::Command::new("mkfifo").arg(&power).status();
+    assert!(made.unwrap().success());
+    let display = power.clone();
+    std::thread::spawn(move || {
+        let mut pipe = std::fs::File::options().write(true).open(&power).unwrap();
+        let next = power.with_extension("next");
+        std::fs::write(&next, "0\n").unwrap();
+        std::fs::rename(&next, &power).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        pipe.write_all(b"0\n").unwrap();
+    });
+    let run = fixture.run_as(None, &["service-daemon"], &[("Y2_DAEMON_TICKS", "2")]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(display.is_file(), "the daemon did not wait");
+    let network = fixture.json("/run/y2/network.json");
+    assert_eq!(network["supplicant_events"]["since_s"], json!(0.0));
+    // The passes' clock moves on all the same: a rate needs two times.
+    let coexistence = fixture.json("/run/y2/coexistence.json");
+    assert_eq!(coexistence["wifi_bytes_per_second"], json!(0.0));
 }
