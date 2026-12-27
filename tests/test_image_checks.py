@@ -29,6 +29,18 @@ def declares_test_run_before_its_run(stage):
     return ('ARG', 'TEST_RUN=') in words[:runs[-1]] if runs else False
 
 
+def needs(stage):
+    """Every stage that must be finished before this one is."""
+    known, found, left = stages(), set(), [stage]
+    while left:
+        base, words = known[left.pop()]
+        text = '\n'.join(rest for _, rest in words)
+        for name in {base, *re.findall(r'\bfrom=([\w-]+)', text)} & known.keys() - found:
+            found.add(name)
+            left.append(name)
+    return found
+
+
 class Stamps(unittest.TestCase):
     def test_output_and_package_copy_every_stamp(self):
         for target in ('output', 'package'):
@@ -40,6 +52,21 @@ class Stamps(unittest.TestCase):
     def test_every_check_stage_is_one_of_them(self):
         found = {name for name in stages() if name.endswith(('-check', '-test'))}
         self.assertEqual(found, set(STAMPS))
+
+    def test_what_runs_beside_them_does_not_wait_for_a_check(self):
+        # A build stage that needed a stamp would wait for the tests; a test that needed the root
+        # would find a fault only after it.
+        for stage in ('rootfs', 'images'):
+            self.assertFalse(needs(stage) & set(STAMPS), stage)
+        for stage in ('platform-test', 'reborn-test'):
+            self.assertFalse(needs(stage) & {'codecs', 'kernel', 'platform', 'rootfs'}, stage)
+            self.assertFalse(needs(stage) & set(STAMPS), stage)
+
+    def test_the_short_ones_run_before_the_twelve_are_shared_out(self):
+        self.assertEqual(needs('early') & set(STAMPS), {'env-check', 'observer-test', 'kernel-check'})
+        self.assertFalse(needs('early') & {'codecs', 'rust', 'test-base'})
+        # The one other short step beside the three branches waits for one of them.
+        self.assertIn('small', needs('programs'))
 
     def test_the_package_takes_no_stamp(self):
         self.assertNotIn('/checks', (IMAGE / 'helpers/package.sh').read_text())
@@ -168,11 +195,12 @@ class Platform(unittest.TestCase):
                          [stock, stock, 'the_started_program_is_991_without_capabilities'])
         self.assertRegex(text, r'y2-platform the_started_program_is_991_without_capabilities')
 
-    def test_at_most_six_jobs(self):
+    def test_every_program_keeps_to_the_steps_share(self):
         text = text_of('platform-test')
-        self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
-        self.assertIn('RUST_TEST_THREADS=6', text)
-        self.assertIn('taskset -c 0-5 python3 tests/platform_recorded.py', text)
+        self.assertIn('jobs=$(sh /usr/local/lib/jobs.sh platform-test)', text)
+        self.assertEqual(set(re.findall(r'-j(\S+)', text)), {'$jobs'})
+        self.assertIn('RUST_TEST_THREADS=$jobs', text)
+        self.assertIn('taskset -c 0-$((jobs - 1)) python3 tests/platform_recorded.py', text)
 
 
 class Reborn(unittest.TestCase):
@@ -182,7 +210,11 @@ class Reborn(unittest.TestCase):
                      'share/tests/page.test.mjs', 'umask 022', 'from=rust,',
                      'type=tmpfs,target=$REBORN/target', '--from=ffmpeg-host /ffmpeg'):
             self.assertIn(part, text)
-        self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
+        self.assertIn('jobs=$(sh /usr/local/lib/jobs.sh reborn-test)', text)
+        self.assertEqual(set(re.findall(r'-j(\S+)', text)), {'$jobs'})
+        self.assertIn('RUST_TEST_THREADS=$jobs', text)
+        # Built only before it, so out of the same share.
+        self.assertIn('make -j$(sh /usr/local/lib/jobs.sh reborn-test) ', text_of('ffmpeg-host'))
 
     def test_what_a_step_cannot_have_is_left_out_by_name(self):
         text = text_of('reborn-test')
@@ -325,6 +357,12 @@ class Root(unittest.TestCase):
         self.assertIn('echo passed >> /root-test', text)
         for name in ('helpers/check_root.py', 'helpers/key_files.py', 'helpers/templates'):
             self.assertIn(name, text)
+
+    def test_only_named_paths_are_copied_from_the_root_stage(self):
+        # For a pattern BuildKit reads the whole Buildroot tree: half a minute.
+        for word, rest in stages()['root-test'][1]:
+            if word == 'COPY' and '--from=rootfs' in rest:
+                self.assertNotIn('*', rest)
 
     def test_an_unknown_variant_is_refused(self):
         with self.assertRaises(ValueError):

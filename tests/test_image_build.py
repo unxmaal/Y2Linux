@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -15,8 +16,7 @@ LOCK = {'source_date_epoch': 7, 'build_user': 'u', 'build_host': 'h', 'base_arch
     {'name': 'linux-6.1.tar.xz', 'sha256': 'ab' * 32, 'destination': 'sources'}]}
 
 
-TARGETS = ['kernel-out', 'kernel-check', 'quality-test', 'platform-test', 'reborn-test',
-           'root-test', 'output']
+TARGETS = ['quality-test', 'kernel-out', 'early', 'output']
 
 
 @unittest.skipUnless(shutil.which('git'), 'needs git')
@@ -96,7 +96,7 @@ class Main(unittest.TestCase):
         git(self.repo, 'tag', '-a', 'v1', '-m', 'v1')
         self.lines = []
 
-    def run_main(self, *more, moving=False):
+    def run_main(self, *more, moving=False, watching=True):
         def export(repo, at, paths, dest, strip=''):
             if moving:
                 commit(self.repo, {'platform/a': str(dest)})
@@ -105,7 +105,7 @@ class Main(unittest.TestCase):
                    mock.patch.object(build, 'host_folders', lambda *_: dict.fromkeys(
                        ('downloads', 'dl', 'env', 'rust'), self.root)),
                    mock.patch.object(contexts, 'export', export))
-        for patch in patches:
+        for patch in patches if watching else (patches[0], *patches[2:]):
             patch.start()
             self.addCleanup(patch.stop)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -113,7 +113,7 @@ class Main(unittest.TestCase):
                         str(self.root / 'ctx'), '--out', str(self.root / 'out'),
                         '--min-free-gb', '0', *more])
 
-    def test_the_checks_are_built_one_after_the_other_and_the_cheap_ones_first(self):
+    def test_quality_comes_first_and_alone_and_the_long_checks_beside_the_build(self):
         self.run_main()
         self.assertEqual([line[line.index('--target') + 1] for line in self.lines], TARGETS)
 
@@ -140,6 +140,7 @@ class Main(unittest.TestCase):
         self.run_main('--target', 'quality-test')
         line, = self.lines
         self.assertEqual(line[:4], ['docker', '--context', 'rootless', 'build'])
+        self.assertNotIn('ALONE=1', line)
         for name in ('downloads', 'dl', 'env', 'rust'):
             self.assertIn(f'{name}={self.root}', line)
         self.assertIn(f'type=local,dest={self.root / "out"}', line)
@@ -157,6 +158,8 @@ class Main(unittest.TestCase):
         line, = self.lines
         self.assertEqual(line[:4], ['docker', '--context', 'default', 'build'])
         self.assertIn('type=cacheonly', line)
+        # Nothing runs beside it there.
+        self.assertIn('ALONE=1', line)
         named = dict(line[at + 1].split('=', 1) for at, word in enumerate(line)
                      if word == '--build-context')
         none = self.root / 'ctx/none'
@@ -203,6 +206,24 @@ class Main(unittest.TestCase):
                           '--stock', str(stock))
         self.assertEqual(self.lines, [])
 
+    def test_a_failed_check_ends_the_build_and_nothing_is_packaged(self):
+        (self.root / 'stock').mkdir()
+        (self.root / 'owner.pub').write_text('made up\n')
+        ended = []
+        def failing(line, *_, **__):
+            target = line[line.index('--target') + 1]
+            ended.append(target)
+            if target == 'output':
+                raise SystemExit(1)
+        with mock.patch.object(build, 'watch', failing), \
+                mock.patch.object(build, 'packaged') as packaged, \
+                self.assertRaises(SystemExit):
+            self.run_main('--package', str(self.root / 'package'), '--stock',
+                          str(self.root / 'stock'), '--public-key', str(self.root / 'owner.pub'),
+                          watching=False)
+        self.assertEqual(ended, TARGETS)
+        packaged.assert_not_called()
+
     def test_a_filled_output_folder_is_refused(self):
         (self.root / 'out').mkdir()
         self.run_main()
@@ -211,3 +232,35 @@ class Main(unittest.TestCase):
             self.run_main()
         self.assertEqual(len(self.lines), len(TARGETS))
         self.assertTrue((self.root / 'out/old.ko').exists())
+
+
+class Failure(unittest.TestCase):
+    """The last lines name the step that ended the build: beside others it is hard to find."""
+
+    def watched(self, said, code):
+        script = f'import sys; sys.stderr.write({said!r}); raise SystemExit({code})'
+        shown = io.StringIO()
+        with contextlib.redirect_stderr(shown), contextlib.redirect_stdout(shown):
+            try:
+                build.watch([sys.executable, '-c', script], '/', 0, named=True)
+                ended = None
+            except SystemExit as error:
+                ended = error.code
+        return ended, shown.getvalue()
+
+    def test_a_failed_check_is_named_last(self):
+        said = ('#24 1.0 a line\n#30 CANCELED\n------\n > [platform-test 4/4] RUN --network=none:\n'
+                '1.0 a line\n------\nERROR: failed to solve: exit code: 1\n')
+        ended, shown = self.watched(said, 1)
+        self.assertEqual(ended, 1)
+        self.assertTrue(shown.startswith(said), shown)
+        self.assertEqual(shown[len(said):], 'FAILED: platform-test (a check). Nothing was exported.\n')
+
+    def test_another_step_is_not_called_a_check(self):
+        for name in ('rootfs 12/12', 'reborn-build  5/12'):
+            ended, shown = self.watched(f' > [{name}] RUN x:\n', 1)
+            self.assertTrue(shown.endswith(f'FAILED: {name.split()[0]}. Nothing was exported.\n'), shown)
+
+    def test_a_failure_outside_every_step_and_a_pass_name_none(self):
+        self.assertEqual(self.watched('ERROR: no daemon\n', 1), (1, 'ERROR: no daemon\n'))
+        self.assertEqual(self.watched('#1 DONE\n', 0), (None, '#1 DONE\n'))
