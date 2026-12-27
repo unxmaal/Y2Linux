@@ -139,6 +139,31 @@ class RootResolver(unittest.TestCase):
         for key,value in [('MOCK_TYPE','vfat'),('MOCK_LABEL','Y2DATA'),('MOCK_UUID','other')]:self.assertNotEqual(self.resolve(**{key:value}).returncode,0)
         self.disk(name='mmcblk8');self.assertNotEqual(self.resolve().returncode,0)
 
+    def problem(self,request='Y2ROOT 79324c69-6e75-4801-8000-000000000101 166912 1679360',**extra):
+        env=os.environ|extra;env['PATH']=str(self.bin)+':'+env['PATH']
+        said=subprocess.run(['sh','-c',self.script+'\ny2_partition_problem '+request],env=env,text=True,capture_output=True).stdout.strip()
+        self.assertEqual(said=='',self.resolve(request,**extra).returncode==0,'the search and its reason disagree: '+said)
+        # In brackets on two lines of 28 columns, as init prints it.
+        self.assertLessEqual(len('(missing Y2DATA: '+said+')'),52)
+        return said
+    def test_the_reason_names_the_check_that_failed(self):
+        self.assertEqual(self.problem(),'no memory chip')
+        self.disk(name='mmcblk9',host='11240000',media='SD');self.assertEqual(self.problem(),'no memory chip')
+        self.disk();self.assertEqual(self.problem(),'')
+        for key,value,said in [('MOCK_TYPE','vfat','holds vfat'),('MOCK_TYPE',' ','holds nothing known'),
+                               ('MOCK_LABEL','userdata','named userdata'),('MOCK_LABEL','a name that is far too long for it','named a name that is f'),
+                               ('MOCK_UUID','other','other id')]:
+            with self.subTest(value):self.assertEqual(self.problem(**{key:value}),said)
+        self.disk(name='mmcblk8');self.assertEqual(self.problem(),'found twice')
+    def test_the_reason_gives_the_number_that_does_not_fit(self):
+        for change,said in [({'capacity':30535680},'chip of 30535680'),({'start':166913},'no part at 166912'),
+                            ({'size':1679359},'part of 1679359')]:
+            with self.subTest(said):
+                self.tearDown();self.setUp();self.disk(**change);self.assertEqual(self.problem(),said)
+    def test_a_chip_without_partitions_is_told(self):
+        self.disk();(self.blocks/'mmcblk7p5').unlink();(self.blocks/'mmcblk7').symlink_to(self.p/'devices/platform/11230000.mmc/mmc_host/mmc7/mmc7:0001/block/mmcblk7')
+        self.assertEqual(self.problem(),'no part at 166912')
+
 class Transport(unittest.TestCase):
     def test_boot_only_profile_preserves_all_stock_fields(self):
         stock=(ROOT/'tests/fixtures/production/MT6582_Android_scatter.txt').read_text()
