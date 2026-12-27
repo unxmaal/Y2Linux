@@ -181,7 +181,8 @@ while [ "$n" -lt 800 ]; do
     fi
     sleep 0.05
 done
-[ -n "$datadev" ] || rescue 'missing/invalid internal Y2DATA'
+[ -n "$datadev" ] ||
+    rescue "missing Y2DATA: $(y2_partition_problem Y2DATA 79324c69-6e75-4801-8000-000000000102 2104320 1638400)"
 # Inspect the trusted data identity before requiring an intact root. An
 # interrupted update may have left a torn root; only the Y2 recovery image
 # installs or restores it (OTA-35), this rescue only routes there.
@@ -238,7 +239,8 @@ if [ "$update_record" != 0 ]; then
 fi
 [ -n "$rootdev" ] ||
     rootdev=$(y2_find_partition Y2ROOT 79324c69-6e75-4801-8000-000000000101 166912 1679360)
-[ -n "$rootdev" ] || rescue 'missing/invalid internal Y2ROOT'
+[ -n "$rootdev" ] ||
+    rescue "missing Y2ROOT: $(y2_partition_problem Y2ROOT 79324c69-6e75-4801-8000-000000000101 166912 1679360)"
 
 /sbin/y2-abi-check > /dev/kmsg 2>&1 || rescue 'ABI preflight failed'
 y2_stage storage_preflight

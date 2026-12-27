@@ -244,7 +244,7 @@ class BootOrder(unittest.TestCase):
 
     def test_storage_discovery_polls_in_small_steps(self):
         init = (ROOT / 'initramfs/production/init').read_text()
-        loop = init[init.index('# Allow asynchronous controller discovery'):init.index('[ -n "$datadev" ] || rescue')]
+        loop = init[init.index('# Allow asynchronous controller discovery'):init.index('rescue "missing Y2DATA: ')]
         self.assertIn('sleep 0.05', loop)
         self.assertNotIn('sleep 1\n', loop)
         self.assertIn('-lt 800', loop, 'still waits about 40 s in total')
@@ -252,7 +252,7 @@ class BootOrder(unittest.TestCase):
         # probed again before a boot rescues for a missing root.
         self.assertIn('[ -n "$datadev" ] && [ -n "$rootdev" ] && break', loop)
         self.assertIn('[ "$alone" -lt 20 ] || break', loop)
-        tail = init[init.index('[ -n "$datadev" ] || rescue'):init.index("rescue 'missing/invalid internal Y2ROOT'")]
+        tail = init[init.index('rescue "missing Y2DATA: '):init.index('rescue "missing Y2ROOT: ')]
         self.assertEqual(tail.count('y2_find_partition Y2ROOT'), 1)
 
 
