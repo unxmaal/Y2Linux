@@ -89,9 +89,10 @@ rescue_words() {
 }
 rescue_screen() {
     {
-        echo "Couldn't Start"
+        # The code stands here: the reason needs both of its lines.
+        echo "Couldn't Start ($1)"
         rescue_words "$2"
-        echo "($1: $2)" | /bin/busybox fold -s -w 28 | sed 's/ *$//' | /bin/busybox head -n 2
+        echo "($2)" | /bin/busybox fold -s -w 28 | sed 's/ *$//' | /bin/busybox head -n 2
         echo 'Connect the player'
         echo 'to a computer.'
     } > /run/y2/recovery-screen
