@@ -17,16 +17,26 @@ import re
 import stat
 import struct
 import subprocess
+import sys
 import zlib
 
 
-def sodium():
+def sodium_name():
     name = ctypes.util.find_library('sodium')
+    if not name and sys.platform == 'darwin':
+        # Homebrew's and MacPorts' folders, where Apple's and python.org's Python do not look.
+        name = next((path for path in ('/opt/homebrew/lib/libsodium.dylib', '/opt/local/lib/libsodium.dylib')
+                     if os.path.exists(path)), None)
     if not name:
-        raise RuntimeError('install the host libsodium runtime')
-    lib = ctypes.CDLL(name)
+        raise RuntimeError('install the host libsodium runtime (macOS: brew install libsodium)')
+    return name
+
+
+def sodium():
+    lib = ctypes.CDLL(sodium_name())
     lib.sodium_init.restype = ctypes.c_int
     lib.crypto_sign_keypair.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    lib.crypto_sign_seed_keypair.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     lib.crypto_sign_detached.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
                                        ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_void_p]
     if lib.sodium_init() < 0:
@@ -59,13 +69,36 @@ def keygen(private):
     return public.raw.hex()
 
 
+def secret_key(private):
+    """The key in a buffer the caller wipes."""
+    try:
+        fd = os.open(private, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size != 64:
+                raise ValueError(f'{private}: not a libsodium Ed25519 key file of 64 bytes and mode 0600')
+            return ctypes.create_string_buffer(os.read(fd, 64), 64)
+        finally:
+            os.close(fd)
+    except OSError as error:
+        raise ValueError(f'{private}: the key cannot be read ({error.strerror})') from None
+
+
+def public_half(private):
+    """The public key of a private key file, computed from its seed; nothing is signed."""
+    secret = secret_key(private)
+    public, again = ctypes.create_string_buffer(32), ctypes.create_string_buffer(64)
+    try:
+        if sodium().crypto_sign_seed_keypair(public, again, secret) or again.raw != secret.raw:
+            raise ValueError(f'{private}: not a libsodium Ed25519 key, its two halves do not belong together')
+        return public.raw
+    finally:
+        ctypes.memset(secret, 0, 64)
+        ctypes.memset(again, 0, 64)
+
+
 def sign(raw, private):
-    fd = os.open(private, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, 'rb') as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size != 64:
-            raise ValueError('expected private mode-0600 libsodium Ed25519 key')
-        secret = ctypes.create_string_buffer(stream.read(64), 64)
+    secret = secret_key(private)
     signature = ctypes.create_string_buffer(64)
     length = ctypes.c_ulonglong()
     try:
@@ -195,6 +228,47 @@ def build(image, versions, output, private, key_id, sequence, minimum_sequence=0
     return manifest
 
 
+def candidate(folder, output, private, key_id, notes='', rollback_allowed=False, reinstall=False):
+    """The signed package of a sealed candidate folder: the exact bytes that were flashed and
+    checked with a computer."""
+    folder = Path(folder)
+    versions = json.loads((folder / 'metadata/versions.json').read_text())
+    sums = dict(reversed(line.split('  ', 1)) for line in (folder / 'SHA256SUMS').read_text().splitlines())
+    for name in CANDIDATE:
+        with (folder / name).open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != sums.get(name):
+                raise ValueError('candidate file changed since sealing: ' + name)
+    return build(folder / 'Y2ROOT.img', versions, output, private, key_id, versions['update_sequence'],
+                 allow_downgrade=reinstall, rollback_allowed=rollback_allowed, bootimg=folder / 'BOOTIMG.img',
+                 recovery=folder / 'recovery-install/RECOVERY.img', notes=notes)
+
+
+def trusted_key(trust, key_id):
+    """The entry of an active key in a trust file, by the rules of y2-update-core (core.c, verify and
+    verify_index). The purpose is no rule there for a package that asks for no downgrade."""
+    def whole(value):
+        return type(value) is int
+    try:
+        store = json.loads(Path(trust).read_text())
+        keys = store['keys']
+        good = (whole(store['schema']) and store['schema'] == 1 and isinstance(keys, list) and len(keys) <= 16
+                and all(isinstance(key['id'], str) and isinstance(key['status'], str)
+                        and re.fullmatch('[0-9a-f]{64}', key['public_key_hex'])
+                        and whole(key['minimum_sequence']) and whole(key['maximum_sequence']) for key in keys))
+    except (OSError, ValueError, KeyError, TypeError):
+        good = False
+    if not good:
+        raise ValueError(f'{trust}: not a readable trust file')
+    found = [key for key in keys if key['id'] == key_id]
+    if len(found) != 1:
+        raise ValueError(f'{trust}: {"names twice" if found else "does not name"} the key {key_id}')
+    if found[0]['status'] != 'active':
+        raise ValueError(f'{trust}: the key {key_id} is not active')
+    return found[0]
+
+
+# The images of a sealed candidate folder; `candidate` also reads its metadata/versions.json and SHA256SUMS.
+CANDIDATE = ('BOOTIMG.img', 'Y2ROOT.img', 'recovery-install/RECOVERY.img')
 INDEX_SCHEMA = 'org.y2linux.release-index/v1'
 TAG = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}')
 
@@ -236,15 +310,15 @@ def main():
         package.add_argument('--' + arg, type=Path, required=True)
     package.add_argument('--recovery', type=Path)
     package.add_argument('--notes', default='')
-    candidate = sub.add_parser('candidate', help='sign the OTA package of a sealed SPFT candidate folder')
-    candidate.add_argument('folder', type=Path)
-    candidate.add_argument('--output', type=Path, required=True)
-    candidate.add_argument('--private', type=Path, required=True)
-    candidate.add_argument('--key-id', required=True)
-    candidate.add_argument('--notes', default='')
-    candidate.add_argument('--rollback-allowed', action='store_true')
-    candidate.add_argument('--development-reinstall', action='store_true',
-                           help='development key only: allow installing the same release again (device test)')
+    sealed = sub.add_parser('candidate', help='sign the OTA package of a sealed SPFT candidate folder')
+    sealed.add_argument('folder', type=Path)
+    sealed.add_argument('--output', type=Path, required=True)
+    sealed.add_argument('--private', type=Path, required=True)
+    sealed.add_argument('--key-id', required=True)
+    sealed.add_argument('--notes', default='')
+    sealed.add_argument('--rollback-allowed', action='store_true')
+    sealed.add_argument('--development-reinstall', action='store_true',
+                        help='development key only: allow installing the same release again (device test)')
     package.add_argument('--key-id', required=True)
     package.add_argument('--sequence', type=int, required=True)
     package.add_argument('--minimum-sequence', type=int, default=0)
@@ -254,19 +328,8 @@ def main():
     if args.command == 'keygen':
         print(json.dumps({'public_key_hex': keygen(args.private)}))
     elif args.command == 'candidate':
-        # The exact bytes that were flashed and checked with a computer.
-        folder = args.folder
-        versions = json.loads((folder / 'metadata/versions.json').read_text())
-        sums = dict(reversed(line.split('  ', 1)) for line in (folder / 'SHA256SUMS').read_text().splitlines())
-        for name in ('BOOTIMG.img', 'Y2ROOT.img', 'recovery-install/RECOVERY.img'):
-            with (folder / name).open('rb') as stream:
-                if hashlib.file_digest(stream, 'sha256').hexdigest() != sums.get(name):
-                    raise ValueError('candidate file changed since sealing: ' + name)
-        print(json.dumps(build(folder / 'Y2ROOT.img', versions, args.output, args.private, args.key_id,
-                               versions['update_sequence'], allow_downgrade=args.development_reinstall,
-                               rollback_allowed=args.rollback_allowed,
-                               bootimg=folder / 'BOOTIMG.img', recovery=folder / 'recovery-install/RECOVERY.img',
-                               notes=args.notes), indent=2))
+        print(json.dumps(candidate(args.folder, args.output, args.private, args.key_id, args.notes,
+                                   args.rollback_allowed, args.development_reinstall), indent=2))
     else:
         print(json.dumps(build(args.image, json.loads(args.versions.read_text()), args.output,
                                args.private, args.key_id, args.sequence, args.minimum_sequence,

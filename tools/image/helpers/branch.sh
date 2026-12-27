@@ -1,9 +1,10 @@
 #!/bin/sh
-# branch.sh <name> <jobs> <package>...: build these packages on the third-party stage and leave in
+# branch.sh <name> <package>...: build these packages on the third-party stage and leave in
 # $OUT/carry only what the final step needs of them: stamps, file lists and their own files.
 # Everything else of theirs is removed here, so that it is not in this stage's layer.
 set -eu
-name=$1 jobs=$2; shift 2
+name=$1; shift
+jobs=$(sh /usr/local/lib/jobs.sh $name)
 B=$OUT/buildroot C=$OUT/carry
 export CARGO_BUILD_JOBS=$jobs
 # The third-party step's list, printed there.
@@ -19,9 +20,11 @@ sh /usr/local/lib/rsync_guard.sh branch $BRSRC/package/pkg-utils.mk
 mkdir -p $C/logs $C/buildroot/build $C/buildroot/per-package
 run $name-configure y2_production_defconfig
 for p in "$@"; do
-    run $name-$p $p
+    # printvars in the same run: reading Buildroot's makefiles takes a quarter of a minute.
     var=$(echo $p | tr a-z- A-Z_)_DIR
-    dir=$(br -s --no-print-directory printvars VARS=$var | sed -n 's/^[A-Z0-9_]*_DIR=//p')
+    run $name-$p $p printvars VARS=$var
+    dir=$(sed -n "s/^$var=//p" $log)
+    [ -d "$dir" ] || { echo "$name: no build folder of $p: '$dir'"; exit 1; }
     python3 /usr/local/lib/carry.py $p "$dir" $B $C/buildroot
     rm -rf "$dir" $B/per-package/$p
 done

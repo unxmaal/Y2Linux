@@ -23,7 +23,7 @@ OUTWARD = {
     'github-prune, only looking': ['github-prune', '--dry-run'],
 }
 SIGNER = ['--key', 'made-up.key', '--key-id', 'made-up']
-SIGNED = ('publish', 'withdraw')
+SIGNED = ('withdraw',)
 
 
 class Started(BaseException):
@@ -110,7 +110,7 @@ class Target(unittest.TestCase):
 
     def test_publish_is_told_where_reborn_goes(self):
         self.nothing_may_start()
-        self.refused(['--reborn-repo'], *OUTWARD['publish'], *SIGNER, '--repo', REPO)
+        self.refused(['--reborn-repo'], *OUTWARD['publish'], '--repo', REPO)
 
     def test_the_signing_key_and_the_stock_firmware_are_named(self):
         self.nothing_may_start()
@@ -134,7 +134,7 @@ class Target(unittest.TestCase):
                     return b''
                 origins = iter((linux, reborn))
                 self.start(answer)
-                self.refused(['upstream/'], *OUTWARD['publish'], *SIGNER, '--repo', REPO,
+                self.refused(['upstream/'], *OUTWARD['publish'], '--repo', REPO,
                              '--reborn-repo', REBORN_REPO)
 
     def test_every_address_of_a_push_must_be_the_named_repository(self):

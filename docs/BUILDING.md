@@ -178,25 +178,44 @@ Continue with [INSTALL.md](INSTALL.md).
 
 ## 7. Releases (maintainer)
 
-`tools/production/release.py` does a release in three commands. Nothing reaches GitHub or a
+`tools/production/release.py` does a release in four commands. Nothing reaches GitHub or a
 player before `publish`.
 
 ```sh
 python3 tools/production/release.py bump --version 1.0.0-beta.7.10 --sequence 6300  # identity in both repositories
 # review, run the checks, commit Y2Linux and Y2Reborn
 python3 tools/production/release.py sync-contract                  # only after platform/crates/y2p-contract changed; commit Y2Reborn
-python3 tools/production/release.py build --label 73 --stock "$STOCK" \
-    --key "$KEY" --key-id "$KEY_ID"                                 # ≈2 min
+python3 tools/production/release.py build --label 73 --stock "$STOCK"  # ≈2 min
+curl -fsSLO https://github.com/OWNER/Y2Linux/releases/latest/download/releases.json
+python3 tools/production/release.py sign --label 73 --key "$KEY" --key-id "$KEY_ID" --previous-index releases.json
 # write the report and docs, commit them (only docs/ and readme.md may change after the build)
 python3 tools/production/release.py publish --label 73 --title "Y2Linux 1.0 Beta 7.10" \
-    --notes notes.md --yes --repo OWNER/Y2Linux --reborn-repo OWNER/Y2Reborn \
-    --key "$KEY" --key-id "$KEY_ID"
+    --notes notes.md --yes --repo OWNER/Y2Linux --reborn-repo OWNER/Y2Reborn
 ```
 
 The tool knows no repository, signing key or stock folder and guesses none from a checkout. `publish`,
 `withdraw` and `github-prune` refuse to start without `--repo`, `--dry-run` included; `publish` also
 refuses when a push to `origin` of either checkout would go anywhere but to `--repo` and `--reborn-repo`.
 `$KEY_ID` is the key's id in `tools/update/trust.json`.
+
+`build` takes no key. It leaves `out/release-<label>/unsigned`: the images to sign, the finished
+archives, the facts of the build (`build.json`), a list of everything in the root file system
+(`root-contents.txt`) and `SHA256SUMS`, whose own sum it prints. `sign` makes
+`out/release-<label>/assets` from it: the compressed and signed update, the archives and the signed
+release index (`--first-index` instead of `--previous-index` when the repository serves none yet). Before
+it signs it stops when a sum is wrong, a file is missing, or one is there that the list does not name.
+`sign` and `withdraw` also refuse what a player would: a `--key-id` that the trust file (`--trust`, default
+`tools/update/trust.json`) does not list as active, a key that is not the one listed under it, and a
+sequence outside that key's range. A key whose purpose there is not `release` is refused too.
+
+A release holds no MediaTek file, no libfreeaptx and no Last.fm or report-upload key: `build` refuses to
+start while one of the key variables is set, and ends when one of these is in the root, naming its path.
+
+`sign` can run on another computer. Copy the `unsigned` folder there and add `--input FOLDER`. It needs a
+checkout of Y2Linux, Python 3.11 or later and libsodium (macOS: `brew install python libsodium`), and
+starts no other program and no connection. A folder opened in the Finder gets a `.DS_Store`, which
+`sign` names and refuses: delete it. `publish` then runs where the assets are, with both checkouts.
+A computer that did not publish does not know the newest release: give `build` its `--base-package`.
 
 The release text follows [the release notes format](RELEASE-NOTES-TEMPLATE.md): written for listeners,
 with everything but the changes and known issues between `<!-- github-only -->` markers that
@@ -205,8 +224,8 @@ updaters such as the Innioasis Updater leave out. `publish` refuses notes withou
 `build` resumes the one build workspace `out/build` (`--clean` rebuilds it from scratch), runs
 the container suite, the update package with its validation and privacy check, the ELF and
 installed-ARM checks, the release inventory, the first-install package and legal-info in parallel
-(≈30 s instead of ≈80 s one after another), signs the update with the release key, checks that no
-image contains MediaTek firmware and puts everything under `out/release-<label>/` (`summary.json`
+(≈30 s instead of ≈80 s one after another), checks that no image contains MediaTek firmware and
+puts everything under `out/release-<label>/` (`summary.json`
 lists hashes, test count and the time of every step). The third-party package sources go into a
 reproducible archive named after its hash; `publish` uploads it, the toolchain and the Linux source
 archive with every release, so each release carries all of its sources. The base for
