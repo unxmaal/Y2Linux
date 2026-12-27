@@ -4,6 +4,7 @@
 No MediaTek radio file (the names validate.py takes from tools/connectivity/provision.py, and the
 ones contexts.py refuses), only the link to the owner's copy on Y2DATA. The public variant holds
 nothing of libfreeaptx and no Last.fm or report-upload key; the private one must hold libfreeaptx.
+No root may offer updates before it trusts a release key of the fork.
 A root that passes is printed as a list: what was looked for, then every entry. A refusal names
 paths, never a value.
 """
@@ -22,6 +23,11 @@ import key_files  # noqa: E402
 PATTERNS = ('WIFI_RAM_CODE*', 'WMT_SOC.cfg', 'mt6572_82_patch*', 'modem_*.img', 'mt6627_fm_*.bin')
 LINK = ('lib/firmware/mediatek/mt6582', '/data/firmware/mt6582')
 
+
+CAPABILITIES, CHANNEL, TRUST = (f'etc/y2linux/{name}.json' for name in
+                                ('capabilities', 'update-channel', 'update-trust'))
+# The fork's keys; upstream's are called platform-v1-...
+FORK_KEY = 'unxmaal-'
 
 KEY_FILES = tuple(target for _, target, _, _ in key_files.FILES)
 
@@ -49,6 +55,30 @@ def keys(stream, members):
     return found
 
 
+def updates(stream, members):
+    """An offer of updates in a root that does not trust the fork's own releases."""
+    read, found = {}, []
+    for name in (CAPABILITIES, CHANNEL, TRUST):
+        try:
+            read[name] = json.loads(stream.extractfile(members[name]).read())
+            if name == CAPABILITIES:
+                enabled = read[name]['capabilities']['ota']['enabled']
+            elif name == CHANNEL:
+                places = [read[name].get(f) for f in ('manifest_url', 'index_url', 'release_url', 'sources')]
+            else:
+                ours = any(key['id'].startswith(FORK_KEY) and key['purpose'] == 'release'
+                           and key['status'] == 'active' for key in read[name]['keys'])
+        except (KeyError, TypeError, AttributeError, ValueError):
+            found.append(f'{name} cannot be read, so it is not known whether the image offers updates')
+    if found or ours:
+        return found
+    if enabled is not False:
+        found.append(f'{CAPABILITIES}: ota is enabled')
+    if any(places):
+        found.append(f'{CHANNEL}: it names a place for updates')
+    return [f'{line}, but {TRUST} holds no active release key of the fork' for line in found]
+
+
 def provisioned(project):
     """The names of the owner's firmware files and defaults."""
     sys.path.insert(0, str(project))
@@ -63,6 +93,7 @@ def failures(rootfs, variant, names):
     with tarfile.open(rootfs) as stream:
         members = {m.name.removeprefix('./'): m for m in stream}
         found = keys(stream, members) if variant == 'public' else []
+        found += updates(stream, members)
     for name in sorted(members):
         base = name.rsplit('/', 1)[-1]
         if base in names or any(fnmatch.fnmatch(base, p) for p in PATTERNS):

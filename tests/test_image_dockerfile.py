@@ -57,6 +57,15 @@ class Pins(unittest.TestCase):
             if len(parts) == 3:
                 stages.add(parts[2])
 
+    def test_a_stage_copies_only_from_stages_above_it(self):
+        # A name BuildKit does not know yet is an image on Docker Hub to it.
+        known, every = {'proj', 'reborn', 'downloads', 'dl', 'env', 'apks', 'rust-dist'}, set(stages())
+        for word, rest in instructions():
+            if word == 'FROM':
+                known.add(rest.split()[-1])
+            for name in re.findall(r'\bfrom=([\w-]+)', rest):
+                self.assertIn(name, known, 'below' if name in every else 'unknown')
+
     def test_apt_reads_one_snapshot(self):
         apt = [run for run in runs() if 'apt-get' in run]
         self.assertEqual(len(apt), 2)
@@ -172,6 +181,11 @@ class Remaining(unittest.TestCase):
         for rest in copied:
             self.assertNotIn('per-package', rest)
             self.assertNotRegex(rest, r'buildroot/(build|host)/? ')
+            # Half of what it was: they are in the output folder already, and the container is given
+            # them from there. The root's step says what they are.
+            self.assertNotIn('buildroot/images', rest)
+        self.assertIn('$OUT/root-images.sha256', text_of('package'))
+        self.assertIn('sha256sum rootfs.tar rootfs.ext2 > $OUT/root-images.sha256', text_of('rootfs'))
 
     def test_packaging_gets_what_puts_the_keys_in(self):
         package = text_of('package')

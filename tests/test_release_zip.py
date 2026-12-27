@@ -78,12 +78,12 @@ class FirstInstallArchive(unittest.TestCase):
         self.assertEqual(names, sorted(names))
         self.assertEqual(names[0], NAME + '/')
 
-    def test_other_modes_are_kept(self):
+    def test_only_the_owners_execute_bit_is_kept_of_a_mode(self):
         (self.folder / 'install.md').chmod(0o755)
         (self.folder / 'metadata').chmod(0o700)
         made = entries(self.pack())
         self.assertEqual(made[NAME + '/install.md'][0], 0o100755 << 16)
-        self.assertEqual(made[NAME + '/metadata/'][0], 0o40700 << 16 | 0x10)
+        self.assertEqual(made[NAME + '/metadata/'][0], FOLDER)
 
     def test_two_runs_are_the_same_bytes(self):
         first = self.pack().read_bytes()

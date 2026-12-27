@@ -1,5 +1,6 @@
 """The checks inside the image build: their stages, their stamps and the root's own check."""
 import io
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -8,6 +9,7 @@ import tarfile
 import tempfile
 import unittest
 
+from tests.release_fixture import NO_UPDATES as UPDATES
 from tests.test_image_dockerfile import IMAGE, stages, text_of
 from tools.image.helpers import check_root
 
@@ -29,6 +31,18 @@ def declares_test_run_before_its_run(stage):
     return ('ARG', 'TEST_RUN=') in words[:runs[-1]] if runs else False
 
 
+def needs(stage):
+    """Every stage that must be finished before this one is."""
+    known, found, left = stages(), set(), [stage]
+    while left:
+        base, words = known[left.pop()]
+        text = '\n'.join(rest for _, rest in words)
+        for name in {base, *re.findall(r'\bfrom=([\w-]+)', text)} & known.keys() - found:
+            found.add(name)
+            left.append(name)
+    return found
+
+
 class Stamps(unittest.TestCase):
     def test_output_and_package_copy_every_stamp(self):
         for target in ('output', 'package'):
@@ -37,9 +51,34 @@ class Stamps(unittest.TestCase):
                     self.assertRegex(text_of(target), re.escape(
                         f'--from={stage} {path} /checks/{name}') + r'(\n|$)')
 
+    def test_with_a_package_its_stage_is_made_beside_the_checks(self):
+        # Its copies took a minute after everything else. What is written stays output's: the one file
+        # copied on top is a stamp output has from the same check.
+        base, words = stages()['output-and-package']
+        self.assertEqual(base, 'output')
+        self.assertEqual(words, [('COPY', '--link --from=package /checks/root /checks/root')])
+        self.assertNotIn('package', needs('output'))
+
     def test_every_check_stage_is_one_of_them(self):
         found = {name for name in stages() if name.endswith(('-check', '-test'))}
         self.assertEqual(found, set(STAMPS))
+
+    def test_what_runs_beside_them_does_not_wait_for_a_check(self):
+        # A build stage that needed a stamp would wait for the tests; a test that needed the root
+        # would find a fault only after it.
+        for stage in ('rootfs', 'images'):
+            self.assertFalse(needs(stage) & set(STAMPS), stage)
+        for stage in ('platform-test', 'reborn-test'):
+            self.assertFalse(needs(stage) & {'codecs', 'kernel', 'platform', 'rootfs'}, stage)
+            self.assertFalse(needs(stage) & set(STAMPS), stage)
+
+    def test_the_short_ones_run_before_the_twelve_are_shared_out(self):
+        self.assertEqual(needs('early') & set(STAMPS), {'env-check', 'observer-test', 'kernel-check'})
+        self.assertFalse(needs('early') & {'codecs', 'rust'})
+        # With the few jobs of Reborn's check it took a quarter of an hour, and that check waited.
+        self.assertIn('ffmpeg-host', needs('early'))
+        # The one other short step beside the three branches waits for one of them.
+        self.assertIn('small', needs('programs'))
 
     def test_the_package_takes_no_stamp(self):
         self.assertNotIn('/checks', (IMAGE / 'helpers/package.sh').read_text())
@@ -52,8 +91,11 @@ class Stamps(unittest.TestCase):
 
 class CargoTest(unittest.TestCase):
     """helpers/cargo_test.sh SECONDS ARGUMENTS: cargo test, with what failed said last."""
-    def run_helper(self, cargo, seconds='20'):
+    def run_helper(self, cargo, seconds='20', timeout=None):
         with tempfile.TemporaryDirectory() as folder:
+            if timeout:
+                (Path(folder) / 'timeout').write_text('#!/bin/sh\n' + timeout)
+                (Path(folder) / 'timeout').chmod(0o755)
             program = Path(folder) / 'cargo'
             program.write_text('#!/bin/sh\n' + cargo)
             program.chmod(0o755)
@@ -96,6 +138,23 @@ exit 101
         done = self.run_helper('echo "test a ... ok"\nexec sleep 30\n', '1')
         self.assertEqual(done.returncode, 1)
         self.assertIn('stopped after 1 seconds: a test hangs', done.stdout)
+
+    def test_a_hang_is_named_with_busyboxs_timeout_too(self):
+        # That one becomes the program and is ended by its child: 143, a SIGTERM like any other.
+        busybox = ('shift 2; limit=$1; shift; me=$$\n'
+                   '(sleep $limit; kill -TERM $me) >/dev/null 2>&1 &\nexec "$@"\n')
+        done = self.run_helper('echo "test a ... ok"\nexec sleep 30\n', '1', busybox)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('failed (143)', done.stdout)
+        self.assertIn('stopped after 1 seconds: a test hangs', done.stdout)
+
+    def test_another_signal_is_no_hang(self):
+        for signal, status in (('TERM', 143), ('KILL', 137)):
+            with self.subTest(signal):
+                done = self.run_helper(f'kill -{signal} $$\n')
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(f'failed ({status})', done.stdout)
+                self.assertNotIn('a test hangs', done.stdout)
 
     def test_both_stages_use_it(self):
         for stage in ('platform-test', 'reborn-test'):
@@ -168,11 +227,12 @@ class Platform(unittest.TestCase):
                          [stock, stock, 'the_started_program_is_991_without_capabilities'])
         self.assertRegex(text, r'y2-platform the_started_program_is_991_without_capabilities')
 
-    def test_at_most_six_jobs(self):
+    def test_every_program_keeps_to_the_steps_share(self):
         text = text_of('platform-test')
-        self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
-        self.assertIn('RUST_TEST_THREADS=6', text)
-        self.assertIn('taskset -c 0-5 python3 tests/platform_recorded.py', text)
+        self.assertIn('jobs=$(sh /usr/local/lib/check_jobs.sh platform-test)', text)
+        self.assertEqual(set(re.findall(r'-j(\S+)', text)), {'$jobs'})
+        self.assertIn('RUST_TEST_THREADS=$jobs', text)
+        self.assertIn('taskset -c 0-$((jobs - 1)) python3 tests/platform_recorded.py', text)
 
 
 class Reborn(unittest.TestCase):
@@ -182,7 +242,9 @@ class Reborn(unittest.TestCase):
                      'share/tests/page.test.mjs', 'umask 022', 'from=rust,',
                      'type=tmpfs,target=$REBORN/target', '--from=ffmpeg-host /ffmpeg'):
             self.assertIn(part, text)
-        self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
+        self.assertIn('jobs=$(sh /usr/local/lib/check_jobs.sh reborn-test)', text)
+        self.assertEqual(set(re.findall(r'-j(\S+)', text)), {'$jobs'})
+        self.assertIn('RUST_TEST_THREADS=$jobs', text)
 
     def test_what_a_step_cannot_have_is_left_out_by_name(self):
         text = text_of('reborn-test')
@@ -241,6 +303,10 @@ class Root(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'rootfs.tar'
             with tarfile.open(path, 'w') as tar:
+                for name, text in UPDATES.items():
+                    entry = tarfile.TarInfo('./' + name)
+                    entry.size = len(text)
+                    tar.addfile(entry, io.BytesIO(text.encode()))
                 for name in files:
                     tar.addfile(tarfile.TarInfo('./' + name), io.BytesIO())
                 if link:
@@ -254,7 +320,9 @@ class Root(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / 'rootfs.tar'
         with tarfile.open(path, 'w') as tar:
-            for name, text in contents.items():
+            for name, text in {**UPDATES, **contents}.items():
+                if text is None:
+                    continue
                 entry = tarfile.TarInfo('./' + name)
                 entry.size = len(text)
                 tar.addfile(entry, io.BytesIO(text.encode()))
@@ -301,13 +369,51 @@ class Root(unittest.TestCase):
         for text in (lastfm.replace('d', 'x'), '{"upload_key": ""}', '{"api_key": "' + 'ab' * 16 + '"}'):
             self.assertEqual(check_root.failures(self.root({'etc/other.conf': text}), 'public', NAMES), [])
 
+    def test_no_updates_before_the_forks_key_is_trusted(self):
+        capabilities, channel, trust = UPDATES
+        said = {capabilities: f'{capabilities}: ota is enabled',
+                channel: f'{channel}: it names a place for updates'}
+        key = {'id': 'unxmaal-release-1', 'purpose': 'release', 'status': 'active'}
+        ours = json.dumps({'keys': [*json.loads(UPDATES[trust])['keys'], key]})
+        offers = [(capabilities, {'capabilities': {'ota': {'enabled': True}}})]
+        offers += [(channel, {'name': 'none', field: value}) for field, value in (
+            ('manifest_url', 'https://x.invalid/m'), ('index_url', 'https://x.invalid/i'),
+            ('release_url', 'https://x.invalid/{tag}'), ('sources', [{'id': 'fork'}]))]
+        for name, offer in offers:
+            with self.subTest(name, offer=offer):
+                root = {name: json.dumps(offer)}
+                self.assertEqual(check_root.failures(self.root(root), 'public', NAMES), [
+                    f'{said[name]}, but {trust} holds no active release key of the fork'])
+                self.assertEqual(check_root.failures(self.root({**root, trust: ours}), 'public', NAMES), [])
+        # Upstream's keys, a development key and a revoked one are not the fork's release key.
+        for change in ({'id': 'platform-v2-release'}, {'purpose': 'development'}, {'status': 'revoked'}):
+            with self.subTest(change=change):
+                other = json.dumps({'keys': [{**key, **change}]})
+                self.assertEqual(len(check_root.failures(
+                    self.root({channel: '{"sources": [1]}', trust: other}), 'public', NAMES)), 1)
+
+    def test_what_says_whether_there_are_updates_must_be_readable(self):
+        for name in UPDATES:
+            for text in (None, '', '[]', '{'):
+                with self.subTest(name, text=text):
+                    found = check_root.failures(self.root({name: text}), 'private', NAMES)
+                    self.assertIn(f'{name} cannot be read, so it is not known whether the image '
+                                  'offers updates', found)
+
+    def test_this_tree_offers_no_updates_or_has_the_key(self):
+        project = IMAGE.parents[1]
+        sources = ('platform/capabilities.json', 'tools/update/channel.json', 'tools/update/trust.json')
+        root = {name: (project / source).read_text() for name, source in zip(UPDATES, sources)}
+        self.assertEqual(check_root.failures(self.root(root), 'public', NAMES), [])
+
     def test_the_contents_are_a_list(self):
         root = self.root({'etc/hostname': 'y2\n', 'bin/sh': 'x' * 70})
         said = check_root.contents(root, 'public', NAMES)
         for part in ('MediaTek', 'usr/share/reborn/lastfm-api.json', 'usr/share/y2linux/report-upload.json',
                      'libfreeaptx'):
             self.assertIn(part, said.split('\n\n')[0])
-        self.assertEqual(said.split('\n\n')[1].splitlines(), [
+        listed = [line for line in said.split('\n\n')[1].splitlines() if 'etc/y2linux/' not in line]
+        self.assertEqual(listed, [
             '- 0644         70 bin/sh', '- 0644          3 etc/hostname',
             f'l 0644          0 {LINK} -> /data/firmware/mt6582'])
 
@@ -326,6 +432,12 @@ class Root(unittest.TestCase):
         for name in ('helpers/check_root.py', 'helpers/key_files.py', 'helpers/templates'):
             self.assertIn(name, text)
 
+    def test_only_named_paths_are_copied_from_the_root_stage(self):
+        # For a pattern BuildKit reads the whole Buildroot tree: half a minute.
+        for word, rest in stages()['root-test'][1]:
+            if word == 'COPY' and '--from=rootfs' in rest:
+                self.assertNotIn('*', rest)
+
     def test_an_unknown_variant_is_refused(self):
         with self.assertRaises(ValueError):
             self.failures('other')
@@ -342,7 +454,8 @@ class Root(unittest.TestCase):
         self.assertEqual(re.findall(r'from=rootfs,source=(\S+),target=(\S+)', text),
                          [('$OUT/buildroot/target', '/built/target'),
                           ('$OUT/buildroot/images/rootfs.tar', '/rootfs.tar')])
-        self.assertIn('--from=rootfs $OUT/buildroot/./build/ffmpeg-*/config*.h /built/', text)
+        self.assertIn('--from=rootfs $OUT/ffmpeg-built/ /built/', text)
+        self.assertIn('cp --parents build/ffmpeg-*/config*.h $OUT/ffmpeg-built/', text_of('rootfs'))
 
 
 if __name__ == '__main__':

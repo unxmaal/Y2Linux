@@ -9,6 +9,7 @@
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> images -> output
 #   tests: kernel-check, quality-test, platform-test, reborn-test, root-test -> output, package
+#   rootfs -> legal-run -> legal (a release's: licence folder, checks of the installed programs)
 #   rootfs -> package (run afterwards by tools/image/package.py, with the stock firmware and the
 #   owner's keys: no stage is given a key)
 # WORK holds the two source trees inside the build and NAME the output folder below Y2Linux/out.
@@ -99,7 +100,6 @@ ENV SOURCE_DATE_EPOCH=$KERNEL_EPOCH KBUILD_BUILD_TIMESTAMP=@$KERNEL_EPOCH
 ENV KBUILD_BUILD_USER=$BUILD_USER KBUILD_BUILD_HOST=$BUILD_HOST KBUILD_BUILD_VERSION=1
 COPY --parents --from=proj kernel/config/production.config tools/build/check_config.py \
     kernel/platform kernel/usb kernel/diagnostic /project/
-COPY helpers/jobs.sh /usr/local/lib/
 WORKDIR /build
 # The object tree is removed in the same step: only the results and one generated header stay.
 RUN --network=none <<SH
@@ -107,7 +107,10 @@ set -eu
 config=/project/kernel/config/production.config
 make -C /src O=/build/kernel KCONFIG_ALLCONFIG=$config allnoconfig
 python3 /project/tools/build/check_config.py /build/kernel/.config $config
-nice make -C /src O=/build/kernel -j$(sh /usr/local/lib/jobs.sh kernel) Image zImage modules
+# It runs alone. Counted here: in the file of the shares another one would compile the kernel again.
+jobs=$(nproc)
+[ $jobs -le ${JOBS:-12} ] || jobs=${JOBS:-12}
+nice make -C /src O=/build/kernel -j$jobs Image zImage modules
 mkdir /out /headers
 cd /build/kernel
 tar -cf - .config System.map vmlinux arch/arm/boot/Image arch/arm/boot/zImage \
@@ -193,27 +196,6 @@ COPY helpers/codecs.sh /usr/local/lib/
 ARG VARIANT=private
 RUN --network=none sh /usr/local/lib/codecs.sh $VARIANT
 
-# The small programs post-build needs, made with the toolchain of the stages above.
-FROM codecs AS programs
-COPY --chown=1000:1000 --parents --from=proj tools/development/fbtest.c \
-    tools/development/abi-check.c tools/development/audio-fixtures.py \
-    tools/production/usb-status.c tools/production/platform-start.c \
-    tools/production/offline-charge.c tools/graphics/offline-charge-art.h kernel/usb \
-    kernel/diagnostic $PROJECT/
-RUN --network=none <<SH
-set -eu
-cd $PROJECT
-mkdir -p /tmp/prog
-cc=$OUT/buildroot/per-package/toolchain-external-bootlin/host/bin/arm-linux-gcc
-$cc -Os -Wall -Wextra -Werror tools/development/fbtest.c -o /tmp/prog/y2-fbtest
-$cc -Os -Wall -Wextra -Werror -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -marm -pthread \
-    tools/development/abi-check.c -o /tmp/prog/y2-abi-check
-for n in usb-status platform-start offline-charge; do
-    $cc -Os -Wall -Wextra -Werror tools/production/$n.c -o /tmp/prog/y2-$n
-done
-python3 tools/development/audio-fixtures.py /tmp/prog/audio
-SH
-
 # y2-observer.
 FROM locked-env AS observer
 COPY --parents --from=proj initramfs/start.S initramfs/init.c initramfs/*.h kernel/usb \
@@ -292,6 +274,29 @@ export REBORN_CARGO=/opt/rust/bin/cargo Y2_REBORN_COMMIT=$REBORN_COMMIT
 sh /usr/local/lib/branch.sh reborn reborn
 SH
 
+# The small programs post-build needs, made with the toolchain of the stages above.
+FROM codecs AS programs
+# Only for the order: a step more beside the three branches would be a job more.
+COPY --from=small /tmp/wanted /tmp/after-small
+COPY --chown=1000:1000 --parents --from=proj tools/development/fbtest.c \
+    tools/development/abi-check.c tools/development/audio-fixtures.py \
+    tools/production/usb-status.c tools/production/platform-start.c \
+    tools/production/offline-charge.c tools/graphics/offline-charge-art.h kernel/usb \
+    kernel/diagnostic $PROJECT/
+RUN --network=none <<SH
+set -eu
+cd $PROJECT
+mkdir -p /tmp/prog
+cc=$OUT/buildroot/per-package/toolchain-external-bootlin/host/bin/arm-linux-gcc
+$cc -Os -Wall -Wextra -Werror tools/development/fbtest.c -o /tmp/prog/y2-fbtest
+$cc -Os -Wall -Wextra -Werror -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -marm -pthread \
+    tools/development/abi-check.c -o /tmp/prog/y2-abi-check
+for n in usb-status platform-start offline-charge; do
+    $cc -Os -Wall -Wextra -Werror tools/production/$n.c -o /tmp/prog/y2-$n
+done
+python3 tools/development/audio-fixtures.py /tmp/prog/audio
+SH
+
 # The root takes the branches' install results and builds none of our packages again.
 FROM codecs AS rootfs
 COPY --chown=1000:1000 --parents --from=proj buildroot/external.desc buildroot/external.mk \
@@ -346,6 +351,12 @@ fi
 python3 $PROJECT/tools/production/verify-ffmpeg.py --buildroot-output $OUT/buildroot
 [ ! -e /tmp/git-unknown ] ||
     { echo 'ROOTFS GIT QUERIES WITHOUT ANSWER:'; sort /tmp/git-unknown | uniq -c; exit 1; }
+# What packaging checks the output folder's copies against.
+(cd $OUT/buildroot/images && sha256sum rootfs.tar rootfs.ext2 > $OUT/root-images.sha256)
+# For the root's check, under a name without a pattern: for one BuildKit reads the whole tree.
+mkdir -p $OUT/ffmpeg-built
+cd $OUT/buildroot
+cp --parents build/ffmpeg-*/config*.h $OUT/ffmpeg-built/
 SH
 
 # Rescue archive, device trees and boot images, in the locked environment as today.
@@ -369,7 +380,8 @@ RUN --network=none \
     --mount=type=bind,from=dl,source=wireless-regdb,target=/project/.cache/buildroot-dl/wireless-regdb \
     sh /usr/local/lib/images.sh $VARIANT
 
-# The tests. Each leaves a stamp that output and package copy, so neither exists without them;
+# The tests. Each leaves a stamp that output and package copy, so neither exists without them. The
+# platform's and Reborn's run beside the build (check_jobs.sh); the first that fails ends all of it;
 # what they compile is in a tmpfs and in no layer. TEST_RUN is part of each one's key: empty as a
 # rule, so that unchanged inputs run nothing; build.py --fresh-tests gives it a new value.
 FROM base AS test-base
@@ -438,7 +450,8 @@ COPY --chown=1000:1000 --parents --from=proj platform tests/platform_golden.py \
     docs/knowledge/evidence/m5-firmware-inventory.json $PROJECT/
 COPY --chown=1000:1000 --parents --from=reborn docs/ui/previews/v3/boot-layout.json \
     crates/reborn-platform/src/power.rs $REBORN/
-COPY helpers/cargo_test.sh /usr/local/lib/
+COPY helpers/cargo_test.sh helpers/check_jobs.sh /usr/local/lib/
+ARG JOBS= ALONE=
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
     --mount=type=tmpfs,target=/tmp,size=1g \
@@ -446,20 +459,21 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rus
 set -eu
 renice -n 10 -p $$ >/dev/null
 umask 022
-export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=6
+jobs=$(sh /usr/local/lib/check_jobs.sh platform-test)
+export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=$jobs
 export Y2_ALL_TESTS=1
 user() { HOME=/home/builder setpriv --reuid=1000 --regid=1000 --clear-groups "$@"; }
 cd $PROJECT/platform
 user cargo fmt --all --check
-user cargo clippy --offline --locked --all-targets -j6 -- -D warnings
-user sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast -- \
+user cargo clippy --offline --locked --all-targets -j$jobs -- -D warnings
+user sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j$jobs --no-fail-fast -- \
     --skip the_real_stock_system_image
-user cargo build --offline --locked -j6
+user cargo build --offline --locked -j$jobs
 cd $PROJECT
-# Six processors: the harness runs a case on each one it may use.
+# The harness runs a case on each processor it may use.
 export Y2_PLATFORM_RUST=$PROJECT/platform/target/debug/y2-platform PYTHONPATH=.:tests
 # It fails when a golden on disk was not compared with a run.
-user taskset -c 0-5 python3 tests/platform_recorded.py --without power/power-conversation \
+user taskset -c 0-$((jobs - 1)) python3 tests/platform_recorded.py --without power/power-conversation \
     >/tmp/cases.log 2>&1 || { cat /tmp/cases.log; exit 1; }
 grep -E '^(Ran|OK)' /tmp/cases.log
 grep 'recorded cases compared' /tmp/cases.log
@@ -468,10 +482,10 @@ if grep -E '\.\.\. skipped' /tmp/cases.log | grep -v 'no user namespace'; then
 fi
 # Again as root, which this step is: what gives root's rights up proves nothing without them.
 cd $PROJECT/platform
-Y2_ROOT_TESTS=1 sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast -p y2-platform \
+Y2_ROOT_TESTS=1 sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j$jobs --no-fail-fast -p y2-platform \
     -p y2p-core -- --skip the_real_stock_system_image \
     --skip the_started_program_is_991_without_capabilities
-sh /usr/local/lib/cargo_test.sh 600 --offline --locked -j6 -p y2-platform the_started_program_is_991_without_capabilities \
+sh /usr/local/lib/cargo_test.sh 600 --offline --locked -j$jobs -p y2-platform the_started_program_is_991_without_capabilities \
     >/tmp/started.log || { cat /tmp/started.log; exit 1; }
 grep -q '^test result: ok. 1 passed' /tmp/started.log || { echo 'it did not run'; exit 1; }
 echo passed > /stamp/platform-test
@@ -480,6 +494,7 @@ SH
 # FFmpeg for this machine, which Reborn's tests link: the version and archive of the image's.
 FROM test-base AS ffmpeg-host
 COPY --parents --from=proj tools/production/ffmpeg9.py /in/
+ARG JOBS= ALONE=
 RUN --network=none --mount=type=bind,from=dl,source=ffmpeg,target=/dl \
     --mount=type=tmpfs,target=/build <<SH
 set -eu
@@ -493,10 +508,22 @@ cd /build
     { tail -n 40 /build/configure.log; exit 1; }
 # Left out without a word when zlib's headers are missing; covers and skins need it.
 grep -q 'CONFIG_PNG_DECODER 1' config_components.h || { echo 'FFmpeg without PNG'; exit 1; }
-nice make -j6 >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
+# Built with the short checks (early): all but one job for each of those three, or all.
+jobs=$(nproc)
+[ $jobs -le ${JOBS:-12} ] || jobs=${JOBS:-12}
+[ -n "$ALONE" ] || [ $jobs -le 3 ] || jobs=$((jobs - 3))
+nice make -j$jobs >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
 make install >/dev/null
 rm -rf /ffmpeg/share
 SH
+
+# The short checks and the FFmpeg Reborn's check needs, built by themselves before the long steps
+# share the jobs.
+FROM scratch AS early
+COPY --link --from=env-check /env-checked /
+COPY --link --from=observer-test /observer-selftest /
+COPY --link --from=kernel-check /kernel-check /
+COPY --link --from=ffmpeg-host /ffmpeg /ffmpeg
 
 # Reborn: format, clippy, its tests and the Wi-Fi Share page's. REBORN_ALL_TESTS makes a test that
 # lacks something fail instead of passing without a word. Left out by name, with --skip below: three
@@ -507,15 +534,17 @@ COPY --chown=1000:1000 --from=reborn . $REBORN/
 # The image's fallback fonts, checked against their packages' hashes.
 COPY --parents --from=dl y2-font-noto-* /fonts/
 COPY --parents --from=proj tools/development/test-fonts.py buildroot/package/y2-font-* $PROJECT/
-COPY helpers/cargo_test.sh /usr/local/lib/
+COPY helpers/cargo_test.sh helpers/check_jobs.sh /usr/local/lib/
 USER builder
+ARG JOBS= ALONE=
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
     --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=$REBORN/target <<SH
 set -eu
 renice -n 10 -p $$ >/dev/null
 umask 022
-export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=6
+jobs=$(sh /usr/local/lib/check_jobs.sh reborn-test)
+export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=$jobs
 export PKG_CONFIG_PATH=/ffmpeg/lib/pkgconfig LD_LIBRARY_PATH=/ffmpeg/lib
 # On the layer's disk, as on a host: one test reads a folder in the order ext4 gives.
 export CARGO_INCREMENTAL=0 TMPDIR=/var/tmp/reborn
@@ -528,10 +557,10 @@ while read -r font; do export "$font"; done < /tmp/fonts.env
 export REBORN_ALL_TESTS=1
 cd $REBORN
 cargo fmt --all --check
-cargo clippy --offline --locked --workspace --all-targets -j6 -- -D warnings
+cargo clippy --offline --locked --workspace --all-targets -j$jobs -- -D warnings
 # cargo starts programs in this step with signal 32 ignored, which glibc lets nobody undo. The one
 # test that looks at that is run by the shell instead.
-sh /usr/local/lib/cargo_test.sh 1800 --offline --locked --workspace --no-fail-fast -j6 -- \
+sh /usr/local/lib/cargo_test.sh 1800 --offline --locked --workspace --no-fail-fast -j$jobs -- \
     --skip a_case_only_rename_is_not_a_taken_name --skip a_card_that_fills_up_is_told_at_once \
     --skip a_full_card_takes_the_copies_before_a_save_fails \
     --skip install_as_root_gives_state_to_user_990 \
@@ -560,7 +589,7 @@ COPY --parents --from=proj tools/production/verify-ffmpeg.py tools/connectivity/
 COPY helpers/check_root.py helpers/key_files.py /usr/local/lib/
 COPY helpers/templates /usr/local/lib/templates
 # Not the whole Buildroot folder: BuildKit reads every file of a mount to know whether it changed.
-COPY --parents --from=rootfs $OUT/buildroot/./build/ffmpeg-*/config*.h /built/
+COPY --from=rootfs $OUT/ffmpeg-built/ /built/
 ARG VARIANT=private
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rootfs,source=$OUT/buildroot/target,target=/built/target \
@@ -571,9 +600,46 @@ python3 /usr/local/lib/check_root.py /rootfs.tar $VARIANT /project > /root-test
 echo passed >> /root-test
 SH
 
-# What packaging reads, and no more: package.py loads this into docker's image store. From the
-# Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
-# firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
+# For a release only: build.py --target legal --public. No other target reaches these two stages. Buildroot's
+# licence folder of the root above, and its programs checked under qemu. What rootfs lacks of our packages'
+# sources is added whole: a missing file would be missing in the source archives.
+FROM rootfs AS legal-run
+COPY --chown=1000:1000 --parents --from=proj tools/connectivity tools/graphics tools/update tools/usb platform \
+    tools/production/check_elf.py tools/production/check_installed_arm.py $PROJECT/
+COPY --chown=1000:1000 --from=reborn . $REBORN/
+COPY --chown=1000:1000 --parents --from=dl y2-* $BR2_DL_DIR/
+# y2-mtp takes both when it is patched.
+COPY --chown=1000:1000 --from=linux-source /src/include/uapi/linux/openat2.h \
+    $PROJECT/.cache/sources/linux-6.18/include/uapi/linux/
+COPY --chown=1000:1000 --from=kernel /headers/unistd-eabi.h \
+    $OUT/kernel/arch/arm/include/generated/uapi/asm/
+COPY helpers/legal.sh /usr/local/lib/
+RUN --network=none <<SH
+set -eu
+# As for the root: its makefiles ask the git stand-in the same.
+export Y2_GIT_COMMIT=$GIT_COMMIT Y2_GIT_TIME=$GIT_TIME Y2_GIT_DESCRIBE=$GIT_DESCRIBE
+export Y2_REBORN_COMMIT=$REBORN_COMMIT Y2_PLATFORM_TREE=$PLATFORM_TREE Y2_BUILD_ID=$BUILD_ID
+sh /usr/local/lib/legal.sh $VARIANT
+python3 $PROJECT/tools/production/check_elf.py $OUT/buildroot/target
+SH
+# As root, for chroot: a step has no user namespace for bwrap.
+USER root
+RUN --network=none --mount=type=bind,from=env,source=usr/bin/qemu-arm,target=$PROJECT/.cache/environment/usr/bin/qemu-arm \
+    nice python3 $PROJECT/tools/production/check_installed_arm.py --build $OUT --chroot
+
+FROM scratch AS legal
+ARG WORK NAME
+COPY --link --from=root-test /root-test /checks/root
+COPY --link --from=legal-run $WORK/Y2Linux/out/$NAME/buildroot/legal-info /legal-info
+COPY --link --from=legal-run $WORK/Y2Linux/out/$NAME/installed-arm-tools.json \
+    $WORK/Y2Linux/out/$NAME/arm-* $WORK/Y2Linux/out/$NAME/versions.json \
+    $WORK/Y2Linux/out/$NAME/logs/legal-info.log /
+
+# What packaging reads, and no more: build.py loads this into docker's image store. From the
+# Buildroot tree the root, and its fakeroot and mkfs.ext4 with their libraries. Not the root's tar
+# and ext4: output has them, and tools/image/package.py binds them into a container of this image,
+# which has their sums from here (root_images.sh). The stock firmware is not given to BuildKit: it is
+# bound there too.
 FROM base AS package
 # The same stamps as output's, outside everything package.sh takes into the package.
 COPY --link --from=env-check /env-checked /checks/environment
@@ -584,7 +650,6 @@ COPY --link --from=platform-test /stamp/platform-test /checks/platform
 COPY --link --from=reborn-test /stamp/reborn-test /checks/reborn
 COPY --link --from=root-test /root-test /checks/root
 COPY --from=rootfs $OUT/buildroot/.config $OUT/buildroot/
-COPY --from=rootfs $OUT/buildroot/images $OUT/buildroot/images
 COPY --from=rootfs $OUT/buildroot/target $OUT/buildroot/target
 COPY --from=rootfs $OUT/buildroot/host/bin $OUT/buildroot/host/bin
 COPY --from=rootfs $OUT/buildroot/host/sbin $OUT/buildroot/host/sbin
@@ -593,14 +658,15 @@ COPY --from=rootfs $OUT/buildroot/host/lib/libfakeroot* $OUT/buildroot/host/lib/
     $OUT/buildroot/host/lib/libcom_err.so* $OUT/buildroot/host/lib/libe2p.so* \
     $OUT/buildroot/host/lib/libblkid.so* $OUT/buildroot/host/lib/libuuid.so* \
     $OUT/buildroot/host/lib/
-COPY --from=rootfs $OUT/versions.json $OUT/kernel-source-commit $OUT/
+COPY --from=rootfs $OUT/versions.json $OUT/kernel-source-commit $OUT/root-images.sha256 $OUT/
 COPY --from=br-source $BRSRC/COPYING $BRSRC/
 COPY --from=dl wireless-regdb $PROJECT/.cache/buildroot-dl/wireless-regdb/
 # The source notice asks git in both source folders; Reborn's is not needed otherwise.
 RUN --network=none install -d $REBORN
 COPY helpers/package-git /usr/local/bin/git
 COPY helpers/package-ssh-keygen /usr/local/bin/ssh-keygen
-COPY helpers/package.sh helpers/keyroot.py helpers/key_files.py /usr/local/lib/
+COPY helpers/package.sh helpers/root_images.sh helpers/keyroot.py helpers/key_files.py \
+    /usr/local/lib/
 COPY helpers/templates /usr/local/lib/templates
 COPY --chown=1000:1000 --parents --from=proj tools/production/package.py \
     tools/production/validate.py tools/production/layout.py tools/production/owner_data.py \
@@ -641,3 +707,8 @@ COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/logs /logs
 COPY --link --from=small $WORK/Y2Linux/out/$NAME/carry/logs /logs
 COPY --link --from=platform $WORK/Y2Linux/out/$NAME/carry/logs /logs
 COPY --link --from=reborn-build $WORK/Y2Linux/out/$NAME/carry/logs /logs
+
+# With --package: output, and the package's stage made in the same docker call, so that its copies
+# run beside the checks and not after them. The one file it adds is a stamp output has already.
+FROM output AS output-and-package
+COPY --link --from=package /checks/root /checks/root

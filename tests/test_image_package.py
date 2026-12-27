@@ -18,13 +18,15 @@ class Command(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         self.stock, self.export = root / 'stock', root / 'export'
+        self.images = root / 'images'
+        self.images.mkdir()
         self.stock.mkdir()
         self.export.mkdir()
         self.key = root / 'owner.pub'
         self.key.write_text('ssh-ed25519 AAAA made-up\n')
 
     def command(self, **changed):
-        given = {'image': 'img', 'stock': self.stock, 'export': self.export,
+        given = {'image': 'img', 'images': self.images, 'stock': self.stock, 'export': self.export,
                  'public_key': self.key, 'public': False, **changed}
         return package.command(**given)
 
@@ -37,7 +39,8 @@ class Command(unittest.TestCase):
         self.assertIn('--network=none', line)
         self.assertIn('--rm', line)
         self.assertEqual(self.mounts(line),
-                         [f'{self.stock}:{self.stock}:ro', f'{self.export}:/export',
+                         [f'{self.images}:/root-images:ro', f'{self.stock}:{self.stock}:ro',
+                          f'{self.export}:/export',
                           f'{self.key}:/owner.pub:ro'])
         self.assertEqual(line[-2:], ['--stock', str(self.stock)])
 
@@ -63,6 +66,55 @@ class Command(unittest.TestCase):
         (self.export / 'old').write_text('x')
         with self.assertRaisesRegex(SystemExit, 'empty'):
             self.command()
+
+
+@unittest.skipUnless(shutil.which('sh') and shutil.which('sha256sum'), 'needs sh and sha256sum')
+class RootImages(unittest.TestCase):
+    """helpers/root_images.sh: the root's two files come from the output folder, which anybody can write."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.given, self.build = Path(temp.name) / 'given', Path(temp.name) / 'build'
+        self.given.mkdir()
+        (self.build / 'buildroot').mkdir(parents=True)
+        for name in ('rootfs.tar', 'rootfs.ext2'):
+            (self.given / name).write_text(name)
+        sums = subprocess.run(['sha256sum', 'rootfs.tar', 'rootfs.ext2'], cwd=self.given, text=True,
+                              capture_output=True, check=True).stdout
+        (self.build / 'root-images.sha256').write_text(sums)
+
+    def run_helper(self):
+        return subprocess.run(['sh', str(HELPERS / 'root_images.sh'), str(self.given), str(self.build)],
+                              text=True, capture_output=True)
+
+    def test_they_are_laid_out_as_buildroot_does(self):
+        done = self.run_helper()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        images = self.build / 'buildroot/images'
+        self.assertEqual((images / 'rootfs.tar').read_text(), 'rootfs.tar')
+        self.assertEqual((images / 'rootfs.ext4').readlink(), Path('rootfs.ext2'))
+        self.assertEqual((images / 'rootfs.ext4').read_text(), 'rootfs.ext2')
+
+    def test_another_file_or_none_ends_it(self):
+        for name in ('rootfs.tar', 'rootfs.ext2'):
+            with self.subTest(name):
+                kept = (self.given / name).read_text()
+                (self.given / name).write_text('other')
+                done = self.run_helper()
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(f'{name}: FAILED', done.stdout)
+                (self.given / name).unlink()
+                done = self.run_helper()
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(f'{name}: not in the output folder', done.stdout)
+                (self.given / name).write_text(kept)
+        (self.build / 'root-images.sha256').write_text('')
+        self.assertNotEqual(self.run_helper().returncode, 0)
+
+    def test_it_runs_before_anything_reads_them(self):
+        script = (HELPERS / 'package.sh').read_text()
+        self.assertLess(script.index('root_images.sh /root-images $build\n'), script.index('keyroot.py $build'))
 
 
 @unittest.skipUnless(shutil.which('sh'), 'needs sh')

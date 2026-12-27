@@ -112,6 +112,37 @@ library search paths of its own location; resume it in place or build afresh.
 The result is `out/y2-build/BOOTIMG.img` (kernel and rescue initramfs) and
 `out/y2-build/buildroot/images/` (root filesystem).
 
+### The build in containers (BuildKit)
+
+`tools/image/build.py` builds the same image from two commits with BuildKit, runs the checks and can
+package (`--help` lists the options). It needs a rootless docker under the context name `rootless`,
+and the folders `tools/build/prepare.py` fills. It makes four docker calls: the quality limits, before
+anything is compiled; the kernel; the short checks and the FFmpeg the tests use; then everything
+else, with the platform's and Reborn's checks beside it. The first check that fails ends the build and is named in its last line;
+then no output exists. An older output or package folder is refused and left as it is.
+
+It runs 12 jobs in all, the checks' counted, and never more than there are processors, except that
+each of the five steps side by side has at least one. `--jobs N` (5 to 12) lowers that. What a change
+of the shares, all in `tools/image`, builds or runs again:
+
+| Change | Again |
+| --- | --- |
+| `helpers/check_jobs.sh` (the checks' shares) | The platform's and Reborn's checks; nothing of the image |
+| `helpers/jobs.sh` (the build's shares) | Our packages, the root and what is made from it; not the kernel, not those two checks |
+| `--jobs N` | The kernel, our packages, the root, those two checks and the FFmpeg they use |
+| The kernel step's own count (`Dockerfile`) | The kernel and what uses it |
+
+None of them changes a byte of the image. The third-party packages are built again by none of them.
+
+A build with `--package` in which the kernel, the third-party packages and the codecs come from
+BuildKit's cache and everything of ours is made and checked again took 814 to 820 s on the reference
+machine (12 of 12 processors, Xeon E5-2650 at 2 GHz), the slower one beside other work, and 970 s when
+the tests' FFmpeg had to be made too. A public build that makes its codecs anew took 1082 s.
+When the cache stands at docker's limit (`defaultKeepStorage`), docker can throw away
+layers this build has just made, as they have been used least. The `package` call then makes them once
+more: in one run that cost 8 minutes, and nothing else. `docker --context rootless buildx du` shows the
+cache's size.
+
 ### Last.fm app key (optional)
 
 Last.fm needs an API account (last.fm/api/account/create). Give its key and shared secret, never in the source, to the
@@ -210,6 +241,17 @@ sequence outside that key's range. A key whose purpose there is not `release` is
 
 A release holds no MediaTek file, no libfreeaptx and no Last.fm or report-upload key: `build` refuses to
 start while one of the key variables is set, and ends when one of these is in the root, naming its path.
+
+`build` can also take what the BuildKit build made, instead of building in `out/build`. Both runs of
+`tools/image/build.py` and `release.py` are of the same two commits, and neither has a key:
+
+```sh
+python3 tools/image/build.py --linux . --reborn ../Y2Reborn --public --fresh-tests --contexts "$CTX" --out "$IMAGE" \
+    --package "$PACKAGE" --stock "$STOCK"
+python3 tools/image/build.py --linux . --reborn ../Y2Reborn --public --contexts "$CTX" --reuse-contexts \
+    --out "$LEGAL" --target legal                                  # licence folder, checks of the installed programs
+python3 tools/production/release.py build --label 73 --stock "$STOCK" --from-image "$PACKAGE" --legal "$LEGAL"
+```
 
 `sign` can run on another computer. Copy the `unsigned` folder there and add `--input FOLDER`. It needs a
 checkout of Y2Linux, Python 3.11 or later and libsodium (macOS: `brew install python libsodium`), and
