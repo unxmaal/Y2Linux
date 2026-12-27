@@ -79,8 +79,11 @@ class Stamps(unittest.TestCase):
 
 class CargoTest(unittest.TestCase):
     """helpers/cargo_test.sh SECONDS ARGUMENTS: cargo test, with what failed said last."""
-    def run_helper(self, cargo, seconds='20'):
+    def run_helper(self, cargo, seconds='20', timeout=None):
         with tempfile.TemporaryDirectory() as folder:
+            if timeout:
+                (Path(folder) / 'timeout').write_text('#!/bin/sh\n' + timeout)
+                (Path(folder) / 'timeout').chmod(0o755)
             program = Path(folder) / 'cargo'
             program.write_text('#!/bin/sh\n' + cargo)
             program.chmod(0o755)
@@ -123,6 +126,23 @@ exit 101
         done = self.run_helper('echo "test a ... ok"\nexec sleep 30\n', '1')
         self.assertEqual(done.returncode, 1)
         self.assertIn('stopped after 1 seconds: a test hangs', done.stdout)
+
+    def test_a_hang_is_named_with_busyboxs_timeout_too(self):
+        # That one becomes the program and is ended by its child: 143, a SIGTERM like any other.
+        busybox = ('shift 2; limit=$1; shift; me=$$\n'
+                   '(sleep $limit; kill -TERM $me) >/dev/null 2>&1 &\nexec "$@"\n')
+        done = self.run_helper('echo "test a ... ok"\nexec sleep 30\n', '1', busybox)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('failed (143)', done.stdout)
+        self.assertIn('stopped after 1 seconds: a test hangs', done.stdout)
+
+    def test_another_signal_is_no_hang(self):
+        for signal, status in (('TERM', 143), ('KILL', 137)):
+            with self.subTest(signal):
+                done = self.run_helper(f'kill -{signal} $$\n')
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(f'failed ({status})', done.stdout)
+                self.assertNotIn('a test hangs', done.stdout)
 
     def test_both_stages_use_it(self):
         for stage in ('platform-test', 'reborn-test'):
