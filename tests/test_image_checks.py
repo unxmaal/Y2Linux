@@ -197,7 +197,7 @@ class Platform(unittest.TestCase):
 
     def test_every_program_keeps_to_the_steps_share(self):
         text = text_of('platform-test')
-        self.assertIn('jobs=$(sh /usr/local/lib/jobs.sh platform-test)', text)
+        self.assertIn('jobs=$(sh /usr/local/lib/check_jobs.sh platform-test)', text)
         self.assertEqual(set(re.findall(r'-j(\S+)', text)), {'$jobs'})
         self.assertIn('RUST_TEST_THREADS=$jobs', text)
         self.assertIn('taskset -c 0-$((jobs - 1)) python3 tests/platform_recorded.py', text)
@@ -210,11 +210,11 @@ class Reborn(unittest.TestCase):
                      'share/tests/page.test.mjs', 'umask 022', 'from=rust,',
                      'type=tmpfs,target=$REBORN/target', '--from=ffmpeg-host /ffmpeg'):
             self.assertIn(part, text)
-        self.assertIn('jobs=$(sh /usr/local/lib/jobs.sh reborn-test)', text)
+        self.assertIn('jobs=$(sh /usr/local/lib/check_jobs.sh reborn-test)', text)
         self.assertEqual(set(re.findall(r'-j(\S+)', text)), {'$jobs'})
         self.assertIn('RUST_TEST_THREADS=$jobs', text)
         # Built only before it, so out of the same share.
-        self.assertIn('make -j$(sh /usr/local/lib/jobs.sh reborn-test) ', text_of('ffmpeg-host'))
+        self.assertIn('make -j$(sh /usr/local/lib/check_jobs.sh reborn-test) ', text_of('ffmpeg-host'))
 
     def test_what_a_step_cannot_have_is_left_out_by_name(self):
         text = text_of('reborn-test')

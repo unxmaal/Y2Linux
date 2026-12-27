@@ -27,7 +27,14 @@ class Shares(unittest.TestCase):
         nproc = self.bin / 'nproc'
         nproc.write_text(f'#!/bin/sh\necho {processors}\n')
         nproc.chmod(0o755)
-        done = subprocess.run(['sh', str(HELPERS / 'jobs.sh'), name], capture_output=True, text=True,
+        script = HELPERS / ('check_jobs.sh' if name in CHECKS else 'jobs.sh')
+        line = ['sh', str(script), name]
+        if name == 'kernel':
+            # A line of its own step: see Keys.
+            found = re.search(r'^jobs=.*\n\[ .*$', text_of('kernel'), re.M)
+            self.assertTrue(found, 'the kernel does not count its jobs itself')
+            line = ['sh', '-c', 'set -eu\n' + found.group() + '\necho $jobs']
+        done = subprocess.run(line, capture_output=True, text=True,
                               env={'PATH': f'{self.bin}:/usr/bin:/bin', 'JOBS': jobs,
                                    'ALONE': alone})
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -59,22 +66,41 @@ class Shares(unittest.TestCase):
                                  processors)
                 self.assertLessEqual(2 * self.share('root', processors) + checks, processors)
 
-    def test_every_stage_has_at_least_one(self):
-        for name in ('kernel', 'root', *BRANCHES, *CHECKS):
-            self.assertEqual(self.share(name, 1), 1, name)
+    def test_with_few_processors_every_step_still_runs(self):
+        for processors in (1, 2, 3, 4):
+            for name in ('root', *BRANCHES, *CHECKS):
+                with self.subTest(name, processors=processors):
+                    self.assertEqual(self.share(name, processors), 1)
+            self.assertEqual(self.share('kernel', processors), processors)
 
     def test_the_smaller_of_both_counts(self):
         self.assertEqual(self.share('kernel', 4, '6'), 4)
         self.assertEqual(self.share('kernel', 8, '6'), 6)
 
     def test_an_unknown_stage_is_an_error(self):
-        self.assertNotEqual(subprocess.run(['sh', str(HELPERS / 'jobs.sh'), 'x'],
-                                           capture_output=True).returncode, 0)
+        for script in ('jobs.sh', 'check_jobs.sh'):
+            self.assertNotEqual(subprocess.run(['sh', str(HELPERS / script), 'x'],
+                                               capture_output=True).returncode, 0)
+
+
+class Keys(unittest.TestCase):
+    """A file a stage copies is part of its key, and of every later stage's: who reads which share."""
+
+    def readers(self, name):
+        return {stage for stage, (_, words) in stages().items()
+                if any(word == 'COPY' and f'helpers/{name}' in rest.split() for word, rest in words)}
+
+    def test_no_share_is_in_the_kernels_key(self):
+        self.assertNotIn('jobs.sh', text_of('kernel'))
+
+    def test_another_share_of_the_checks_builds_nothing_of_ours_again(self):
+        self.assertEqual(self.readers('check_jobs.sh'), {'platform-test', 'reborn-test', 'ffmpeg-host'})
+        self.assertEqual(self.readers('jobs.sh'), {'branch', 'rootfs'})
 
 
 class Stages(unittest.TestCase):
     def test_the_stages_take_their_share_and_are_niced(self):
-        self.assertIn('nice make -C /src O=/build/kernel -j$(sh /usr/local/lib/jobs.sh kernel) ',
+        self.assertIn('nice make -C /src O=/build/kernel -j$jobs ',
                       text_of('kernel'))
         branch = (HELPERS / 'branch.sh').read_text()
         self.assertIn('jobs=$(sh /usr/local/lib/jobs.sh $name)', branch)
@@ -116,9 +142,12 @@ class Option(unittest.TestCase):
     def test_more_than_twelve_or_less_than_one_for_each_step_is_refused(self):
         # Five steps run side by side, and each has at least one.
         for value in ('0', '4', '13', '-1', 'x'):
+            said = io.StringIO()
             with self.subTest(value), self.assertRaises(SystemExit), \
-                    contextlib.redirect_stderr(io.StringIO()):
+                    contextlib.redirect_stderr(said):
                 self.parsed('--jobs', value)
+            self.assertIn('from 5 to 12: five steps run side by side, each with one job at least',
+                          ' '.join(said.getvalue().split()))
 
 
 class Branch(unittest.TestCase):
