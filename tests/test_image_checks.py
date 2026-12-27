@@ -1,4 +1,5 @@
 """The checks inside the image build: their stages, their stamps and the root's own check."""
+import os
 import io
 import json
 from pathlib import Path
@@ -105,8 +106,14 @@ class CargoTest(unittest.TestCase):
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def test_a_pass_is_a_pass(self):
-        done = self.run_helper('echo "ran $*"\necho "test a ... ok"\n')
-        self.assertEqual((done.returncode, done.stdout), (0, 'ran test --locked -j6\ntest a ... ok\n'))
+        done = self.run_helper('echo "ran $*"\n')
+        self.assertEqual((done.returncode, done.stdout),
+                         (0, 'ran test --no-run --locked -j6\nran test --locked -j6\n'))
+
+    def test_it_compiles_niced_and_runs_the_tests_at_its_own_priority(self):
+        own = os.nice(0)
+        done = self.run_helper('echo "$2 $(nice)"\n')
+        self.assertEqual(done.stdout, f'--no-run {min(own + 10, 19)}\n--locked {own}\n')
 
     def test_the_failed_tests_are_said_last(self):
         done = self.run_helper("""cat <<X
@@ -133,6 +140,7 @@ exit 101
         done = self.run_helper('echo "error[E0308]: mismatched types"\nexit 101\n')
         self.assertEqual(done.returncode, 1)
         self.assertTrue(done.stdout.endswith('(101):\nerror[E0308]: mismatched types\n'))
+        self.assertEqual(done.stdout.count('E0308'), 2, 'compiled once, then said at the end')
 
     def test_a_test_that_hangs_ends_the_build(self):
         done = self.run_helper('echo "test a ... ok"\nexec sleep 30\n', '1')
