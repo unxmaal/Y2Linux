@@ -259,10 +259,14 @@ class Trust(ReleaseCase):
         self.write_trust({**self.trusted, 'minimum_sequence': 700, 'maximum_sequence': 700})
         self.sign()
 
-    def test_a_development_key_passes_as_on_the_player(self):
-        # y2-update-core asks for the purpose only when a manifest wants a downgrade, which none here does.
-        self.write_trust({**self.trusted, 'purpose': 'development', 'allow_downgrade': True})
-        self.sign()
+    def test_a_key_that_is_not_for_releases_is_refused(self):
+        # Stricter than the player, which asks for the purpose only when a manifest wants a downgrade.
+        for purpose in ('development', '', 'Release', None):
+            with self.subTest(purpose):
+                self.write_trust({**self.trusted, 'purpose': purpose})
+                self.refused(KEY_ID, 'release')
+        self.write_trust({name: value for name, value in self.trusted.items() if name != 'purpose'})
+        self.refused(KEY_ID, 'release')
 
     def test_the_checkouts_own_file_is_the_default(self):
         own = self.project / 'tools/update/trust.json'
@@ -276,7 +280,8 @@ class Trust(ReleaseCase):
                       '--key', self.key, '--key-id', KEY_ID, '--trust', self.trust)
 
     def test_withdraw_checks_the_key_before_its_first_connection(self):
-        for changed in ({'id': 'another'}, {'public_key_hex': '7f' * 32}, {'status': 'revoked'}):
+        for changed in ({'id': 'another'}, {'public_key_hex': '7f' * 32}, {'status': 'revoked'},
+                        {'purpose': 'development'}, {'purpose': None}):
             self.write_trust({**self.trusted, **changed})
             with self.subTest(changed), self.alone(), self.assertRaises(SystemExit) as stopped:
                 self.withdraw()
