@@ -141,9 +141,27 @@ of the shares, all in `tools/image`, builds or runs again:
 | `helpers/check_jobs.sh` (the checks' shares) | The platform's and Reborn's checks; nothing of the image |
 | `helpers/jobs.sh` (the build's shares) | Our packages, the root and what is made from it; not the kernel, not those two checks |
 | `--jobs N` | The kernel, our packages, the root, those two checks and the FFmpeg they use |
-| The kernel step's own count (`Dockerfile`) | The kernel and what uses it |
+| The kernel steps' own count (`Dockerfile`) | The kernel and what uses it |
 
 None of them changes a byte of the image. The third-party packages are built again by none of them.
+
+The kernel is made in two layers. The lower one (`kernel-base`) holds every object that is not ours, the
+upper one compiles our drivers and links:
+
+| Change | Again |
+| --- | --- |
+| A file of `kernel/platform`, `kernel/audio`, `kernel/usb`, `kernel/diagnostic` | The upper layer: our drivers and the link |
+| A header that the patched kernel includes (named at `kernel-base` in the `Dockerfile`), a patch, `production.config` | Both layers |
+
+On the same machine, with nothing else running, one build each: with a kernel driver changed and all
+else from the cache, a build with `--package` took 508 s; the same with the kernel in one layer took
+914 s. With a driver, the platform and a small program changed and every check run again it took 955 s
+(Reborn with mogrix's rules, whose check alone takes 680 s). When both layers are made anew, that costs
+more than one compile did: 989 s against 604 s for a changed `production.config`, measured once beside
+other work.
+
+The build fails when an object of the lower layer comes from a file of ours (`helpers/kernel_base.py`), and
+a patch that includes a further header of ours does not compile until the `Dockerfile` names it.
 
 A build with `--package` in which the kernel, the third-party packages and the codecs come from
 BuildKit's cache and everything of ours is made and checked again took 814 to 820 s on the reference

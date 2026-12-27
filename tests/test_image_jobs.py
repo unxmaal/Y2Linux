@@ -29,7 +29,7 @@ class Shares(unittest.TestCase):
         nproc.chmod(0o755)
         script = HELPERS / ('check_jobs.sh' if name in CHECKS else 'jobs.sh')
         line = ['sh', str(script), name]
-        if name in ('kernel', 'ffmpeg-host'):
+        if name in ('kernel', 'kernel-base', 'ffmpeg-host'):
             # Lines of its own step: see Keys.
             found = re.search(r'^jobs=.*(\n(\[|jobs=) .*)+$', text_of(name), re.M)
             self.assertTrue(found, f'{name} does not count its jobs itself')
@@ -41,13 +41,13 @@ class Shares(unittest.TestCase):
         return int(done.stdout)
 
     def test_twelve_in_all_on_a_large_machine(self):
-        self.assertEqual(self.share('kernel', 64), 12)
+        self.assertEqual([self.share(name, 64) for name in ('kernel-base', 'kernel')], [12, 12])
         self.assertEqual([self.share(name, 64) for name in BRANCHES], [1, 2, 3])
         self.assertEqual([self.share(name, 64) for name in CHECKS], [4, 2])
         self.assertEqual(self.share('root', 64), 3)
 
     def test_a_lower_number_lowers_the_checks_too(self):
-        self.assertEqual(self.share('kernel', 64, '6'), 6)
+        self.assertEqual([self.share(name, 64, '6') for name in ('kernel-base', 'kernel')], [6, 6])
         self.assertEqual([self.share(name, 64, '6') for name in BRANCHES], [1, 1, 1])
         self.assertEqual([self.share(name, 64, '6') for name in CHECKS], [2, 1])
         self.assertEqual(self.share('root', 64, '6'), 1)
@@ -98,7 +98,7 @@ class Keys(unittest.TestCase):
                 if any(word == 'COPY' and f'helpers/{name}' in rest.split() for word, rest in words)}
 
     def test_no_share_is_in_the_kernels_key(self):
-        self.assertNotIn('jobs.sh', text_of('kernel'))
+        self.assertNotIn('jobs.sh', text_of('kernel-base') + text_of('kernel'))
         self.assertNotIn('jobs.sh', text_of('ffmpeg-host'))
 
     def test_another_share_of_the_checks_builds_nothing_of_ours_again(self):
@@ -108,8 +108,8 @@ class Keys(unittest.TestCase):
 
 class Stages(unittest.TestCase):
     def test_the_stages_take_their_share_and_are_niced(self):
-        self.assertIn('nice make -C /src O=/build/kernel -j$jobs ',
-                      text_of('kernel'))
+        for name in ('kernel-base', 'kernel'):
+            self.assertIn('nice make -C /src O=/build/kernel -j$jobs ', text_of(name))
         branch = (HELPERS / 'branch.sh').read_text()
         self.assertIn('jobs=$(sh /usr/local/lib/jobs.sh $name)', branch)
         self.assertIn('br() { nice make ', branch)
@@ -123,7 +123,7 @@ class Stages(unittest.TestCase):
             self.assertLess(text.index('renice'), text.index('cargo fmt'), name)
 
     def test_the_lower_number_reaches_every_stage_that_shares(self):
-        for name in ('kernel', 'small', 'platform', 'reborn-build', 'rootfs', 'ffmpeg-host', *CHECKS):
+        for name in ('kernel-base', 'kernel', 'small', 'platform', 'reborn-build', 'rootfs', 'ffmpeg-host', *CHECKS):
             declared = [rest for word, rest in stages()[name][1] if word == 'ARG']
             self.assertTrue(any('JOBS=' in rest.split() for rest in declared), name)
 
