@@ -108,13 +108,28 @@ fn volume(
             &["blkid", "-p", "-s", "UUID", "-o", "value", &mount.source],
             command::TIMEOUT,
         );
+        // Looked at again after the wait: the card may have been swapped meanwhile.
+        let late = y2p_core::volume::answered_late(root, mount, &answer)
+            && device_instance(root, device_id) == instance;
         if answer.ok {
             uuid = answer
                 .output
                 .filter(|o| !o.is_empty())
                 .map_or(Value::Null, Value::String);
+        } else if late
+            && target == "/media/sd"
+            && claim.of_boot(boot.as_deref())
+            && claim.mount_id == Some(mount_id)
+            && claim.device_id.as_deref() == Some(device_id)
+            && instance.is_some()
+            && claim.source_instance == instance
+        {
+            // A card busy writing answers late: this mount keeps the UUID it was admitted with.
+            uuid = claim.uuid.clone().map_or(Value::Null, Value::String);
         }
-        if expected_uuid(target).is_some_and(|expected| uuid.as_str() != Some(expected)) {
+        if late {
+            reason = Some("identity_late");
+        } else if expected_uuid(target).is_some_and(|expected| uuid.as_str() != Some(expected)) {
             (state, reason) = (VolumeState::Failed, Some("filesystem_identity_invalid"));
         }
         if target == "/media/sd" {

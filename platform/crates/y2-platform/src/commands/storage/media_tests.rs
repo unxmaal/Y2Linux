@@ -420,6 +420,52 @@ fn exfat_mount_claim_failed_eject_and_card_swap() {
 }
 
 #[test]
+fn a_busy_card_that_answers_late_stays_ready_while_it_is_the_same_card() {
+    let card = Card::new("exfat");
+    card.operation("mount");
+    card.special(|argv, _| {
+        (argv[0] == "blkid").then(|| answer(false, Some("command_timeout"), None))
+    });
+    let sd = card.sd();
+    assert_eq!(sd["state"], "Ready", "{}", sd["reason"]);
+    assert_eq!(sd["uuid"], "card-uuid-one");
+    assert_eq!(sd["reason"], "identity_late");
+    card.fixture.put(&format!("{DISK}/diskseq"), "99");
+    assert_eq!(card.sd()["state"], "Failed");
+}
+
+#[test]
+fn a_card_swapped_or_gone_while_blkid_was_late_is_not_ready() {
+    for (file, now) in [
+        (format!("{DISK}/diskseq"), "18"),
+        ("/proc/self/mountinfo".into(), ""),
+    ] {
+        let card = Card::new("exfat");
+        card.operation("mount");
+        let path = card.path(&file);
+        card.special(move |argv, _| {
+            (argv[0] == "blkid").then(|| {
+                fs::write(&path, now).unwrap();
+                answer(false, Some("command_timeout"), None)
+            })
+        });
+        assert_eq!(
+            card.sd()["reason"],
+            "mount_claim_changed_or_missing",
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn a_card_blkid_cannot_name_is_not_the_claimed_one() {
+    let card = Card::new("exfat");
+    card.operation("mount");
+    card.special(|argv, _| (argv[0] == "blkid").then(|| command_failed(None)));
+    assert_eq!(card.sd()["reason"], "mount_claim_changed_or_missing");
+}
+
+#[test]
 fn uuidless_fat_identity_needs_geometry_and_detects_replacement() {
     let card = Card::new("exfat");
     card.fixture.put("/sys/class/block/mmcblk1p1/start", "2048");
