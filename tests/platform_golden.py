@@ -18,7 +18,8 @@ The Rust host build honours below a fixture root:
   str|null}; a subprocess is never started, its result is the entry with the same argv, otherwise
   {"ok": false, "reason": "fixture", "output": null}.
 - `Y2_FIXTURE_CALLS=<file>`: one JSON line {"argv": [...], "timeout": seconds} per subprocess asked for.
-- `Y2_DAEMON_TICKS=<n>` (a case's `env`): a daemon returns after n iterations of its loop.
+- `Y2_DAEMON_TICKS=<n>` (a case's `env`): a daemon returns after n iterations of its loop. The
+  service daemon's clock then starts at the kernel's and moves 1 ms a pass, however slow the host is.
 - `Y2_FIXTURE_TOKEN=<hex32>` (a case's `env`): the update staging token instead of a random one.
 """
 from concurrent.futures import ProcessPoolExecutor
