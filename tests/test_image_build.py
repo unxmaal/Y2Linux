@@ -60,6 +60,13 @@ class Command(unittest.TestCase):
         self.assertIn('env=/e', command)
         self.assertIn('A=1', command)
 
+    def test_another_docker_is_for_a_check_only(self):
+        for target in ([], ['--target', 'rootfs']):
+            with self.assertRaisesRegex(SystemExit, 'one of the checks'), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                build.main(['--linux', '.', '--reborn', '.', '--contexts', '/nonexistent/c',
+                            '--out', '/nonexistent/o', '--docker-context', 'default', *target])
+
     def test_too_little_free_disk_starts_nothing(self):
         with mock.patch.object(build.subprocess, 'Popen') as started, \
                 mock.patch.object(contexts, 'make') as made, \
@@ -83,6 +90,8 @@ class Main(unittest.TestCase):
             'tools/build/inputs.lock.json': json.dumps(LOCK),
             'buildroot/inputs.lock.json': json.dumps({'version': '1', 'source_date_epoch': 9}),
             'tools/production/release.json': json.dumps({'rootfs_version': 'x.7'}),
+            'tools/build/rust-toolchain.lock.json': json.dumps({'version': '1.2.3', 'packages': []}),
+            'rust-toolchain.toml': '[toolchain]\nchannel = "1.2.3"\n',
             'tools/image/Dockerfile': 'x\n', 'platform/a': 'a\n'})
         git(self.repo, 'tag', '-a', 'v1', '-m', 'v1')
         self.lines = []
@@ -126,6 +135,49 @@ class Main(unittest.TestCase):
         self.assertEqual([len(first), len(second)], [1, 1])
         self.assertNotEqual(first, second)
         self.assertNotEqual(first, ['TEST_RUN='])
+
+    def test_without_the_option_a_check_is_built_as_ever(self):
+        self.run_main('--target', 'quality-test')
+        line, = self.lines
+        self.assertEqual(line[:4], ['docker', '--context', 'rootless', 'build'])
+        for name in ('downloads', 'dl', 'env', 'rust'):
+            self.assertIn(f'{name}={self.root}', line)
+        self.assertIn(f'type=local,dest={self.root / "out"}', line)
+        defaults = build.parser().parse_args(['--linux', 'l', '--reborn', 'r', '--contexts', 'c',
+                                              '--out', 'o'])
+        self.assertEqual((defaults.min_free_gb, defaults.stop_free_gb, defaults.cache,
+                          defaults.rust_cache), (12, 8, None, None))
+
+    def in_another_docker(self, target):
+        for name in ('rust-dist/1.2.3', 'buildroot-dl'):
+            (self.root / 'cache' / name).mkdir(parents=True)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.run_main('--target', target, '--docker-context', 'default',
+                          '--cache', str(self.root / 'cache'))
+        line, = self.lines
+        self.assertEqual(line[:4], ['docker', '--context', 'default', 'build'])
+        self.assertIn('type=cacheonly', line)
+        named = dict(line[at + 1].split('=', 1) for at, word in enumerate(line)
+                     if word == '--build-context')
+        none = self.root / 'ctx/none'
+        self.assertEqual(list(none.iterdir()), [])
+        self.assertEqual(set(named), {'proj', 'reborn', 'downloads', 'dl', 'env', 'apks',
+                                      'rust-dist'})
+        return {name for name, path in named.items() if path == str(none)}, named
+
+    def test_quality_in_another_docker_is_given_no_host_folder(self):
+        empty, _ = self.in_another_docker('quality-test')
+        self.assertEqual(empty, {'downloads', 'dl', 'env', 'apks', 'rust-dist'})
+
+    def test_the_platforms_check_in_another_docker_is_given_rust(self):
+        empty, named = self.in_another_docker('platform-test')
+        self.assertEqual(empty, {'downloads', 'dl', 'env', 'apks'})
+        self.assertEqual(named['rust-dist'], str(self.root / 'cache/rust-dist/1.2.3'))
+
+    def test_reborns_check_in_another_docker_is_given_rust_and_the_downloads(self):
+        empty, named = self.in_another_docker('reborn-test')
+        self.assertEqual(empty, {'downloads', 'env', 'apks'})
+        self.assertEqual(named['dl'], str(self.root / 'cache/buildroot-dl'))
 
     def test_contexts_of_another_commit_are_not_reused(self):
         self.run_main()
