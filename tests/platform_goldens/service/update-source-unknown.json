@@ -1,0 +1,19 @@
+{
+ "argv": [
+  "update",
+  "source",
+  "--source",
+  "nobody"
+ ],
+ "calls": [],
+ "exit": 1,
+ "stdout": {
+  "failure": "update_source_unknown",
+  "state": "Failed"
+ },
+ "tree": {
+  "added": {},
+  "changed": {},
+  "removed": []
+ }
+}
