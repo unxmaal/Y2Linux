@@ -2310,6 +2310,9 @@ int main(int argc, char **argv) {
         goto output;
     }
     struct stat bst;
+    /* A fresh Y2DATA holds the folder as 0755; only a normal start tightens it. */
+    if (recovery_env && !fstat(basefd, &bst) && bst.st_uid == geteuid() && !(bst.st_mode & 0022))
+        (void)!fchmod(basefd, 0700);
     if (fstat(basefd, &bst) || (bst.st_mode & 0077) || bst.st_uid != geteuid()) {
         failure("update state permissions");
         goto output;
