@@ -51,16 +51,19 @@ class RunnerInventory(unittest.TestCase):
 
 
 class EveryGroupRuns(unittest.TestCase):
-    """tests.sh with stand-ins for its programs; `fails` is a shell pattern of their arguments."""
+    """tests.sh with stand-ins for its programs; `fails` is a shell pattern of their arguments, and
+    `said` what python3 prints for the groups whose arguments match `about`."""
 
-    def run_script(self, fails):
+    def run_script(self, fails, about='nothing', said=''):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / 'bin').mkdir()
             for name in ('python3', 'qemu-arm', 'make'):
                 program = root / 'bin' / name
                 program.write_text(f'#!/bin/sh\necho "{name} $*" >>{root}/calls\n'
-                                   f'case "{name} $*" in {fails}) exit 3 ;; esac\n')
+                                   f'case "{name} $*" in {fails}) exit 3 ;; esac\n'
+                                   f'case "{name} $*" in {about}) printf \'{said}\' >&2 ;; '
+                                   "*) printf 'Ran 3 tests in 0.1s\\n\\nOK (skipped=2)\\n' >&2 ;; esac\n")
                 program.chmod(0o755)
             text = SCRIPT.read_text().replace('/project', temporary).replace('/build', temporary)
             result = subprocess.run(['sh', '-c', text], capture_output=True, text=True,
@@ -76,6 +79,28 @@ class EveryGroupRuns(unittest.TestCase):
         result, ran, calls = self.run_script(f'*{first}*')
         self.assertEqual((result.returncode, ran, calls), (1, groups, everything))
         self.assertEqual(result.stdout.splitlines()[-1], f'FAILED: the group of {first}')
+
+    def test_a_group_without_a_test_run_failed(self):
+        # Also when Python calls it a success: older ones do with no test at all, every one with
+        # nothing but skipped ones.
+        for said in ('', 'Ran 0 tests in 0.0s\\n\\nOK\\n', 'Ran 4 tests in 0.0s\\n\\nOK (skipped=4)\\n'):
+            with self.subTest(said):
+                result = self.run_script('nothing', '*test_hardware_ceiling*', said)[0]
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout.splitlines()[-1], 'FAILED: the group of tests.test_hardware_ceiling')
+                self.assertIn('no test ran', result.stdout)
+
+    def test_what_the_groups_say_is_shown(self):
+        result, groups, _ = self.run_script('nothing')
+        self.assertEqual(result.stdout.count('Ran 3 tests'), len(groups))
+
+    def test_no_option_stands_between_the_modules(self):
+        # One Python takes them there, the container's refuses the whole line.
+        for group in self.run_script('nothing')[1]:
+            words = group.split()[3:]
+            kinds = [word.startswith('tests.') for word in words]
+            with self.subTest(words[0]):
+                self.assertEqual(kinds, sorted(kinds, reverse=True))
 
     def test_a_failed_program_of_the_image_fails_the_run(self):
         self.assertNotEqual(self.run_script('*y2-abi-check*')[0].returncode, 0)
