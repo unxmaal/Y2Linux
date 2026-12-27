@@ -193,29 +193,6 @@ COPY helpers/codecs.sh /usr/local/lib/
 ARG VARIANT=private
 RUN --network=none sh /usr/local/lib/codecs.sh $VARIANT
 
-# The small programs post-build needs, made with the toolchain of the stages above.
-FROM codecs AS programs
-# Only for the order: a step more beside the three branches would be a job more.
-COPY --from=small /tmp/wanted /tmp/after-small
-COPY --chown=1000:1000 --parents --from=proj tools/development/fbtest.c \
-    tools/development/abi-check.c tools/development/audio-fixtures.py \
-    tools/production/usb-status.c tools/production/platform-start.c \
-    tools/production/offline-charge.c tools/graphics/offline-charge-art.h kernel/usb \
-    kernel/diagnostic $PROJECT/
-RUN --network=none <<SH
-set -eu
-cd $PROJECT
-mkdir -p /tmp/prog
-cc=$OUT/buildroot/per-package/toolchain-external-bootlin/host/bin/arm-linux-gcc
-$cc -Os -Wall -Wextra -Werror tools/development/fbtest.c -o /tmp/prog/y2-fbtest
-$cc -Os -Wall -Wextra -Werror -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -marm -pthread \
-    tools/development/abi-check.c -o /tmp/prog/y2-abi-check
-for n in usb-status platform-start offline-charge; do
-    $cc -Os -Wall -Wextra -Werror tools/production/$n.c -o /tmp/prog/y2-$n
-done
-python3 tools/development/audio-fixtures.py /tmp/prog/audio
-SH
-
 # y2-observer.
 FROM locked-env AS observer
 COPY --parents --from=proj initramfs/start.S initramfs/init.c initramfs/*.h kernel/usb \
@@ -292,6 +269,29 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain/bin,target=/opt
 set -eu
 export REBORN_CARGO=/opt/rust/bin/cargo Y2_REBORN_COMMIT=$REBORN_COMMIT
 sh /usr/local/lib/branch.sh reborn reborn
+SH
+
+# The small programs post-build needs, made with the toolchain of the stages above.
+FROM codecs AS programs
+# Only for the order: a step more beside the three branches would be a job more.
+COPY --from=small /tmp/wanted /tmp/after-small
+COPY --chown=1000:1000 --parents --from=proj tools/development/fbtest.c \
+    tools/development/abi-check.c tools/development/audio-fixtures.py \
+    tools/production/usb-status.c tools/production/platform-start.c \
+    tools/production/offline-charge.c tools/graphics/offline-charge-art.h kernel/usb \
+    kernel/diagnostic $PROJECT/
+RUN --network=none <<SH
+set -eu
+cd $PROJECT
+mkdir -p /tmp/prog
+cc=$OUT/buildroot/per-package/toolchain-external-bootlin/host/bin/arm-linux-gcc
+$cc -Os -Wall -Wextra -Werror tools/development/fbtest.c -o /tmp/prog/y2-fbtest
+$cc -Os -Wall -Wextra -Werror -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -marm -pthread \
+    tools/development/abi-check.c -o /tmp/prog/y2-abi-check
+for n in usb-status platform-start offline-charge; do
+    $cc -Os -Wall -Wextra -Werror tools/production/$n.c -o /tmp/prog/y2-$n
+done
+python3 tools/development/audio-fixtures.py /tmp/prog/audio
 SH
 
 # The root takes the branches' install results and builds none of our packages again.
