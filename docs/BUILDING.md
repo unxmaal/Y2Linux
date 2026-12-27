@@ -233,6 +233,17 @@ sequence outside that key's range. A key whose purpose there is not `release` is
 A release holds no MediaTek file, no libfreeaptx and no Last.fm or report-upload key: `build` refuses to
 start while one of the key variables is set, and ends when one of these is in the root, naming its path.
 
+`build` can also take what the BuildKit build made, instead of building in `out/build`. Both runs of
+`tools/image/build.py` and `release.py` are of the same two commits, and neither has a key:
+
+```sh
+python3 tools/image/build.py --linux . --reborn ../Y2Reborn --public --fresh-tests --contexts "$CTX" --out "$IMAGE" \
+    --package "$PACKAGE" --stock "$STOCK"
+python3 tools/image/build.py --linux . --reborn ../Y2Reborn --public --contexts "$CTX" --reuse-contexts \
+    --out "$LEGAL" --target legal                                  # licence folder, checks of the installed programs
+python3 tools/production/release.py build --label 73 --stock "$STOCK" --from-image "$PACKAGE" --legal "$LEGAL"
+```
+
 `sign` can run on another computer. Copy the `unsigned` folder there and add `--input FOLDER`. It needs a
 checkout of Y2Linux, Python 3.11 or later and libsodium (macOS: `brew install python libsodium`), and
 starts no other program and no connection. A folder opened in the Finder gets a `.DS_Store`, which

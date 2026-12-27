@@ -44,6 +44,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -195,11 +196,18 @@ def firmware_free(images, stock_system):
     return result
 
 
+def plain_mode(folder, mode):
+    """0755 for a folder and what its owner may execute, 0644 for the rest: not what the umask left."""
+    return 0o755 if folder or mode & stat.S_IXUSR else 0o644
+
+
 def deterministic_tar(output, root, members, epoch):
     def normalise(info):
         info.uid = info.gid = 0
         info.uname = info.gname = ''
         info.mtime = epoch
+        if not info.issym():
+            info.mode = plain_mode(info.isdir(), info.mode)
         return info
     with tarfile.open(output, 'w', format=tarfile.PAX_FORMAT) as archive:
         for member in sorted(members):
@@ -217,17 +225,59 @@ def build(args):
     difference = contract_difference()
     if difference:
         raise SystemExit(f'{difference}: run release.py sync-contract and commit Y2Reborn')
-    folder = WORKSPACE
     release = OUT / f'release-{args.label}'
     if (release / 'summary.json').exists():
         raise SystemExit(f'{release.name} is a finished release output; pick another label')
+    if args.from_image:
+        check_image(args.from_image / 'install', args.legal)
     shutil.rmtree(release, ignore_errors=True)  # a failed attempt
     release.mkdir(parents=True)
     logs = release / 'receipts'
     logs.mkdir()
     steps = Steps(logs)
     started = time.monotonic()
+    first, legal_info, update, contents, facts = (image_parts if args.from_image else workspace_build)(
+        args, release, steps)
+    versions = json.loads(update['metadata/versions.json'].read_text())
 
+    moment = time.monotonic()
+    images = [first / name for name in ('Y2ROOT.img', 'BOOTIMG.img', 'RECOVERY.img', 'Y2DATA.img')]
+    scan = firmware_free(images, args.stock / 'system.img')
+    steps.durations['firmware-scan'] = round(time.monotonic() - moment, 1)
+    if any(scan.values()):
+        raise SystemExit(f'MediaTek firmware found in {[name for name, hit in scan.items() if hit]}')
+
+    moment = time.monotonic()
+    unsigned = release / UNSIGNED
+    source_assets(unsigned / 'assets', first, legal_info, versions)
+    for name, path in update.items():
+        link(path, unsigned / 'update' / name)
+    if SUMS not in update:
+        write_sums(unsigned / 'update')
+    steps.durations['assets'] = round(time.monotonic() - moment, 1)
+    steps.durations['total'] = round(time.monotonic() - started, 1)
+
+    summary = {'label': args.label, 'release_version': versions['release_version'],
+               'kernel_version': versions['kernel_version'],
+               'update_sequence': versions['update_sequence'], 'linux_commit': versions['build_git_commit'],
+               'reborn_commit': versions['reborn_source_commit'], **facts, 'firmware_found': scan,
+               'images': {path.name: sha256(path) for path in images},
+               'durations_s': steps.durations}
+    (unsigned / CONTENTS).write_text(contents)
+    (unsigned / FACTS).write_text(json.dumps(summary, indent=2) + '\n')
+    write_sums(unsigned)
+    (release / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+    keep_receipts(release, args.label)
+    print(json.dumps(summary, indent=2))
+    print(f'not signed yet: {unsigned}\n{SUMS} of it: {sha256(unsigned / SUMS)}')
+    if not args.no_prune:
+        prune(args.keep)
+
+
+def workspace_build(args, release, steps):
+    """Build and check in out/build. Both ways give the first-install package, the licence folder, the
+    files under update/ of what is signed, the list of what the root holds, and facts for the summary."""
+    folder, logs = WORKSPACE, release / 'receipts'
     fresh = args.clean or not (folder / 'buildroot/.config').exists()
     if fresh:
         shutil.rmtree(folder, ignore_errors=True)
@@ -241,8 +291,6 @@ def build(args):
         command += ['--resume', 'kernel']
     steps.run('build', command, log='build.log')
     contents = public_contents(folder)
-    versions = json.loads((folder / 'versions.json').read_text())
-    version = versions['release_version']
     base = args.base_package.resolve() if args.base_package else previous_package(release)
 
     update, first = release / 'update', release / 'first-install'
@@ -282,37 +330,59 @@ def build(args):
     if re.search(r'^(FAIL|ERROR):', suite, re.M):
         raise SystemExit('production tests reported failures')
 
-    moment = time.monotonic()
-    images = [first / name for name in ('Y2ROOT.img', 'BOOTIMG.img', 'RECOVERY.img', 'Y2DATA.img')]
-    scan = firmware_free(images, args.stock / 'system.img')
-    steps.durations['firmware-scan'] = round(time.monotonic() - moment, 1)
-    if any(scan.values()):
-        raise SystemExit(f'MediaTek firmware found in {[name for name, hit in scan.items() if hit]}')
+    return (first, folder / 'buildroot/legal-info',
+            {name: update / name for name in (*package_tools().CANDIDATE, 'metadata/versions.json', SUMS)}, contents,
+            {'build': str(folder.relative_to(PROJECT)), 'clean_build': fresh, 'base_package': str(base),
+             'production_tests': ran})
 
-    moment = time.monotonic()
-    unsigned = release / UNSIGNED
-    source_assets(unsigned / 'assets', first, folder / 'buildroot/legal-info', versions)
-    for name in (*package_tools().CANDIDATE, 'metadata/versions.json', SUMS):
-        link(update / name, unsigned / 'update' / name)
-    steps.durations['assets'] = round(time.monotonic() - moment, 1)
-    steps.durations['total'] = round(time.monotonic() - started, 1)
 
-    summary = {'label': args.label, 'release_version': version, 'kernel_version': versions['kernel_version'],
-               'update_sequence': versions['update_sequence'], 'linux_commit': versions['build_git_commit'],
-               'reborn_commit': versions['reborn_source_commit'], 'build': str(folder.relative_to(PROJECT)),
-               'clean_build': fresh,
-               'base_package': str(base), 'production_tests': ran, 'firmware_found': scan,
-               'images': {path.name: sha256(path) for path in images},
-               'durations_s': steps.durations}
-    (unsigned / CONTENTS).write_text(contents)
-    (unsigned / FACTS).write_text(json.dumps(summary, indent=2) + '\n')
-    write_sums(unsigned)
-    (release / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-    keep_receipts(release, args.label)
-    print(json.dumps(summary, indent=2))
-    print(f'not signed yet: {unsigned}\n{SUMS} of it: {sha256(unsigned / SUMS)}')
-    if not args.no_prune:
-        prune(args.keep)
+PASSED = 'passed\n'  # the last line of a check's stamp in the image build
+
+
+def check_image(first, legal):
+    """Refuse unless the package and the legal folder are of one public build of the two checkouts' commits."""
+    def read(path):
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            raise SystemExit(f'{path}: missing, or not what the image build writes') from None
+    versions = read(first / 'metadata/versions.json')
+    for repo, name in ((PROJECT, 'build_git_commit'), (REBORN, 'reborn_source_commit')):
+        if git(repo, 'rev-parse', 'HEAD') != versions.get(name):
+            raise SystemExit(f'{first} is of {repo.name} {versions.get(name)}, not of the commit checked out')
+    receipt = read(legal / 'installed-arm-tools.json')
+    if receipt.get('passed') is not True or receipt.get('versions') != versions:
+        raise SystemExit(f'{legal / "installed-arm-tools.json"}: did not pass, or is of another build')
+    if read(legal / 'versions.json') != versions:
+        raise SystemExit(f'{legal}: of another build than {first}')
+    stamp = legal / 'checks/root'
+    text = stamp.read_text() if stamp.is_file() else ''
+    if not text.startswith('root (public)\n') or not text.endswith('\n' + PASSED):
+        raise SystemExit(f'{stamp}: the root did not pass as a public one')
+    check_sums(first)
+
+
+def image_parts(args, release, steps):
+    """What tools/image/build.py left: --package --public, whose image needs every check's stamp and which
+    validated itself, and --target legal, which checked the installed programs."""
+    first, legal = args.from_image / 'install', args.legal
+    # What is signed, as in the other way: the check refuses a Y2DATA.img, which only the first install has.
+    signed = {'BOOTIMG.img': 'BOOTIMG.img', 'Y2ROOT.img': 'Y2ROOT.img',
+              'metadata/versions.json': 'metadata/versions.json', 'recovery-install/RECOVERY.img': 'RECOVERY.img'}
+    update = {name: release / 'update' / name for name in signed}
+    for name, source in signed.items():
+        link(first / source, update[name])
+    for name, options in (('package-privacy', ['--tree', release / 'update']),
+                          ('root-privacy', ['--root-image', first / 'Y2ROOT.img'])):
+        steps.run(name, ['python3', 'tools/production/privacy.py', *options])
+    for path in legal.glob('*'):
+        if path.is_file():
+            shutil.copy2(path, release / 'receipts' / path.name)
+    # source_assets() adds a note to the folder: to one of our own.
+    legal_info = release / 'legal-info'
+    shutil.copytree(legal / 'legal-info', legal_info, copy_function=link)
+    return first, legal_info, update, (legal / 'checks/root').read_text().removesuffix(PASSED), {
+        'build': str(args.from_image), 'legal': str(legal)}
 
 
 def root_check():
@@ -347,7 +417,8 @@ def pack_zip(output, folder, name, epoch):
             status = path.stat()
             info = zipfile.ZipInfo(inside, time.gmtime(epoch)[:6])
             info.create_system, info.create_version = 3, 30  # Unix, as Info-ZIP 3.0
-            info.external_attr = status.st_mode << 16 | (0x10 if path.is_dir() else 0)
+            mode = stat.S_IFMT(status.st_mode) | plain_mode(path.is_dir(), status.st_mode)
+            info.external_attr = mode << 16 | (0x10 if path.is_dir() else 0)
             info.compress_type = zipfile.ZIP_DEFLATED
             data = b'' if path.is_dir() else path.read_bytes() if status.st_size < SMALL else None
             if data is None:
@@ -402,6 +473,7 @@ def source_assets(assets, first, legal_info, versions):
 
 def link(source, target):
     """A second name for a finished file, or a copy where that cannot be: images are large."""
+    source, target = Path(source), Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.link(source, target)
@@ -974,6 +1046,10 @@ def main():
     p = sub.add_parser('build', help='build, check and assemble a release, without a key (local only)')
     p.add_argument('--label', required=True, help='baseline number, e.g. 52')
     p.add_argument('--clean', action='store_true', help='rebuild the workspace out/build from scratch')
+    p.add_argument('--from-image', type=local, metavar='DIR', help='build nothing: take the --package folder of '
+                   'tools/image/build.py --public; needs --legal')
+    p.add_argument('--legal', type=local, metavar='DIR', help='with --from-image: the --out folder of '
+                   'tools/image/build.py --target legal --public of the same commits')
     p.add_argument('--base-package', type=Path, help='sealed update package of the previous release')
     p.add_argument('--stock', type=local, required=True, help='unpacked stock Innioasis Y2 FM firmware folder')
     p.add_argument('--keep', type=int, default=2, help='release outputs kept afterwards')
@@ -1013,6 +1089,9 @@ def main():
     p.add_argument('--dry-run', action='store_true')
     p.add_argument('--yes', action='store_true')
     args = parser.parse_args()
+    if args.command == 'build' and (bool(args.from_image) != bool(args.legal)
+                                    or args.from_image and (args.clean or args.base_package)):
+        parser.error('--from-image and --legal belong together, without --clean and --base-package')
     if args.command == 'prune':
         prune(args.keep, args.dry_run)
         return

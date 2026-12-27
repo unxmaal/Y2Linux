@@ -4,12 +4,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
 import argparse
 parser = argparse.ArgumentParser(description='Verify fresh installed ARM platform/application/codec contracts without devices')
 parser.add_argument('--build', type=Path, required=True)
+parser.add_argument('--chroot', action='store_true', help='start y2-audio-contract by chroot, as root, instead of '
+                    'bwrap: a BuildKit step has no user namespace. run/qemu and dev/null are put into the root for it')
 args = parser.parse_args()
 project = Path(__file__).resolve().parents[2]
 build = args.build.resolve()
@@ -35,11 +38,26 @@ with tempfile.TemporaryDirectory(prefix='y2-arm-status-fixture-') as root:
     assert answer.returncode == (1 if health['state'] == 'FAILED' else 0)
 platform = dict(fixture_status_schema=status['schema'], fixture_health=health['state'],
                 unavailable_hardware_not_reported_healthy=True)
-audio_command=['bwrap','--unshare-all','--uid','0','--gid','0','--ro-bind',str(target),'/',
-               '--dev','/dev','--proc','/proc','--tmpfs','/tmp','--tmpfs','/run',
-               '--ro-bind',str(qemu),'/run/qemu','--setenv','ALSA_CONFIG_PATH','/usr/share/alsa/alsa.conf',
-               '--','/run/qemu','-cpu','cortex-a7','/usr/sbin/y2-audio-contract','--device','null']
-audio=json.loads(subprocess.check_output(audio_command,text=True,timeout=15))
+emulated=['/run/qemu','-cpu','cortex-a7','/usr/sbin/y2-audio-contract','--device','null']
+alsa={'ALSA_CONFIG_PATH':'/usr/share/alsa/alsa.conf'}
+placed=[]
+if args.chroot:
+    audio_command=['chroot',str(target),*emulated]
+    # No step may make a device. ALSA's null device opens /dev/null only for a descriptor to poll, and an
+    # empty file is always ready as well.
+    placed=[target/'run/qemu',target/'dev/null']
+    for path in placed: assert not path.exists() and not path.is_symlink(), path
+    shutil.copy(qemu,placed[0])
+    placed[1].touch()
+else:
+    audio_command=['bwrap','--unshare-all','--uid','0','--gid','0','--ro-bind',str(target),'/',
+                   '--dev','/dev','--proc','/proc','--tmpfs','/tmp','--tmpfs','/run',
+                   '--ro-bind',str(qemu),'/run/qemu','--',*emulated]
+try:
+    audio=json.loads(subprocess.check_output(audio_command,text=True,timeout=15,env={**os.environ,**alsa}))
+    assert not placed or not placed[1].stat().st_size, 'y2-audio-contract wrote to /dev/null'
+finally:
+    for path in placed: path.unlink(missing_ok=True)
 assert len(audio['combinations']) == 16 and all(v['accepted_constraints'] for v in audio['combinations'])
 assert not audio['physical_qualification'] and not audio['pcm_started']
 defaults = json.loads(run('usr/bin/reborn', ['--default-settings']).stdout)
