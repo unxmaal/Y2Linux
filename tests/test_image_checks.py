@@ -9,6 +9,7 @@ import tarfile
 import tempfile
 import unittest
 
+from tests.release_fixture import NO_UPDATES as UPDATES
 from tests.test_image_dockerfile import IMAGE, stages, text_of
 from tools.image.helpers import check_root
 
@@ -21,15 +22,6 @@ STAMPS = {
     'platform-test': ('/stamp/platform-test', 'platform'),
     'reborn-test': ('/stamp/reborn-test', 'reborn'),
     'root-test': ('/root-test', 'root'),
-}
-
-
-# What an image that offers no updates says about them.
-UPDATES = {
-    'etc/y2linux/capabilities.json': '{"capabilities": {"ota": {"enabled": false}}}',
-    'etc/y2linux/update-channel.json': '{"name": "none"}',
-    'etc/y2linux/update-trust.json':
-        '{"keys": [{"id": "platform-v1-release", "purpose": "release", "status": "active"}]}',
 }
 
 

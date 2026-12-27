@@ -23,6 +23,13 @@ VERSIONS = {'release_version': '1.0.0-beta.5', 'rootfs_version': '2026.08-platfo
             'update_sequence': 700, 'kernel_version': '6.18.56-y2linux-1.0.0-beta.5', 'reborn_version': '1.0.0',
             'build_git_commit': LINUX, 'reborn_source_commit': REBORN}
 KEY_ID = 'made-up'
+# What an image that offers no updates says about them.
+NO_UPDATES = {
+    'etc/y2linux/capabilities.json': '{"capabilities": {"ota": {"enabled": false}}}',
+    'etc/y2linux/update-channel.json': '{"name": "none"}',
+    'etc/y2linux/update-trust.json':
+        '{"keys": [{"id": "platform-v1-release", "purpose": "release", "status": "active"}]}',
+}
 
 
 def boot(name, label):
@@ -149,7 +156,7 @@ class ReleaseCase(unittest.TestCase):
         images = self.workspace / 'buildroot/images'
         images.mkdir(parents=True, exist_ok=True)
         with tarfile.open(images / 'rootfs.tar', 'w') as tar:
-            for name, text in {'etc/hostname': 'y2\n', **self.more_in_root}.items():
+            for name, text in {'etc/hostname': 'y2\n', **NO_UPDATES, **self.more_in_root}.items():
                 entry = tarfile.TarInfo('./' + name)
                 entry.size = len(text)
                 tar.addfile(entry, io.BytesIO(text.encode()))
