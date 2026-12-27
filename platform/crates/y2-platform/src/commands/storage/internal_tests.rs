@@ -482,6 +482,26 @@ fn storage_reports_the_fourth_volume_and_rejects_the_wrong_uuid() {
     assert_eq!(volumes[3]["reason"], "filesystem_identity_invalid");
 }
 
+#[test]
+fn busy_internal_storage_that_answers_late_stays_ready() {
+    let player = Player::new();
+    player.provisioned();
+    player.fixture.put("/proc/self/mountinfo", MOUNT_LINE);
+    player.fixture.mkdir("/media/internal");
+    player.set(|f| f.everything = Some(answer(false, Some("command_timeout"), None)));
+    let volumes = serde_json::json!(snapshot::storage(player.root()).unwrap())["volumes"].clone();
+    assert_eq!(volumes[3]["state"], "Ready");
+    assert_eq!(volumes[3]["reason"], "identity_late");
+    assert_ne!(volumes[3]["space_state"], "Failed");
+    let core = y2p_core::volume::volume(player.root(), "/media/internal");
+    assert_eq!(core.state, y2p_core::volume::VolumeState::Ready);
+    // What asks for a proven volume still waits for the UUID.
+    assert!(y2p_core::volume::verified(player.root(), "/media/internal").is_none());
+    player.set(|f| f.everything = Some(answer(false, Some("command_failed"), None)));
+    let volumes = serde_json::json!(snapshot::storage(player.root()).unwrap())["volumes"].clone();
+    assert_eq!(volumes[3]["reason"], "filesystem_identity_invalid");
+}
+
 // ---- provisioning -------------------------------------------------------------------------------
 
 #[test]

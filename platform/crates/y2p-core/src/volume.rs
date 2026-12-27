@@ -4,7 +4,12 @@
 //! own claim and protected read-only mounts (`media-mount.json`) belong to the storage group's
 //! observation; nothing here reads them.
 // SPDX-License-Identifier: GPL-2.0-only
-use crate::{command, mounts::mounts, sys::statvfs, Root};
+use crate::{
+    command,
+    mounts::{mounts, mounts_at},
+    sys::statvfs,
+    Root,
+};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -193,13 +198,14 @@ fn probe(
                 &["blkid", "-p", "-s", "UUID", "-o", "value", &item.source],
                 command::TIMEOUT,
             );
+            let late = answered_late(root, item, &answer);
             uuid = if answer.ok {
                 answer.output.filter(|o| !o.is_empty())
             } else {
                 None
             };
             let expected_uuid = expected_uuid(target);
-            if expected_uuid.is_some() && uuid.as_deref() != expected_uuid {
+            if expected_uuid.is_some() && uuid.as_deref() != expected_uuid && !late {
                 state = VolumeState::Failed;
             }
         }
@@ -246,9 +252,21 @@ pub fn volume(root: &Root, path: &str) -> Volume {
     probe(root, &mounts(root), root.boot_id().as_deref(), target)
 }
 
-/// The volume at `path` when it is verified: Ready, with a generation this boot.
+/// blkid found no time on a busy device, and the same mount is still there: its identity is not known
+/// this time, which is no sign of another filesystem.
+pub fn answered_late(root: &Root, mount: &crate::mounts::Mount, answer: &command::Outcome) -> bool {
+    answer.reason.as_deref() == Some("command_timeout")
+        && matches!(&mounts_at(root, &mount.path)[..], [now]
+            if now.mount_id == mount.mount_id && now.device_id == mount.device_id)
+}
+
+/// The volume at `path` when it is verified: Ready, with its UUID and a generation this boot.
 pub fn verified(root: &Root, path: &str) -> Option<Volume> {
-    Some(volume(root, path)).filter(|v| v.state == VolumeState::Ready && v.generation.is_some())
+    Some(volume(root, path)).filter(|v| {
+        v.state == VolumeState::Ready
+            && v.generation.is_some()
+            && expected_uuid(path).is_none_or(|expected| v.uuid.as_deref() == Some(expected))
+    })
 }
 
 #[cfg(test)]
