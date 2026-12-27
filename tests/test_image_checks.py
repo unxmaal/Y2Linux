@@ -132,6 +132,20 @@ class Platform(unittest.TestCase):
                        'reports', 'suspend'):
             self.assertIn(f'tests.test_platform_{module}', text)
 
+    def test_other_modules_do_not_run_it_again(self):
+        # Ten minutes for each change of a file the step only had to count.
+        copied = [rest for word, rest in stages()['platform-test'][1]
+                  if word == 'COPY' and '--from=proj' in rest]
+        paths = {part for rest in copied for part in rest.split() if part.startswith('tests')}
+        self.assertTrue(paths)
+        for path in paths:
+            self.assertRegex(path, r'^tests/(test_)?platform_')
+        self.assertNotIn('tests.test_runner_inventory', text_of('platform-test'))
+        # They run where a run takes seconds.
+        quality = text_of('quality-test')
+        self.assertIn('tests.test_runner_inventory tests.test_platform_gate', quality)
+        self.assertRegex(quality, r'COPY --parents --from=proj [^$]*\btests/test_\*\.py ')
+
     def test_nothing_is_skipped_without_a_word(self):
         text = text_of('platform-test')
         self.assertIn('Y2_ALL_TESTS=1', text)
