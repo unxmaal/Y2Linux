@@ -444,6 +444,7 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rus
     --mount=type=tmpfs,target=/tmp,size=1g \
     --mount=type=tmpfs,target=$PROJECT/platform/target <<SH
 set -eu
+renice -n 10 -p $$ >/dev/null
 umask 022
 export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=6
 export Y2_ALL_TESTS=1
@@ -512,6 +513,7 @@ ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
     --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=$REBORN/target <<SH
 set -eu
+renice -n 10 -p $$ >/dev/null
 umask 022
 export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=6
 export PKG_CONFIG_PATH=/ffmpeg/lib/pkgconfig LD_LIBRARY_PATH=/ffmpeg/lib

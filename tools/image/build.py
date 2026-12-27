@@ -219,8 +219,9 @@ def parser():
     p.add_argument('--fresh-tests', action='store_true', help='run every check again although '
                    'nothing changed (TEST_RUN is part of their keys)')
     p.add_argument('--jobs', type=int, choices=range(1, JOBS + 1), default=JOBS, metavar='N',
-                   help=f'no more than N jobs in all (1 to {JOBS}, default {JOBS}; never more than '
-                   'processors). Another number builds the kernel and what is above it again')
+                   help=f'no more than N jobs in all (1 to {JOBS}, default {JOBS}), and never more '
+                   "than processors. N is part of the stages' keys: another one builds the kernel, "
+                   'our packages and the root once more (the same bytes). The checks always run 6')
     p.add_argument('--public', action='store_true', help='public codec set (no aptX); with '
                    '--package also the public package (no SSH key, no local paths)')
     p.add_argument('--package', type=Path, help='also package into this new or empty folder')
