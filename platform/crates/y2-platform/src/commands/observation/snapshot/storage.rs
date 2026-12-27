@@ -113,6 +113,16 @@ fn volume(
                 .output
                 .filter(|o| !o.is_empty())
                 .map_or(Value::Null, Value::String);
+        } else if answer.reason.as_deref() == Some("command_timeout")
+            && target == "/media/sd"
+            && claim.of_boot(boot.as_deref())
+            && claim.mount_id == Some(mount_id)
+            && claim.device_id.as_deref() == Some(device_id)
+            && instance.is_some()
+            && claim.source_instance == instance
+        {
+            // A card busy writing answers late: this mount keeps the UUID it was admitted with.
+            uuid = claim.uuid.clone().map_or(Value::Null, Value::String);
         }
         if expected_uuid(target).is_some_and(|expected| uuid.as_str() != Some(expected)) {
             (state, reason) = (VolumeState::Failed, Some("filesystem_identity_invalid"));
