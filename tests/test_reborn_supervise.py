@@ -158,6 +158,7 @@ class Supervise(unittest.TestCase):
                          ['{"event":"restart_budget_exhausted","attempts":1}'])
         self.assertEqual(self.lines('reborn.log'), [])
         # A card change starts it anew, once.
+        self.screens(1)
         (self.root / 'sys/block/mmcblk1').mkdir()
         self.wait(lambda: len(self.lines('ui.log')) == 3)
         self.assertEqual(self.lines('platform.log').count('player-start'), 2)
@@ -211,6 +212,7 @@ class Supervise(unittest.TestCase):
         self.put('data/updates/state.json', '{"state": "PendingHealth"}')
         self.start()
         self.wait(lambda: self.reports() == ['report save --to internal --topic crash'])
+        self.screens(1, 'splash.log')
         (self.root / 'sys/block/mmcblk1').mkdir()               # a new budget, the same boot
         self.wait(lambda: len(self.lines('splash.log')) == 3)
         time.sleep(.3)
@@ -231,9 +233,11 @@ class Supervise(unittest.TestCase):
         self.wait(lambda: 'No report could be saved.' in self.lines('run/y2/recovery-screen'))
         self.assertEqual(self.reports(), nowhere)
         self.put('saves-on', 'sd\n')
+        self.screens(1, 'splash.log')
         (self.root / 'sys/block/mmcblk1').mkdir()
         self.wait(lambda: self.reports() == nowhere * 2)
         self.wait(lambda: self.lines('run/y2/player/report-saved') == ['sd'])
+        self.screens(2, 'splash.log')
         (self.root / 'sys/block/mmcblk1').rmdir()               # it is saved now
         self.wait(lambda: len(self.lines('splash.log')) == 5)
         time.sleep(.3)
@@ -343,10 +347,17 @@ class Supervise(unittest.TestCase):
         self.process.send_signal(signal.SIGTERM)
         self.assertEqual(self.process.wait(timeout=3), 0)
 
+    def screens(self, number, log='ui.log'):
+        """That many screens have started. The text is there before the program is: one that is ended
+        until then writes no line."""
+        self.wait(lambda: sum(line.startswith('start') for line in self.lines(log)) >= number)
+
     def shown(self, **says):
         self.reborn_says(*says.pop('records'), **says)
+        before = sum(line.startswith('start') for line in self.lines('ui.log'))
         self.begin()
         lines = self.saved_screen()
+        self.screens(before + 1)
         self.stop()
         return lines
 
@@ -396,6 +407,7 @@ class Supervise(unittest.TestCase):
                   % (self.root / 'platform.log', self.root / 'go'))
         self.begin()
         self.assertEqual(self.screen()[-2], 'Saving a report...')
+        self.screens(4)
         (self.root / 'sys/block/mmcblk1').mkdir()       # a new budget while still saving
         self.wait(lambda: len(self.lines('reborn.log')) >= 10)
         self.wait(lambda: self.lines('ui.log')[-1] == 'start reborn-splash')
@@ -784,6 +796,7 @@ class Supervise(unittest.TestCase):
         self.begin()
         self.assertEqual(self.saved_screen(), self.REFUSED)
         for changes in (1, 2):
+            self.screens(changes)
             self.change_card()
             self.wait(lambda: len(self.lines('ui.log')) == 1 + 2 * changes)
             time.sleep(.3)
