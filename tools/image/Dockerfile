@@ -9,6 +9,7 @@
 #   base -> br-source -> third-party -> codecs -> {small, platform, reborn-build} -> rootfs
 #   rootfs -> images -> output
 #   tests: kernel-check, quality-test, platform-test, reborn-test, root-test -> output, package
+#   rootfs -> legal-run -> legal (a release's: licence folder, checks of the installed programs)
 #   rootfs -> package (run afterwards by tools/image/package.py, with the stock firmware and the
 #   owner's keys: no stage is given a key)
 # WORK holds the two source trees inside the build and NAME the output folder below Y2Linux/out.
@@ -570,6 +571,41 @@ python3 /project/tools/production/verify-ffmpeg.py --buildroot-output /built
 python3 /usr/local/lib/check_root.py /rootfs.tar $VARIANT /project > /root-test
 echo passed >> /root-test
 SH
+
+# For a release only: build.py --target legal --public. No other target reaches these two stages. Buildroot's
+# licence folder of the root above, and its programs checked under qemu. What rootfs lacks of our packages'
+# sources is added whole: a missing file would be missing in the source archives.
+FROM rootfs AS legal-run
+COPY --chown=1000:1000 --parents --from=proj tools/connectivity tools/graphics tools/update tools/usb platform \
+    tools/production/check_elf.py tools/production/check_installed_arm.py $PROJECT/
+COPY --chown=1000:1000 --from=reborn . $REBORN/
+COPY --chown=1000:1000 --parents --from=dl y2-* $BR2_DL_DIR/
+# y2-mtp takes both when it is patched.
+COPY --chown=1000:1000 --from=linux-source /src/include/uapi/linux/openat2.h \
+    $PROJECT/.cache/sources/linux-6.18/include/uapi/linux/
+COPY --chown=1000:1000 --from=kernel /headers/unistd-eabi.h \
+    $OUT/kernel/arch/arm/include/generated/uapi/asm/
+COPY helpers/legal.sh /usr/local/lib/
+RUN --network=none <<SH
+set -eu
+# As for the root: its makefiles ask the git stand-in the same.
+export Y2_GIT_COMMIT=$GIT_COMMIT Y2_GIT_TIME=$GIT_TIME Y2_GIT_DESCRIBE=$GIT_DESCRIBE
+export Y2_REBORN_COMMIT=$REBORN_COMMIT Y2_PLATFORM_TREE=$PLATFORM_TREE Y2_BUILD_ID=$BUILD_ID
+sh /usr/local/lib/legal.sh $VARIANT
+python3 $PROJECT/tools/production/check_elf.py $OUT/buildroot/target
+SH
+# As root, for chroot: a step has no user namespace for bwrap.
+USER root
+RUN --network=none --mount=type=bind,from=env,source=usr/bin/qemu-arm,target=$PROJECT/.cache/environment/usr/bin/qemu-arm \
+    nice python3 $PROJECT/tools/production/check_installed_arm.py --build $OUT --chroot
+
+FROM scratch AS legal
+ARG WORK NAME
+COPY --link --from=root-test /root-test /checks/root
+COPY --link --from=legal-run $WORK/Y2Linux/out/$NAME/buildroot/legal-info /legal-info
+COPY --link --from=legal-run $WORK/Y2Linux/out/$NAME/installed-arm-tools.json \
+    $WORK/Y2Linux/out/$NAME/arm-* $WORK/Y2Linux/out/$NAME/versions.json \
+    $WORK/Y2Linux/out/$NAME/logs/legal-info.log /
 
 # What packaging reads, and no more: package.py loads this into docker's image store. From the
 # Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock

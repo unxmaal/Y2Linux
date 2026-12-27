@@ -44,7 +44,9 @@ class Script(unittest.TestCase):
             for file in files:
                 (folder / file).touch()
 
-    def run_it(self, variant='public'):
+    def run_it(self, variant='public', carried=True):
+        for name in ('y2-mtp-1', 'reborn-2') if carried else ():
+            (self.out / 'buildroot/build' / name / 'LICENSE').unlink(missing_ok=True)
         script = (IMAGE / 'helpers/legal.sh').read_text().replace('/tmp/git-unknown', str(self.root / 'git-unknown'))
         return subprocess.run(['sh', '-c', script, 'legal.sh', variant], capture_output=True, text=True, env={
             'PATH': f'{self.root / "bin"}:{os.environ["PATH"]}', 'OUT': str(self.out), 'TRIAL': str(self.root),
@@ -88,7 +90,7 @@ class Script(unittest.TestCase):
     def test_nothing_to_unpack_is_an_error(self):
         for name in ('y2-mtp-1', 'reborn-2'):
             (self.out / 'buildroot/build' / name / 'LICENSE').touch()
-        self.assertNotEqual(self.run_it().returncode, 0)
+        self.assertNotEqual(self.run_it(carried=False).returncode, 0)
 
 
 class Stage(unittest.TestCase):
