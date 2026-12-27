@@ -490,6 +490,31 @@ class Supervise(unittest.TestCase):
                 card.rmdir()
                 (self.root / 'ui-up').unlink()
 
+    def test_a_screen_that_cannot_end_does_not_hold_the_player_up(self):
+        """Stuck in the kernel, a program outlives KILL: here no signal reaches it."""
+        self.tool('stand/logger', 'echo "$*" >> %s\n' % (self.root / 'syslog'))
+        self.script.write_text(self.script.read_text().replace('set -u\n', """set -u
+kill() { [ -n "$screen" ] && [ "${2:-}" = "$screen" ] || command kill "$@"; }
+""", 1).replace('logger -t', '%s -t' % (self.root / 'stand/logger')))
+        self.text_screen()
+        for end in ('card', 'stop'):
+            with self.subTest(end):
+                (self.root / 'reborn.log').unlink(missing_ok=True)
+                (self.root / 'syslog').unlink(missing_ok=True)
+                self.stay()
+                self.begin()
+                self.screen()
+                if end == 'card':
+                    card = self.root / 'sys/block/mmcblk1'
+                    card.mkdir()
+                    self.wait(lambda: len(self.lines('reborn.log')) == 10, 8)
+                    card.rmdir()
+                self.process.send_signal(signal.SIGTERM)
+                self.assertEqual(self.process.wait(timeout=8), 0)
+                self.assertIn('does not end', self.lines('syslog')[0])
+                os.killpg(self.process.pid, signal.SIGKILL)
+                self.process = None
+
     def test_a_stop_before_the_screen_starts_leaves_no_text(self):
         self.text_screen()
         self.stay()
