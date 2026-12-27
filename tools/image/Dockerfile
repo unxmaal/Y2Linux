@@ -385,8 +385,11 @@ python3 /project/tools/build/check_config.py /in/.config /project/kernel/config/
 echo passed > /kernel-check
 SH
 
-# The code-quality limits of the platform's and Reborn's Rust code.
+# The code-quality limits of the platform's and Reborn's Rust code, and that every test module is
+# run by something.
 FROM base AS quality-test
+COPY --parents --from=proj tests/test_*.py tools/production/tests.sh \
+    tools/development/script-tests.py tools/development/platform-gate.sh $PROJECT/
 COPY --parents --from=proj platform/crates tools/development/code-quality.py \
     tools/development/code-quality-baseline.json $PROJECT/
 COPY --from=reborn app $REBORN/app/
@@ -398,6 +401,8 @@ ARG TEST_RUN=
 RUN --network=none <<SH
 set -eu
 python3 $PROJECT/tools/development/code-quality.py
+cd $PROJECT
+python3 -m unittest tests.test_runner_inventory tests.test_platform_gate
 echo passed > /quality-test
 SH
 
@@ -406,13 +411,19 @@ SH
 # Y2_ALL_TESTS and Y2_ROOT_TESTS make a test that lacks something fail instead of passing without
 # a word. Left out, by name, for what no step has:
 #   the_real_stock_system_image: the stock firmware
-#   test_daemon_and_clients_match_the_golden: a user namespace (unshare -r)
+#   test_daemon_and_clients_match_the_golden: a user namespace (unshare -r); its golden is
+#     power/power-conversation
 #   the real-time priority in the_started_program_is_991_without_capabilities; the rest of it runs
 FROM test-base AS platform-test
 # The crates' tests read files all over the repository, and two of Reborn's.
-COPY --chown=1000:1000 --parents --from=proj platform tests tools/production/tests.sh \
+# Of tests only what the recorded cases are: a change of any other test does not run all this again.
+COPY --chown=1000:1000 --parents --from=proj platform tests/platform_golden.py \
+    tests/platform_recorded.py \
+    tests/platform_goldens tests/platform_cases tests/test_platform_differential.py \
+    tests/test_platform_argparse.py tests/test_platform_devices.py \
+    tests/test_platform_observation.py tests/test_platform_power_rpc.py \
+    tests/test_platform_reports.py tests/test_platform_suspend.py \
     tools/development/platform-contract.py tools/development/platform-goldens.py \
-    tools/development/platform-gate.sh tools/development/script-tests.py \
     tools/update tools/connectivity tools/reports/worker/src/index.js initramfs \
     buildroot/board/y2 buildroot/package/y2-mtp \
     docs/knowledge/evidence/m5-firmware-inventory.json $PROJECT/
@@ -435,14 +446,13 @@ user sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast 
     --skip the_real_stock_system_image
 user cargo build --offline --locked -j6
 cd $PROJECT
-# Six processors: the harness starts two cases for each one it sees.
+# Six processors: the harness runs a case on each one it may use.
 export Y2_PLATFORM_RUST=$PROJECT/platform/target/debug/y2-platform PYTHONPATH=.:tests
-user taskset -c 0-5 python3 -m unittest -v tests.test_platform_differential \
-    tests.test_platform_argparse tests.test_platform_devices tests.test_platform_observation \
-    tests.test_platform_power_rpc tests.test_platform_reports tests.test_platform_suspend \
-    tests.test_runner_inventory tests.test_platform_gate >/tmp/cases.log 2>&1 ||
-    { cat /tmp/cases.log; exit 1; }
-tail -n 4 /tmp/cases.log
+# It fails when a golden on disk was not compared with a run.
+user taskset -c 0-5 python3 tests/platform_recorded.py --without power/power-conversation \
+    >/tmp/cases.log 2>&1 || { cat /tmp/cases.log; exit 1; }
+grep -E '^(Ran|OK)' /tmp/cases.log
+grep 'recorded cases compared' /tmp/cases.log
 if grep -E '\.\.\. skipped' /tmp/cases.log | grep -v 'no user namespace'; then
     echo 'recorded cases that did not run, not left out by name'; exit 1
 fi

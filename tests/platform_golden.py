@@ -21,16 +21,19 @@ The Rust host build honours below a fixture root:
 - `Y2_DAEMON_TICKS=<n>` (a case's `env`): a daemon returns after n iterations of its loop.
 - `Y2_FIXTURE_TOKEN=<hex32>` (a case's `env`): the update staging token instead of a random one.
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
+import traceback
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 GOLDENS = Path(__file__).resolve().parent / 'platform_goldens'
@@ -119,18 +122,21 @@ def normalise_text(text, root, volatile, patterns):
 def snapshot(root, volatile, patterns):
     """Every path under `root` with its type, mode and normalised content."""
     tree = {}
+    # Plain strings: pathlib took half of the suite's time here.
+    top = len(str(root))
     for directory, names, files in os.walk(root):
         for name in sorted(names + files):
-            path = Path(directory) / name
-            relative = '/' + str(path.relative_to(root))
-            info = path.lstat()
+            path = os.path.join(directory, name)
+            relative = path[top:]
+            info = os.lstat(path)
             mode = oct(info.st_mode & 0o7777)
-            if path.is_symlink():
+            if stat.S_ISLNK(info.st_mode):
                 tree[relative] = {'type': 'symlink', 'target': replace_paths(os.readlink(path), root)}
-            elif path.is_dir():
+            elif stat.S_ISDIR(info.st_mode):
                 tree[relative] = {'type': 'dir', 'mode': mode}
-            elif path.is_file():
-                data = path.read_bytes()
+            elif stat.S_ISREG(info.st_mode):
+                with open(path, 'rb') as file:
+                    data = file.read()
                 try:
                     content = normalise_text(data.decode('utf-8'), root, volatile, patterns)
                 except UnicodeDecodeError:
@@ -253,19 +259,33 @@ def check(testcase, group, name, result):
         return
     testcase.assertIsNotNone(golden, 'no golden %s: record it with %s=1 and review it'
                              % (golden_path(group, name).relative_to(REPOSITORY), RECORD_ENV))
+    COMPARED.add(f'{group}/{name}')
     testcase.assertEqual(differences(golden, json.loads(encode(result))), [])
 
 
+class CaseFailed(Exception):
+    """A case raised; the text is its traceback (not every exception can be sent between processes)."""
+
+
+JOBS = []  # what a worker process of run_all runs
+
+
+def one_job(index):
+    try:
+        return JOBS[index][1]()
+    except Exception:
+        return CaseFailed(traceback.format_exc())
+
+
 def run_all(jobs, workers=None):
-    """Run `jobs` ((key, function) pairs) in threads (each a subprocess on its own root); {key: result}.
-    An exception is returned in place of the result."""
-    def one(job):
-        try:
-            return job[1]()
-        except Exception as error:  # reported by the case's subTest
-            return error
-    with ThreadPoolExecutor(workers or min(16, (os.cpu_count() or 2) * 2)) as pool:
-        return dict(zip([key for key, _ in jobs], pool.map(one, jobs)))
+    """Run `jobs` ((key, function) pairs) side by side (each a subprocess on its own root); {key: result}. A
+    CaseFailed is returned in place of a result, for the case's subTest. Processes, one for each processor this one
+    may use: most of a case is Python's own work (copying, reading and comparing the tree). They are forked, so
+    they have the jobs, which cannot be sent to them."""
+    usable = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 2
+    with ProcessPoolExecutor(workers or usable, mp_context=multiprocessing.get_context('fork'),
+                             initializer=JOBS.extend, initargs=(jobs,)) as pool:
+        return dict(zip([key for key, _ in jobs], pool.map(one_job, range(len(jobs)))))
 
 
 def check_all(testcase, jobs, workers=None):
@@ -275,6 +295,20 @@ def check_all(testcase, jobs, workers=None):
             if isinstance(result, Exception):
                 raise result
             check(testcase, group, name, result)
+
+
+COMPARED = set()  # "group/case" of every golden `check` held against a run
+
+
+def counted(without=()):
+    """(what to say, what is wrong) about the goldens on disk that were compared; `without`: left out by name."""
+    disk = {f'{path.parent.name}/{path.stem}' for path in GOLDENS.glob('*/*.json')}
+    without = set(without)
+    wrong = [f'{case}: not compared' for case in sorted(disk - COMPARED - without)]
+    wrong += [f'{case}: left out, but it ran' for case in sorted(without & COMPARED)]
+    wrong += [f'{case}: left out, but there is no such golden' for case in sorted(without - disk)]
+    said = f'{len(disk & COMPARED)} of {len(disk)} recorded cases compared'
+    return said + (', left out by name: ' + ', '.join(sorted(without)) if without else ''), wrong
 
 
 def prune(names):

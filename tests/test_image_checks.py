@@ -130,7 +130,21 @@ class Platform(unittest.TestCase):
             self.assertIn(part, text)
         for module in ('differential', 'argparse', 'devices', 'observation', 'power_rpc',
                        'reports', 'suspend'):
-            self.assertIn(f'tests.test_platform_{module}', text)
+            self.assertIn(f'tests/test_platform_{module}.py', text)
+
+    def test_other_modules_do_not_run_it_again(self):
+        # Ten minutes for each change of a file the step only had to count.
+        copied = [rest for word, rest in stages()['platform-test'][1]
+                  if word == 'COPY' and '--from=proj' in rest]
+        paths = {part for rest in copied for part in rest.split() if part.startswith('tests')}
+        self.assertTrue(paths)
+        for path in paths:
+            self.assertRegex(path, r'^tests/(test_)?platform_')
+        self.assertNotIn('tests.test_runner_inventory', text_of('platform-test'))
+        # They run where a run takes seconds.
+        quality = text_of('quality-test')
+        self.assertIn('tests.test_runner_inventory tests.test_platform_gate', quality)
+        self.assertRegex(quality, r'COPY --parents --from=proj [^$]*\btests/test_\*\.py ')
 
     def test_nothing_is_skipped_without_a_word(self):
         text = text_of('platform-test')
@@ -140,6 +154,9 @@ class Platform(unittest.TestCase):
         self.assertIn("grep -v 'no user namespace'", text)
         self.assertIn('test_daemon_and_clients_match_the_golden',
                       (IMAGE / 'Dockerfile').read_text())
+        # Every other golden on disk is compared, or the step fails; the log says how many.
+        self.assertIn('tests/platform_recorded.py --without power/power-conversation ', text)
+        self.assertIn("grep 'recorded cases compared' /tmp/cases.log", text)
 
     def test_the_tests_for_root_run_as_root(self):
         text = text_of('platform-test')
@@ -154,7 +171,7 @@ class Platform(unittest.TestCase):
         text = text_of('platform-test')
         self.assertEqual(set(re.findall(r'-j(\d+)', text)), {'6'})
         self.assertIn('RUST_TEST_THREADS=6', text)
-        self.assertIn('taskset -c 0-5 python3 -m unittest', text)
+        self.assertIn('taskset -c 0-5 python3 tests/platform_recorded.py', text)
 
 
 class Reborn(unittest.TestCase):
