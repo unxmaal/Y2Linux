@@ -380,7 +380,8 @@ class Root(unittest.TestCase):
         self.assertEqual(re.findall(r'from=rootfs,source=(\S+),target=(\S+)', text),
                          [('$OUT/buildroot/target', '/built/target'),
                           ('$OUT/buildroot/images/rootfs.tar', '/rootfs.tar')])
-        self.assertIn('--from=rootfs $OUT/buildroot/./build/ffmpeg-*/config*.h /built/', text)
+        self.assertIn('--from=rootfs $OUT/ffmpeg-built/ /built/', text)
+        self.assertIn('cp --parents build/ffmpeg-*/config*.h $OUT/ffmpeg-built/', text_of('rootfs'))
 
 
 if __name__ == '__main__':

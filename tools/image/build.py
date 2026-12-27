@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Build the image with BuildKit (docker context "rootless") from two commits.
 
-The kernel is built first and alone, then the checks one after the other (cheap ones first, the
-root's after what it needs), then everything else. No more than 12 jobs run, and no more than there
-are processors (helpers/jobs.sh); --jobs lowers that. The checks always run 6. A check that fails
-ends the build: no output exists without every check's stamp. --fresh-tests makes the checks run
+The quality limits are checked first and alone, before anything is compiled. Then the kernel is
+built, alone too, then the short checks, then everything else with the platform's and Reborn's
+checks beside it. No more than 12 jobs run, the checks' counted, and no more than there are
+processors (helpers/jobs.sh); --jobs lowers that. The first check that fails ends the build, which
+names it last: no output exists without every check's stamp. --fresh-tests makes the checks run
 again although nothing changed, as a release does.
 Everything the build is given comes from the commits (contexts.py) or from host folders. The
 commits lock the files of downloads and buildroot-dl by hash, and the Rust archives, which are
@@ -22,10 +23,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 
@@ -37,9 +40,11 @@ from tools.production import source_notice  # noqa: E402
 HERE = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
 JOBS = 12  # as helpers/jobs.sh
-# What is built, in this order, unless --target names one stage.
-TARGETS = ('kernel-out', 'kernel-check', 'quality-test', 'platform-test', 'reborn-test',
-           'root-test', 'output')
+FEWEST = 5  # steps side by side: two checks, three branches
+# What is built, in this order, unless --target names one stage. output needs every check's stamp.
+TARGETS = ('quality-test', 'kernel-out', 'early', 'output')
+# The step BuildKit repeats after a failure: " > [rootfs 12/12] RUN ...:".
+FAILED = re.compile(rb'^ > \[(\S+) +\d+/\d+\] ')
 # The checks that need no kernel and no Buildroot, and the host folders each reads. In another
 # docker (--docker-context) they are given these alone and an empty folder for every other one.
 CHECKS = {'quality-test': (), 'platform-test': ('rust-dist',), 'reborn-test': ('rust-dist', 'dl')}
@@ -139,7 +144,8 @@ def command(folder, target, args, named, out, tag=None, docker='rootless'):
 
 def jobs(a):
     """The build argument of --jobs. None for the default: the number is part of the stages' keys,
-    so another one builds the kernel, our packages and the root again (the same bytes)."""
+    so another one builds the kernel, our packages and the root again (the same bytes) and runs
+    the checks again."""
     return {} if a.jobs == JOBS else {'JOBS': str(a.jobs)}
 
 
@@ -151,10 +157,25 @@ def free(path):
     return shutil.disk_usage(path).free
 
 
-def watch(line, disk, floor, data=None):
+def pass_on(stream, failed):
+    """Write each line of stream to our stderr; the steps that failed are added to failed."""
+    for line in stream:
+        sys.stderr.write(line.decode(errors='replace'))
+        sys.stderr.flush()
+        if found := FAILED.match(line):
+            failed.append(found[1].decode(errors='replace'))
+
+
+def watch(line, disk, floor, data=None, named=False):
     """Run line; stop it (it alone) when the free space falls under floor or we are stopped.
-    data, if given, is written to its stdin, which is then closed."""
-    process = subprocess.Popen(line, stdin=None if data is None else subprocess.PIPE)
+    data, if given, is written to its stdin, which is then closed. named: line is a docker build;
+    the step it failed in is said last."""
+    process = subprocess.Popen(line, stdin=None if data is None else subprocess.PIPE,
+                               stderr=subprocess.PIPE if named else None)
+    failed = []
+    if named:
+        reader = threading.Thread(target=pass_on, args=(process.stderr, failed), daemon=True)
+        reader.start()
     try:
         if data is not None:
             # A program that ended without reading: its exit status says what happened.
@@ -170,7 +191,12 @@ def watch(line, disk, floor, data=None):
         if process.poll() is None:
             process.terminate()
             process.wait()
+        if named:
+            reader.join(10)
     if process.returncode:
+        if failed:
+            check = ' (a check)' if failed[0].endswith(('-check', '-test')) else ''
+            print(f'FAILED: {failed[0]}{check}. Nothing was exported.', file=sys.stderr, flush=True)
         raise SystemExit(process.returncode)
 
 
@@ -241,10 +267,11 @@ def parser():
                    'nothing is written to --out')
     p.add_argument('--fresh-tests', action='store_true', help='run every check again although '
                    'nothing changed (TEST_RUN is part of their keys)')
-    p.add_argument('--jobs', type=int, choices=range(1, JOBS + 1), default=JOBS, metavar='N',
-                   help=f'no more than N jobs in all (1 to {JOBS}, default {JOBS}), and never more '
-                   "than processors. N is part of the stages' keys: another one builds the kernel, "
-                   'our packages and the root once more (the same bytes). The checks always run 6')
+    p.add_argument('--jobs', type=int, choices=range(FEWEST, JOBS + 1), default=JOBS, metavar='N',
+                   help=f"no more than N jobs in all, the checks' counted ({FEWEST} to {JOBS}, default "
+                   f"{JOBS}), and never more than processors. N is part of the stages' keys: another "
+                   'one builds the kernel, our packages and the root once more and runs the checks '
+                   'again (the same bytes)')
     p.add_argument('--public', action='store_true', help='public codec set (no aptX); with '
                    '--package also the public package (no SSH key, no local paths)')
     p.add_argument('--package', type=Path, help='also package into this new or empty folder')
@@ -296,6 +323,8 @@ def main(argv=None):
         args['VARIANT'] = 'public' if a.public else 'private'
         if a.fresh_tests:
             args['TEST_RUN'] = f'{time.time_ns()}-{os.getpid()}'
+        if a.docker_context:
+            args['ALONE'] = '1'
         named = {'proj': a.contexts / 'proj', 'reborn': a.contexts / 'reborn'}
         cache = (a.cache or a.linux / '.cache').resolve()
         given = (a.linux, linux, a.reborn, reborn, cache,
@@ -312,7 +341,7 @@ def main(argv=None):
                        a.docker_context or 'rootless') + extra
         line.append(str(a.contexts / 'image'))
         print(' '.join(line), flush=True)
-        watch(line, a.contexts, a.stop_free_gb * GIB)
+        watch(line, a.contexts, a.stop_free_gb * GIB, named=True)
 
     for target in [a.target] if a.target else TARGETS:
         written = (a.target or target == 'output') and not a.docker_context

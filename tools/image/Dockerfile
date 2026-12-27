@@ -195,6 +195,8 @@ RUN --network=none sh /usr/local/lib/codecs.sh $VARIANT
 
 # The small programs post-build needs, made with the toolchain of the stages above.
 FROM codecs AS programs
+# Only for the order: a step more beside the three branches would be a job more.
+COPY --from=small /tmp/wanted /tmp/after-small
 COPY --chown=1000:1000 --parents --from=proj tools/development/fbtest.c \
     tools/development/abi-check.c tools/development/audio-fixtures.py \
     tools/production/usb-status.c tools/production/platform-start.c \
@@ -346,6 +348,10 @@ fi
 python3 $PROJECT/tools/production/verify-ffmpeg.py --buildroot-output $OUT/buildroot
 [ ! -e /tmp/git-unknown ] ||
     { echo 'ROOTFS GIT QUERIES WITHOUT ANSWER:'; sort /tmp/git-unknown | uniq -c; exit 1; }
+# For the root's check, under a name without a pattern: for one BuildKit reads the whole tree.
+mkdir -p $OUT/ffmpeg-built
+cd $OUT/buildroot
+cp --parents build/ffmpeg-*/config*.h $OUT/ffmpeg-built/
 SH
 
 # Rescue archive, device trees and boot images, in the locked environment as today.
@@ -369,7 +375,8 @@ RUN --network=none \
     --mount=type=bind,from=dl,source=wireless-regdb,target=/project/.cache/buildroot-dl/wireless-regdb \
     sh /usr/local/lib/images.sh $VARIANT
 
-# The tests. Each leaves a stamp that output and package copy, so neither exists without them;
+# The tests. Each leaves a stamp that output and package copy, so neither exists without them. The
+# platform's and Reborn's run beside the build (jobs.sh); the first that fails ends all of it;
 # what they compile is in a tmpfs and in no layer. TEST_RUN is part of each one's key: empty as a
 # rule, so that unchanged inputs run nothing; build.py --fresh-tests gives it a new value.
 FROM base AS test-base
@@ -393,6 +400,12 @@ set -eu
 python3 /project/tools/build/check_config.py /in/.config /project/kernel/config/production.config
 echo passed > /kernel-check
 SH
+
+# The short checks, built by themselves before the long steps share the jobs.
+FROM scratch AS early
+COPY --link --from=env-check /env-checked /
+COPY --link --from=observer-test /observer-selftest /
+COPY --link --from=kernel-check /kernel-check /
 
 # The code-quality limits of the platform's and Reborn's Rust code, and that every test module is
 # run by something.
@@ -438,7 +451,8 @@ COPY --chown=1000:1000 --parents --from=proj platform tests/platform_golden.py \
     docs/knowledge/evidence/m5-firmware-inventory.json $PROJECT/
 COPY --chown=1000:1000 --parents --from=reborn docs/ui/previews/v3/boot-layout.json \
     crates/reborn-platform/src/power.rs $REBORN/
-COPY helpers/cargo_test.sh /usr/local/lib/
+COPY helpers/cargo_test.sh helpers/jobs.sh /usr/local/lib/
+ARG JOBS= ALONE=
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
     --mount=type=tmpfs,target=/tmp,size=1g \
@@ -446,20 +460,21 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rus
 set -eu
 renice -n 10 -p $$ >/dev/null
 umask 022
-export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=6
+jobs=$(sh /usr/local/lib/jobs.sh platform-test)
+export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=$jobs
 export Y2_ALL_TESTS=1
 user() { HOME=/home/builder setpriv --reuid=1000 --regid=1000 --clear-groups "$@"; }
 cd $PROJECT/platform
 user cargo fmt --all --check
-user cargo clippy --offline --locked --all-targets -j6 -- -D warnings
-user sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast -- \
+user cargo clippy --offline --locked --all-targets -j$jobs -- -D warnings
+user sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j$jobs --no-fail-fast -- \
     --skip the_real_stock_system_image
-user cargo build --offline --locked -j6
+user cargo build --offline --locked -j$jobs
 cd $PROJECT
-# Six processors: the harness runs a case on each one it may use.
+# The harness runs a case on each processor it may use.
 export Y2_PLATFORM_RUST=$PROJECT/platform/target/debug/y2-platform PYTHONPATH=.:tests
 # It fails when a golden on disk was not compared with a run.
-user taskset -c 0-5 python3 tests/platform_recorded.py --without power/power-conversation \
+user taskset -c 0-$((jobs - 1)) python3 tests/platform_recorded.py --without power/power-conversation \
     >/tmp/cases.log 2>&1 || { cat /tmp/cases.log; exit 1; }
 grep -E '^(Ran|OK)' /tmp/cases.log
 grep 'recorded cases compared' /tmp/cases.log
@@ -468,10 +483,10 @@ if grep -E '\.\.\. skipped' /tmp/cases.log | grep -v 'no user namespace'; then
 fi
 # Again as root, which this step is: what gives root's rights up proves nothing without them.
 cd $PROJECT/platform
-Y2_ROOT_TESTS=1 sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j6 --no-fail-fast -p y2-platform \
+Y2_ROOT_TESTS=1 sh /usr/local/lib/cargo_test.sh 1200 --offline --locked -j$jobs --no-fail-fast -p y2-platform \
     -p y2p-core -- --skip the_real_stock_system_image \
     --skip the_started_program_is_991_without_capabilities
-sh /usr/local/lib/cargo_test.sh 600 --offline --locked -j6 -p y2-platform the_started_program_is_991_without_capabilities \
+sh /usr/local/lib/cargo_test.sh 600 --offline --locked -j$jobs -p y2-platform the_started_program_is_991_without_capabilities \
     >/tmp/started.log || { cat /tmp/started.log; exit 1; }
 grep -q '^test result: ok. 1 passed' /tmp/started.log || { echo 'it did not run'; exit 1; }
 echo passed > /stamp/platform-test
@@ -480,6 +495,8 @@ SH
 # FFmpeg for this machine, which Reborn's tests link: the version and archive of the image's.
 FROM test-base AS ffmpeg-host
 COPY --parents --from=proj tools/production/ffmpeg9.py /in/
+COPY helpers/jobs.sh /usr/local/lib/
+ARG JOBS= ALONE=
 RUN --network=none --mount=type=bind,from=dl,source=ffmpeg,target=/dl \
     --mount=type=tmpfs,target=/build <<SH
 set -eu
@@ -493,7 +510,7 @@ cd /build
     { tail -n 40 /build/configure.log; exit 1; }
 # Left out without a word when zlib's headers are missing; covers and skins need it.
 grep -q 'CONFIG_PNG_DECODER 1' config_components.h || { echo 'FFmpeg without PNG'; exit 1; }
-nice make -j6 >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
+nice make -j$(sh /usr/local/lib/jobs.sh reborn-test) >/build/make.log 2>&1 || { tail -n 60 /build/make.log; exit 1; }
 make install >/dev/null
 rm -rf /ffmpeg/share
 SH
@@ -507,15 +524,17 @@ COPY --chown=1000:1000 --from=reborn . $REBORN/
 # The image's fallback fonts, checked against their packages' hashes.
 COPY --parents --from=dl y2-font-noto-* /fonts/
 COPY --parents --from=proj tools/development/test-fonts.py buildroot/package/y2-font-* $PROJECT/
-COPY helpers/cargo_test.sh /usr/local/lib/
+COPY helpers/cargo_test.sh helpers/jobs.sh /usr/local/lib/
 USER builder
+ARG JOBS= ALONE=
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
     --mount=type=tmpfs,target=/tmp --mount=type=tmpfs,target=$REBORN/target <<SH
 set -eu
 renice -n 10 -p $$ >/dev/null
 umask 022
-export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=6
+jobs=$(sh /usr/local/lib/jobs.sh reborn-test)
+export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=$jobs
 export PKG_CONFIG_PATH=/ffmpeg/lib/pkgconfig LD_LIBRARY_PATH=/ffmpeg/lib
 # On the layer's disk, as on a host: one test reads a folder in the order ext4 gives.
 export CARGO_INCREMENTAL=0 TMPDIR=/var/tmp/reborn
@@ -528,10 +547,10 @@ while read -r font; do export "$font"; done < /tmp/fonts.env
 export REBORN_ALL_TESTS=1
 cd $REBORN
 cargo fmt --all --check
-cargo clippy --offline --locked --workspace --all-targets -j6 -- -D warnings
+cargo clippy --offline --locked --workspace --all-targets -j$jobs -- -D warnings
 # cargo starts programs in this step with signal 32 ignored, which glibc lets nobody undo. The one
 # test that looks at that is run by the shell instead.
-sh /usr/local/lib/cargo_test.sh 1800 --offline --locked --workspace --no-fail-fast -j6 -- \
+sh /usr/local/lib/cargo_test.sh 1800 --offline --locked --workspace --no-fail-fast -j$jobs -- \
     --skip a_case_only_rename_is_not_a_taken_name --skip a_card_that_fills_up_is_told_at_once \
     --skip a_full_card_takes_the_copies_before_a_save_fails \
     --skip install_as_root_gives_state_to_user_990 \
@@ -560,7 +579,7 @@ COPY --parents --from=proj tools/production/verify-ffmpeg.py tools/connectivity/
 COPY helpers/check_root.py helpers/key_files.py /usr/local/lib/
 COPY helpers/templates /usr/local/lib/templates
 # Not the whole Buildroot folder: BuildKit reads every file of a mount to know whether it changed.
-COPY --parents --from=rootfs $OUT/buildroot/./build/ffmpeg-*/config*.h /built/
+COPY --from=rootfs $OUT/ffmpeg-built/ /built/
 ARG VARIANT=private
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rootfs,source=$OUT/buildroot/target,target=/built/target \

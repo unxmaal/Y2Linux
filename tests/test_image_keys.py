@@ -328,7 +328,7 @@ class Main(Folder):
         self.lines, self.environments, self.quiet, self.fails = [], [], [], None
         self.inputs = []
 
-    def watch(self, line, disk, floor, data=None):
+    def watch(self, line, disk, floor, data=None, named=False):
         self.lines.append(line)
         self.environments.append(dict(os.environ))
         self.inputs.append(data)
