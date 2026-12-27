@@ -3,12 +3,10 @@
 import contextlib
 import io
 import json
-import re
 import shutil
 import tarfile
 from unittest import mock
 import unittest
-import zipfile
 
 from tests.release_fixture import KEY_ID, VERSIONS, ReleaseCase, names
 from tools.production import release
@@ -71,9 +69,8 @@ class Form(ReleaseCase):
         for path in ota.iterdir():
             shutil.copy2(path, assets / path.name)
         name = f'Y2Linux-{version}-first-install'
-        staging = made / name
-        shutil.copytree(first, staging)
-        self.zip(['zip', '-q', '-r', '-6', assets / f'{name}.zip', name], cwd=made)
+        # Upstream ran `zip -q -r -6`; tests/test_release_zip.py compares with what that recorded.
+        release.pack_zip(assets / f'{name}.zip', first, name, 1700000000)
         legal_info = folder / 'buildroot/legal-info'
         epoch = 1700000000
         own = sorted(path.name for path in (legal_info / 'sources').iterdir()
@@ -121,19 +118,9 @@ class Form(ReleaseCase):
 
     def test_the_same_files_with_the_same_bytes(self):
         self.assertEqual(names(self.split), names(self.upstream))
-        archive = f'Y2Linux-{VERSIONS["release_version"]}-first-install.zip'
         for name in names(self.upstream):
             one, other = (folder / name for folder in (self.split, self.upstream))
-            if name == archive:  # zip notes when a file was read
-                with zipfile.ZipFile(one) as a, zipfile.ZipFile(other) as b:
-                    self.assertEqual({i.filename: (i.CRC, i.external_attr, i.compress_type) for i in a.infolist()},
-                                     {i.filename: (i.CRC, i.external_attr, i.compress_type) for i in b.infolist()})
-            elif name == 'SHA256SUMS':
-                bare = [re.sub(rf'^\w+(?=  {re.escape(archive)}$)', '', folder.read_text(), flags=re.M)
-                        for folder in (one, other)]
-                self.assertEqual(*bare)
-            else:
-                self.assertEqual(one.read_bytes(), other.read_bytes(), name)
+            self.assertEqual(one.read_bytes(), other.read_bytes(), name)
 
     def test_the_sums_leave_out_the_index_and_themselves(self):
         listed = [line.split('  ', 1)[1] for line in (self.split / 'SHA256SUMS').read_text().splitlines()]

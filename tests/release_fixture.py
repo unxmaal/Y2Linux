@@ -7,7 +7,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shutil
 import socket
 import struct
 import subprocess
@@ -15,7 +14,6 @@ import tarfile
 import tempfile
 import unittest
 from unittest import mock
-import zipfile
 
 from tools.production import release, toolchain_sources
 from tools.update import package
@@ -147,15 +145,6 @@ class ReleaseCase(unittest.TestCase):
             entry.type, entry.linkname = tarfile.SYMTYPE, '/data/firmware/mt6582'
             tar.addfile(entry)
 
-    def zip(self, argv, cwd=None, **_):
-        """The one program the assembling starts; its own when it is installed."""
-        argv = [str(part) for part in argv]
-        self.assertEqual(argv[:4], ['zip', '-q', '-r', '-6'])
-        with zipfile.ZipFile(argv[4], 'w', zipfile.ZIP_DEFLATED) as archive:
-            for path in sorted([Path(cwd) / argv[5], *(Path(cwd) / argv[5]).rglob('*')]):
-                archive.write(path, path.relative_to(cwd))
-        return subprocess.CompletedProcess(argv, 0)
-
     def run_main(self, *argv):
         with mock.patch('sys.argv', ['release.py', *map(str, argv)]), \
                 contextlib.redirect_stdout(io.StringIO()) as said:
@@ -168,8 +157,7 @@ class ReleaseCase(unittest.TestCase):
                 mock.patch.object(release, 'contract_difference', lambda: None), \
                 mock.patch.object(release.Steps, 'run', lambda *a, **k: self.step(*a, **k)), \
                 mock.patch.object(release, 'firmware_free', lambda images, _: {p.name: False for p in images}), \
-                mock.patch.object(shutil, 'which', lambda name: '/usr/bin/' + name), \
-                mock.patch.object(release.subprocess, 'run', self.zip):
+                self.alone():
             said = self.run_main('build', '--label', '7', '--stock', self.stock, '--base-package', base,
                                  '--no-prune', *more)
         self.unsigned = self.out / 'release-7/unsigned'

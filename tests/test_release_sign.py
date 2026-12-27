@@ -67,14 +67,10 @@ class Build(ReleaseCase):
         self.sign()
         self.assertNotIn('root-contents.txt', names(self.out / 'release-7/assets'))
 
-    def test_without_zip_nothing_is_built(self):
-        with mock.patch.object(ReleaseCase, 'step', side_effect=AssertionError('built')), \
-                mock.patch.object(release, 'git', lambda *_: ''), \
-                mock.patch.object(release, 'contract_difference', lambda: None), \
-                mock.patch.object(shutil, 'which', lambda _: None), \
-                self.assertRaisesRegex(SystemExit, 'zip'):
-            self.run_main('build', '--label', '7', '--stock', self.stock)
-        self.assertFalse((self.out / 'release-7').exists())
+    def test_it_needs_no_zip(self):
+        with mock.patch.object(shutil, 'which', lambda _: None):
+            self.build()
+        self.assertIn('assets/Y2Linux-1.0.0-beta.5-first-install.zip', names(self.unsigned))
 
 
 class Sign(ReleaseCase):
