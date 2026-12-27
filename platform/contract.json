@@ -567,7 +567,7 @@
     "default": null,
     "required": false,
     "nargs": null,
-    "help": "source only: where updates come from (an id of update status's sources)"
+    "help": "source only: an id of update status's sources"
    }
   ],
   "time-bootstrap": [],

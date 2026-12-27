@@ -256,7 +256,7 @@ pub const COMMANDS: &[Command] = &[
         option("--package").help("owner-supplied local signed package directory"),
         Arg::new("--sequence", Kind::One(Type::Int), false)
             .help("stage only: download only the release with this sequence (the approved one)"),
-        option("--source").help("source only: where updates come from (an id of update status's sources)"),
+        option("--source").help("source only: an id of update status's sources"),
     ]),
     command("time-bootstrap", &[]),
     command("time", &[]),
