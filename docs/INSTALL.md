@@ -107,11 +107,11 @@ across every update. How that works: [Recovery and updates](RECOVERY-AND-UPDATES
 
 The first boot creates the data folders, so it takes a little longer than later boots.
 
-If the screen says **Couldn't Start**, the small line at the bottom says why, with a code
-(since Beta 9.3.72). Please put the code in your
+If the screen says **Couldn't Start**, it also shows a code such as **S1** (since Beta 9.3.72):
+in this fork beside the title with the exact reason below it, else in the small line at the bottom. Please put the code in your
 [issue](https://github.com/SchulzCode/Y2Linux/issues):
 
-| Line | What stopped | What to try |
+| Code | What stopped | What to try |
 | --- | --- | --- |
 | STORAGE NOT FOUND (S1) | the system or data partition is not where the install puts it | install again, with all four rows (BOOTIMG, RECOVERY, ANDROID, USRDATA). If it stays, put the stock firmware on (3.2.0 or 3.2.8), start it once, then install again |
 | PLAYER DATA DAMAGED (S2) | the data partition (settings, library, Wi-Fi) is damaged or from another version | a fresh install that also writes USRDATA (your music stays) |

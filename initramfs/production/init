@@ -90,7 +90,7 @@ rescue_words() {
 rescue_screen() {
     {
         # The code stands here: the reason needs both of its lines.
-        echo "Couldn't Start ($1)"
+        echo "Couldn't Start ($(echo "$1" | /bin/busybox tr a-z A-Z))"
         rescue_words "$2"
         echo "($2)" | /bin/busybox fold -s -w 28 | sed 's/ *$//' | /bin/busybox head -n 2
         echo 'Connect the player'

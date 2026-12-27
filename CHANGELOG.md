@@ -8,6 +8,8 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- Upstream's 1.0.0-beta.9.3.72 and 9.3.73 are in: fixes for sleep, power off and storage, codes on the "Couldn't Start" screen, build packages in releases. The code stands beside the title, so that the whole reason still fits. (#110)
+- A second run of the Buildroot edits changes nothing. (#112)
 - A stuck screen program no longer holds the player back at the start. (#109)
 - CI tests the two halves of a change in both repositories together. (#111)
 
