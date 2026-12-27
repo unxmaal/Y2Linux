@@ -247,13 +247,32 @@ class BootOrder(unittest.TestCase):
         loop = init[init.index('# Allow asynchronous controller discovery'):init.index('[ -n "$datadev" ] || rescue')]
         self.assertIn('sleep 0.05', loop)
         self.assertNotIn('sleep 1\n', loop)
-        self.assertIn('-lt 800', loop, 'still waits about 40 s in total')
         # F23 (report 5497435a): data alone no longer ends the wait at once, and the root is
         # probed again before a boot rescues for a missing root.
         self.assertIn('[ -n "$datadev" ] && [ -n "$rootdev" ] && break', loop)
-        self.assertIn('[ "$alone" -lt 20 ] || break', loop)
         tail = init[init.index('[ -n "$datadev" ] || rescue'):init.index("rescue 'missing/invalid internal Y2ROOT'")]
         self.assertEqual(tail.count('y2_find_partition Y2ROOT'), 1)
+
+    def test_storage_discovery_ends_by_the_clock_however_long_a_look_takes(self):
+        # A look starts dozens of programs: 800 of them took many minutes with "Preparing storage" on the screen.
+        init = (ROOT / 'initramfs/production/init').read_text()
+        loop = init[init.index('# Allow asynchronous controller discovery'):init.index('[ -n "$datadev" ] || rescue')]
+        self.assertTrue(loop.rstrip().endswith('done'))
+        for look in (5, 40, 150):  # hundredths of a second
+            for there, least, most in (('', 38, 43), ('Y2DATA', 1, 7), ('Y2ROOT', 38, 43), ('Y2ROOT Y2DATA', 0, 4)):
+                with self.subTest(look=look, there=there), tempfile.TemporaryDirectory() as p:
+                    Path(p, 'uptime').write_text('7.90 1.00\n')
+                    script = '''
+tick() { read -r t _ <%s/uptime; t=$((${t%%.*} * 100 + 1${t#*.} - 100 + $1)); printf '%%d.%%02d 1.00\\n' $((t / 100)) $((t %% 100)) >%s/uptime; }
+sleep() { tick 5; }
+y2_find_partition() { tick %d; case " %s " in *" $1 "*) echo /dev/$1 ;; *) return 1 ;; esac; }
+''' % (p, p, look, there) + loop.replace('/proc/uptime', p + '/uptime').replace('/dev/tty0', p + '/tty0') + '''
+echo "$rootdev $datadev"'''
+                    result = subprocess.run(['sh', '-c', script], capture_output=True, text=True, timeout=50)
+                    self.assertEqual(result.stdout.split(), ['/dev/' + name for name in there.split()], result.stderr)
+                    took = float(Path(p, 'uptime').read_text().split()[0]) - 7.9
+                    self.assertTrue(least <= took <= most, 'took %.1f s' % took)
+                    self.assertEqual(Path(p, 'tty0').exists(), most > 40)
 
 
 if __name__ == '__main__':
