@@ -44,6 +44,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -195,11 +196,18 @@ def firmware_free(images, stock_system):
     return result
 
 
+def plain_mode(folder, mode):
+    """0755 for a folder and what its owner may execute, 0644 for the rest: not what the umask left."""
+    return 0o755 if folder or mode & stat.S_IXUSR else 0o644
+
+
 def deterministic_tar(output, root, members, epoch):
     def normalise(info):
         info.uid = info.gid = 0
         info.uname = info.gname = ''
         info.mtime = epoch
+        if not info.issym():
+            info.mode = plain_mode(info.isdir(), info.mode)
         return info
     with tarfile.open(output, 'w', format=tarfile.PAX_FORMAT) as archive:
         for member in sorted(members):
@@ -409,7 +417,8 @@ def pack_zip(output, folder, name, epoch):
             status = path.stat()
             info = zipfile.ZipInfo(inside, time.gmtime(epoch)[:6])
             info.create_system, info.create_version = 3, 30  # Unix, as Info-ZIP 3.0
-            info.external_attr = status.st_mode << 16 | (0x10 if path.is_dir() else 0)
+            mode = stat.S_IFMT(status.st_mode) | plain_mode(path.is_dir(), status.st_mode)
+            info.external_attr = mode << 16 | (0x10 if path.is_dir() else 0)
             info.compress_type = zipfile.ZIP_DEFLATED
             data = b'' if path.is_dir() else path.read_bytes() if status.st_size < SMALL else None
             if data is None:
@@ -463,8 +472,8 @@ def source_assets(assets, first, legal_info, versions):
 
 
 def link(source, target):
-    source, target = Path(source), Path(target)
     """A second name for a finished file, or a copy where that cannot be: images are large."""
+    source, target = Path(source), Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.link(source, target)
