@@ -41,8 +41,8 @@ fn the_longest_repair_fits_into_its_limit() {
         + RELEASE_SECONDS
         + COPY_SECONDS
         + UNMOUNT_SECONDS; // what a killed `media own` left mounted
-                           // 10 umount, 16 blkid, 1800 repair, 30 its end, 20 check, 3 mount, 2, 128, 120
-    assert_eq!(own, 2129.0);
+                           // 10 umount, 160 blkid, 1800 repair, 30 its end, 20 check, 30 mount, 2, 128, 120
+    assert_eq!(own, 2300.0);
     let limit = Request::MediaRepair.limit().as_secs_f64();
     assert!(own + MARGIN <= limit, "{own} s and a margin in {limit} s");
 }

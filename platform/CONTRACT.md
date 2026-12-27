@@ -157,7 +157,7 @@ choice. The player names what it wants (`y2p_contract::wifi::Request`), and `ser
   `update check` (100) / `stage` (950, SIGTERM to cancel) / `apply` / `cancel` / `rollback` (30),
   `export-state --include-database` and `export-diagnostics` (120), `codec-settings --{sbc,aac,ldac}-quality …`,
   `--{aac,ldac}-abr …` (10), `sleep request` (30), `internal-media setup --confirm-shown` (300), `media repair`
-  (2400), `bench-storage …` (90), `bench-library …` (120), `report enable|disable|new-id|send|save --to …`,
+  (2500), `bench-storage …` (90), `bench-library …` (120), `report enable|disable|new-id|send|save --to …`,
   `time-set <epoch>` (10); `storage.rs` runs `/usr/sbin/y2-media mount|unmount` (5 s); `power.rs` reads
   `/run/y2/power.json` directly. Reborn matches reason strings by hand (F52 was such a mismatch): those it matches
   are named in the entries' `important_fields`.
