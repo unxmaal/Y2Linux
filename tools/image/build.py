@@ -38,6 +38,9 @@ GIB = 1 << 30
 # What is built, in this order, unless --target names one stage.
 TARGETS = ('kernel-out', 'kernel-check', 'quality-test', 'platform-test', 'reborn-test',
            'root-test', 'output')
+# The checks that need no kernel and no Buildroot, and the host folders each reads. In another
+# docker (--docker-context) they are given these alone and an empty folder for every other one.
+CHECKS = {'quality-test': (), 'platform-test': ('rust-dist',), 'reborn-test': ('rust-dist', 'dl')}
 
 
 def text(repo, *args):
@@ -80,6 +83,29 @@ def arguments(linux, linux_commit, reborn, reborn_commit):
     }
 
 
+def rust_folder(linux, linux_commit, reborn, reborn_commit, rust_cache):
+    """The folder of the locked Rust archives; those that are missing are fetched."""
+    lock = json.loads(committed(linux, linux_commit, 'tools/build/rust-toolchain.lock.json'))
+    channel = tomllib.loads(committed(reborn, reborn_commit, 'rust-toolchain.toml'))
+    wanted = channel['toolchain']['channel']
+    if wanted != lock['version']:
+        raise contexts.Refused(f'Reborn asks for Rust {wanted}, the lock pins {lock["version"]}')
+    dist = rust_cache / lock['version']
+    rust.fetch(lock, dist)
+    return dist
+
+
+def check_folders(target, none, linux, linux_commit, reborn, reborn_commit, cache, rust_cache):
+    """host_folders for one of CHECKS: what it does not read is the empty folder none."""
+    none.mkdir(exist_ok=True)
+    folders = dict.fromkeys(('downloads', 'dl', 'env', 'apks', 'rust-dist'), none)
+    if 'dl' in CHECKS[target]:
+        folders['dl'] = cache / 'buildroot-dl'
+    if 'rust-dist' in CHECKS[target]:
+        folders['rust-dist'] = rust_folder(linux, linux_commit, reborn, reborn_commit, rust_cache)
+    return folders
+
+
 def host_folders(linux, linux_commit, reborn, reborn_commit, cache, rust_cache):
     """The named contexts that are host folders."""
     locks = b''.join(contexts.git(linux, 'show', f'{linux_commit}:tools/build/{name}')
@@ -90,20 +116,14 @@ def host_folders(linux, linux_commit, reborn, reborn_commit, cache, rust_cache):
     if not marker.is_file() or marker.read_text().strip() != fingerprint:
         raise contexts.Refused(f'{env}: run tools/build/prepare.py, the environment is not '
                                'the one this commit locks')
-    lock = json.loads(committed(linux, linux_commit, 'tools/build/rust-toolchain.lock.json'))
-    channel = tomllib.loads(committed(reborn, reborn_commit, 'rust-toolchain.toml'))
-    wanted = channel['toolchain']['channel']
-    if wanted != lock['version']:
-        raise contexts.Refused(f'Reborn asks for Rust {wanted}, the lock pins {lock["version"]}')
-    dist = rust_cache / lock['version']
-    rust.fetch(lock, dist)
+    dist = rust_folder(linux, linux_commit, reborn, reborn_commit, rust_cache)
     return {'downloads': cache / 'downloads', 'dl': cache / 'buildroot-dl', 'env': env,
             'apks': cache / 'apks', 'rust-dist': dist}
 
 
-def command(folder, target, args, named, out, tag=None):
+def command(folder, target, args, named, out, tag=None, docker='rootless'):
     """The docker command for one target of the contexts under folder."""
-    line = ['docker', '--context', 'rootless', 'build', '--progress=plain',
+    line = ['docker', '--context', docker, 'build', '--progress=plain',
             '-f', str(folder / 'image/Dockerfile'), '--target', target]
     for name, path in named.items():
         line += ['--build-context', f'{name}={path}']
@@ -208,6 +228,9 @@ def parser():
     p.add_argument('--work', help='folder inside the build that holds both source trees')
     p.add_argument('--name', help='output folder name inside the build (Y2Linux/out/NAME)')
     p.add_argument('--target', help='build this one stage only')
+    p.add_argument('--docker-context', help='build the --target, one of the checks '
+                   f'{", ".join(CHECKS)}, in this docker, given only the host folders it reads; '
+                   'nothing is written to --out')
     p.add_argument('--fresh-tests', action='store_true', help='run every check again although '
                    'nothing changed (TEST_RUN is part of their keys)')
     p.add_argument('--public', action='store_true', help='public codec set (no aptX); with '
@@ -226,6 +249,8 @@ def main(argv=None):
     keys = key_files.take()
     cut = argv.index('--') if '--' in argv else len(argv)
     a, extra = parser().parse_args(argv[:cut]), argv[cut + 1:]
+    if a.docker_context and a.target not in CHECKS:
+        raise SystemExit(f'--docker-context needs --target, one of the checks {", ".join(CHECKS)}')
     if free(a.contexts) < a.min_free_gb * GIB:
         raise SystemExit(f'under {a.min_free_gb:g} GB free at {a.contexts}: not started')
     if a.out.exists() and any(a.out.iterdir()):
@@ -260,21 +285,25 @@ def main(argv=None):
             args['TEST_RUN'] = f'{time.time_ns()}-{os.getpid()}'
         named = {'proj': a.contexts / 'proj', 'reborn': a.contexts / 'reborn'}
         cache = (a.cache or a.linux / '.cache').resolve()
-        folders = host_folders(a.linux, linux, a.reborn, reborn, cache,
-                               (a.rust_cache or cache / 'rust-dist').resolve())
+        given = (a.linux, linux, a.reborn, reborn, cache,
+                 (a.rust_cache or cache / 'rust-dist').resolve())
+        folders = (check_folders(a.target, a.contexts / 'none', *given) if a.docker_context
+                   else host_folders(*given))
         named.update(folders)
         for folder in folders.values():
             contexts.check_folder(folder)
     except contexts.Refused as error:
         raise SystemExit(f'refused: {error}') from None
     def docker(target, out=None, tag=None):
-        line = command(a.contexts, target, args, named, out, tag) + extra
+        line = command(a.contexts, target, args, named, out, tag,
+                       a.docker_context or 'rootless') + extra
         line.append(str(a.contexts / 'image'))
         print(' '.join(line), flush=True)
         watch(line, a.contexts, a.stop_free_gb * GIB)
 
     for target in [a.target] if a.target else TARGETS:
-        docker(target, a.out if a.target or target == 'output' else None)
+        written = (a.target or target == 'output') and not a.docker_context
+        docker(target, a.out if written else None)
     if a.package:
         if not a.public:
             subprocess.run(['ssh-keygen', '-lf', str(a.public_key)], check=True)
