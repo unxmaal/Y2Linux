@@ -224,8 +224,11 @@ class Supervise(unittest.TestCase):
     def test_a_card_put_in_later_gets_the_report_that_nothing_could_take(self):
         nowhere = ['report save --to internal --topic crash', 'report save --to sd --topic crash']
         self.put('saves-on', 'nowhere\n')
+        self.stay()
         self.start()
-        self.wait(lambda: self.reports() == nowhere)
+        # The try is over, not only noted: the stand-in reads saves-on after it has noted the call.
+        self.wait(lambda: 'No report could be saved.' in self.lines('run/y2/recovery-screen'))
+        self.assertEqual(self.reports(), nowhere)
         self.put('saves-on', 'sd\n')
         (self.root / 'sys/block/mmcblk1').mkdir()
         self.wait(lambda: self.reports() == nowhere * 2)
