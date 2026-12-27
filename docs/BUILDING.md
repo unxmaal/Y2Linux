@@ -185,11 +185,18 @@ player before `publish`.
 python3 tools/production/release.py bump --version 1.0.0-beta.7.10 --sequence 6300  # identity in both repositories
 # review, run the checks, commit Y2Linux and Y2Reborn
 python3 tools/production/release.py sync-contract                  # only after platform/crates/y2p-contract changed; commit Y2Reborn
-python3 tools/production/release.py build --label 73               # ≈2 min
+python3 tools/production/release.py build --label 73 --stock "$STOCK" \
+    --key "$KEY" --key-id "$KEY_ID"                                 # ≈2 min
 # write the report and docs, commit them (only docs/ and readme.md may change after the build)
 python3 tools/production/release.py publish --label 73 --title "Y2Linux 1.0 Beta 7.10" \
-    --notes notes.md --yes
+    --notes notes.md --yes --repo OWNER/Y2Linux --reborn-repo OWNER/Y2Reborn \
+    --key "$KEY" --key-id "$KEY_ID"
 ```
+
+The tool knows no repository, signing key or stock folder and guesses none from a checkout. `publish`,
+`withdraw` and `github-prune` refuse to start without `--repo`, `--dry-run` included; `publish` also
+refuses when a push to `origin` of either checkout would go anywhere but to `--repo` and `--reborn-repo`.
+`$KEY_ID` is the key's id in `tools/update/trust.json`.
 
 The release text follows [the release notes format](RELEASE-NOTES-TEMPLATE.md): written for listeners,
 with everything but the changes and known issues between `<!-- github-only -->` markers that
@@ -214,7 +221,7 @@ After every successful `build` and `publish`, `out/` keeps only the workspace, t
 workspace still uses is never deleted. Preview with `release.py prune --dry-run`.
 
 After `publish`, GitHub keeps only the 10 newest releases (`release.py github-prune`; preview with
-`--dry-run`, run alone with `--yes`). Their git tags stay. A kept release from before 9.3.43 that still
+`--dry-run`, run alone with `--yes`; both need `--repo`). Their git tags stay. A kept release from before 9.3.43 that still
 links a source archive of an older release gets that archive copied onto it, and its text pointed there,
 before the older release is deleted.
 

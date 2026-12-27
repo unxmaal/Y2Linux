@@ -136,17 +136,18 @@ class ReleaseTool(unittest.TestCase):
             return {'tag_name': f'baseline-{number}', 'name': f'Beta {number}', 'draft': False,
                     'published_at': f'2026-11-{number:02d}T00:00:00Z', 'body': body,
                     'assets': [{'name': name} for name in assets]}
-        url = f'https://github.com/{release.REPO}/releases/download'
+        repo = 'somebody/Y2Linux'
+        url = f'https://github.com/{repo}/releases/download'
         link = f'- [`linux-6.18.56.tar.xz`]({url}/baseline-1/linux-6.18.56.tar.xz) (attached to `baseline-1`)'
         releases = [made(1, assets=['linux-6.18.56.tar.xz']), made(2), made(3, link), made(4, link),
                     made(5, assets=['manifest.json'])]
         calls = []
-        with patch.object(release, 'github_releases', lambda: sorted(releases, key=lambda r: r['published_at'],
+        with patch.object(release, 'github_releases', lambda repo: sorted(releases, key=lambda r: r['published_at'],
                                                                     reverse=True)), \
                 patch.object(release, 'gh', lambda *args: calls.append(args[:2] + args[2:3])):
-            self.assertEqual(release.prune_github(3, dry_run=True)[1], ['baseline-1', 'baseline-2'])
+            self.assertEqual(release.prune_github(repo, 3, dry_run=True)[1], ['baseline-1', 'baseline-2'])
             self.assertEqual(calls, [])  # a dry run changes nothing on GitHub
-            kept, doomed, moves = release.prune_github(3)
+            kept, doomed, moves = release.prune_github(repo, 3)
         self.assertEqual(kept, ['baseline-5', 'baseline-4', 'baseline-3'])
         # The kernel source moves to the newest kept release that links it, before baseline-1 goes.
         self.assertEqual(moves, {('baseline-1', 'linux-6.18.56.tar.xz'): 'baseline-4'})

@@ -2,10 +2,12 @@
 """One command per release step: bump the identity, build and seal, publish.
 
     release.py bump --version 1.0.0-beta.3
-    release.py build --label 52            # resumes out/build; --clean starts over
-    release.py publish --label 52 --title "Y2Linux 1.0 Beta 3" --notes notes.md --yes
+    release.py build --label 52 --stock DIR --key FILE --key-id ID   # resumes out/build; --clean starts over
+    release.py publish --label 52 --title "Y2Linux 1.0 Beta 3" --notes notes.md --yes \\
+        --repo OWNER/Y2Linux --reborn-repo OWNER/Y2Reborn --key FILE --key-id ID
     release.py prune --dry-run
-    release.py github-prune --dry-run      # keep the 10 newest GitHub releases (publish does this itself)
+    release.py github-prune --repo OWNER/Y2Linux --dry-run   # keep the 10 newest GitHub releases
+                                           # (publish does this itself)
     release.py sync-contract               # copy y2p-contract into Y2Reborn (then commit Y2Reborn)
 
 `build` never touches GitHub or a device. It resumes the one build workspace
@@ -24,6 +26,9 @@ the source archives included, then keeps only the newest GitHub releases
 that first carried them (baseline-120 held the kernel and toolchain sources of
 every later one); github-prune moves such an archive to a kept release before
 the release that carries it goes.
+
+No repository, key or stock folder is known here or guessed from a checkout: a command that
+reads or changes GitHub refuses to start without --repo.
 """
 import argparse
 import concurrent.futures
@@ -44,10 +49,6 @@ from pathlib import Path
 PROJECT = Path(__file__).resolve().parents[2]
 REBORN = PROJECT.parent / 'Y2Reborn'
 OUT = PROJECT / 'out'
-REPO = 'SchulzCode/Y2Linux'
-KEY = Path.home() / '.local/share/y2linux/signing/platform-v1-release-20261015.key'
-KEY_ID = 'platform-v1-release-20261015'
-STOCK = Path(os.environ.get('Y2_STOCK_PACKAGE', '/home/luca/Dokumente/Code/Y2Player/y2_v3.2.0_FM-20260813'))
 WORKSPACE = OUT / 'build'
 # The platform/Reborn contract types (docs/planning/PLATFORM-RUST-PORT-PLAN.md §4): Y2Linux holds the crate,
 # Y2Reborn a copy with a stamp naming the Y2Linux commit and the tree hash it was made from.
@@ -254,7 +255,7 @@ def build(args):
             [('release-inventory', ['python3', 'tools/production/release_inventory.py', '--build', folder,
                                     '--output', folder / 'release-inventory.json'])],
             [('first-install-package', ['python3', 'tools/production/package.py', '--build', folder, '--output', first,
-                                        '--stock', STOCK, '--public']),
+                                        '--stock', args.stock, '--public']),
              ('first-install-validation', ['python3', 'tools/production/validate.py', first, '--build', folder])],
         ]
         futures = [pool.submit(lambda lane=lane: [steps.run(*step) for step in lane]) for lane in lanes]
@@ -272,11 +273,11 @@ def build(args):
 
     ota = release / 'ota'
     steps.run('ota-sign', ['python3', 'tools/update/package.py', 'candidate', update, '--output', ota,
-                           '--private', args.key, '--key-id', KEY_ID, '--rollback-allowed', '--notes', args.notes],
+                           '--private', args.key, '--key-id', args.key_id, '--rollback-allowed', '--notes', args.notes],
               log='ota-release.json')
     moment = time.monotonic()
     images = [first / name for name in ('Y2ROOT.img', 'BOOTIMG.img', 'RECOVERY.img', 'Y2DATA.img')]
-    scan = firmware_free(images, STOCK / 'system.img')
+    scan = firmware_free(images, args.stock / 'system.img')
     steps.durations['firmware-scan'] = round(time.monotonic() - moment, 1)
     if any(scan.values()):
         raise SystemExit(f'MediaTek firmware found in {[name for name, hit in scan.items() if hit]}')
@@ -458,22 +459,44 @@ def prune(keep=2, dry_run=False):
 # ---------------------------------------------------------------- publish
 
 GITHUB_KEEP = 10
-DOWNLOAD = re.compile(rf'/{re.escape(REPO)}/releases/download/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)')
+
+
+def repository(text):
+    """OWNER/NAME on GitHub, as --repo gives it."""
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]*/(?!\.\.?$)[A-Za-z0-9._-]+', text):
+        raise argparse.ArgumentTypeError(f'{text!r} is not OWNER/NAME')
+    return text
+
+
+def local(text):
+    """A path as typed here; the steps run in the project's folder."""
+    return Path(text).absolute()
+
+
+def check_origin(checkout, repo):
+    """Refuse unless every address a push to the checkout's origin goes to is `repo`."""
+    addresses = git(checkout, 'remote', 'get-url', '--push', '--all', 'origin').splitlines()
+    for address in addresses or ['']:
+        found = re.fullmatch(r'(?:https://(?:[^/@]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])(.+?)(?:\.git)?/?',
+                             address)
+        if not found or found[1].lower() != repo.lower():
+            where = re.sub(r'//[^/@]+@', '//', address)  # no login in a message
+            raise SystemExit(f'{checkout.name}: a push to origin goes to {where or "nowhere"}, not to {repo}')
 
 
 def gh(*args):
     subprocess.run(['gh', *map(str, args)], check=True)
 
 
-def github_releases():
+def github_releases(repo):
     """Every published (non-draft) GitHub release, newest first."""
-    pages = subprocess.check_output(['gh', 'api', '--paginate', f'repos/{REPO}/releases', '--jq', '.[]|@json'],
+    pages = subprocess.check_output(['gh', 'api', '--paginate', f'repos/{repo}/releases', '--jq', '.[]|@json'],
                                     text=True)
     releases = [release for release in map(json.loads, pages.splitlines()) if not release['draft']]
     return sorted(releases, key=lambda release: release['published_at'], reverse=True)
 
 
-def prune_github(keep=GITHUB_KEEP, dry_run=False):
+def prune_github(repo, keep=GITHUB_KEEP, dry_run=False):
     """Keep the `keep` newest GitHub releases; delete the older ones (their git tags stay).
 
     A kept release of 9.3.42 or earlier may link a source archive that an older
@@ -481,12 +504,13 @@ def prune_github(keep=GITHUB_KEEP, dry_run=False):
     newest kept release that links it and the text of every kept release is
     pointed there: no kept release loses its sources.
     """
-    releases = github_releases()
+    download = re.compile(rf'/{re.escape(repo)}/releases/download/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)')
+    releases = github_releases(repo)
     kept, doomed = releases[:keep], releases[keep:]
     doomed_tags = {release['tag_name'] for release in doomed}
     moves = {}  # (tag that carries it, asset) -> kept tag it moves to; newest linking release first
     for release in kept:
-        for tag, name in DOWNLOAD.findall(release['body'] or ''):
+        for tag, name in download.findall(release['body'] or ''):
             if tag in doomed_tags:
                 moves.setdefault((tag, name), release['tag_name'])
     carried = {release['tag_name']: {asset['name'] for asset in release['assets']} for release in kept}
@@ -495,8 +519,8 @@ def prune_github(keep=GITHUB_KEEP, dry_run=False):
         if dry_run or name in carried[new]:
             continue
         with tempfile.TemporaryDirectory(prefix='y2-release-asset-') as folder:
-            gh('release', 'download', old, '-R', REPO, '-p', name, '-D', folder)
-            gh('release', 'upload', new, '-R', REPO, Path(folder) / name)
+            gh('release', 'download', old, '-R', repo, '-p', name, '-D', folder)
+            gh('release', 'upload', new, '-R', repo, Path(folder) / name)
     for release in kept:
         body = release['body'] or ''
         text = body
@@ -510,11 +534,11 @@ def prune_github(keep=GITHUB_KEEP, dry_run=False):
                 with tempfile.NamedTemporaryFile('w', suffix='.md', prefix='y2-notes-') as notes:
                     notes.write(text)
                     notes.flush()
-                    gh('release', 'edit', release['tag_name'], '-R', REPO, '--notes-file', notes.name)
+                    gh('release', 'edit', release['tag_name'], '-R', repo, '--notes-file', notes.name)
     for release in doomed:
         print(f'{"would delete" if dry_run else "deleting"} release {release["tag_name"]} ({release["name"]})')
         if not dry_run:
-            gh('release', 'delete', release['tag_name'], '-R', REPO, '--yes')
+            gh('release', 'delete', release['tag_name'], '-R', repo, '--yes')
     return [release['tag_name'] for release in kept], sorted(doomed_tags), moves
 
 
@@ -560,7 +584,8 @@ def check_notes(notes):
                          'hide everything above it; reword it')
 
 
-INDEX_URL = f'https://github.com/{REPO}/releases/latest/download/releases.json'
+def index_url(repo):
+    return f'https://github.com/{repo}/releases/latest/download/releases.json'
 
 
 def package_tools():
@@ -582,20 +607,20 @@ def served(url):
     return body
 
 
-def current_index():
+def current_index(repo):
     """The release index the channel serves now (none before the first one)."""
-    raw = served(INDEX_URL)
+    raw = served(index_url(repo))
     return json.loads(raw) if raw else None
 
 
-def write_index(folder, latest, withdrawn, key):
+def write_index(folder, latest, withdrawn, args):
     """Sign releases.json/.sig into `folder`; the serial is the time, so it only goes forward."""
     package = package_tools()
     serial = int(time.time())
-    previous = current_index()
+    previous = current_index(args.repo)
     if previous and previous['serial'] >= serial:
         serial = previous['serial'] + 1
-    return package.release_index(folder, latest, key, KEY_ID, serial, withdrawn)
+    return package.release_index(folder, latest, args.key, args.key_id, serial, withdrawn)
 
 
 def withdraw(args):
@@ -605,17 +630,17 @@ def withdraw(args):
     if not args.yes:
         raise SystemExit('withdrawing a release is outward-facing: pass --yes once the owner said so')
     package = package_tools()
-    index = current_index()
+    index = current_index(args.repo)
     if index is None:
         raise SystemExit('the channel has no release index yet')
-    releases = [r for r in github_releases() if not r['prerelease']]
+    releases = [r for r in github_releases(args.repo) if not r['prerelease']]
     tags = [r['tag_name'] for r in releases]
     if args.tag not in tags:
         raise SystemExit(f'{args.tag}: no such published release')
     gone = {w['sequence'] for w in index.get('withdrawn', [])}
 
     def entry(tag):
-        raw = served(f'https://github.com/{REPO}/releases/download/{tag}/manifest.json')
+        raw = served(f'https://github.com/{args.repo}/releases/download/{tag}/manifest.json')
         if raw is None:
             raise SystemExit(f'{tag}: no manifest.json')
         return package.index_entry(tag, raw)
@@ -636,26 +661,28 @@ def withdraw(args):
             raise SystemExit('no earlier release left to offer')
         latest = max(good, key=lambda c: c['sequence'])
     with tempfile.TemporaryDirectory(prefix='y2-release-index-') as folder:
-        write_index(folder, latest, withdrawn, args.key)
+        write_index(folder, latest, withdrawn, args)
         if latest['tag'] != index['latest']['tag']:
-            gh('release', 'edit', latest['tag'], '-R', REPO, '--latest')
-        gh('release', 'upload', latest['tag'], '-R', REPO, '--clobber',
+            gh('release', 'edit', latest['tag'], '-R', args.repo, '--latest')
+        gh('release', 'upload', latest['tag'], '-R', args.repo, '--clobber',
            Path(folder) / 'releases.json', Path(folder) / 'releases.sig')
-        if served(INDEX_URL) != (Path(folder) / 'releases.json').read_bytes():
+        if served(index_url(args.repo)) != (Path(folder) / 'releases.json').read_bytes():
             raise SystemExit('releases/latest does not serve the new index yet')
-    body = subprocess.check_output(['gh', 'release', 'view', args.tag, '-R', REPO, '--json', 'body', '--jq',
+    body = subprocess.check_output(['gh', 'release', 'view', args.tag, '-R', args.repo, '--json', 'body', '--jq',
                                     '.body'], text=True)
     if not body.startswith('**Withdrawn'):
         with tempfile.NamedTemporaryFile('w', suffix='.md', prefix='y2-notes-') as notes:
             notes.write(f'**Withdrawn: {args.reason}** Players no longer install this release.\n\n{body}')
             notes.flush()
-            gh('release', 'edit', args.tag, '-R', REPO, '--notes-file', notes.name)
+            gh('release', 'edit', args.tag, '-R', args.repo, '--notes-file', notes.name)
     print(f'withdrew {args.tag} (sequence {target["sequence"]}); offered: {latest["tag"]}')
 
 
 def publish(args):
     if not args.yes:
         raise SystemExit('publishing is outward-facing: pass --yes once the owner said to publish')
+    for checkout, repo in ((PROJECT, args.repo), (REBORN, args.reborn_repo)):
+        check_origin(checkout, repo)
     release = OUT / f'release-{args.label}'
     summary = json.loads((release / 'summary.json').read_text())
     tag = f'baseline-{args.label}'
@@ -672,10 +699,10 @@ def publish(args):
 
     # The signed release index: this release on offer, the withdrawn ones carried over. Players pin
     # its tag and manifest (docs/architecture/platform-update-v1.md).
-    previous = current_index()
+    previous = current_index(args.repo)
     package = package_tools()
     latest = package.index_entry(tag, (release / 'assets/manifest.json').read_bytes())
-    write_index(release / 'assets', latest, (previous or {}).get('withdrawn', []), args.key)
+    write_index(release / 'assets', latest, (previous or {}).get('withdrawn', []), args)
     # Every release carries all its files, the source archives included: one that links another release's
     # copy loses its sources when that release is pruned (github-prune).
     upload = sorted((release / 'assets').iterdir())
@@ -690,17 +717,17 @@ def publish(args):
                           capture_output=True).returncode:
             subprocess.run(['git', 'tag', '-a', tag, '-m', message], cwd=repo, check=True)
         subprocess.run(['git', 'push', 'origin', 'main', tag], cwd=repo, check=True)
-    subprocess.run(['gh', 'release', 'create', tag, '-R', REPO, '--title', args.title, '--notes-file', notes_file,
+    subprocess.run(['gh', 'release', 'create', tag, '-R', args.repo, '--title', args.title, '--notes-file', notes_file,
                     '--latest', *upload], check=True)
-    served_manifest = subprocess.run(['curl', '-sSL', f'https://github.com/{REPO}/releases/latest/download/manifest.json'],
+    served_manifest = subprocess.run(['curl', '-sSL', f'https://github.com/{args.repo}/releases/latest/download/manifest.json'],
                             capture_output=True, check=True).stdout
     if served_manifest != (release / 'assets/manifest.json').read_bytes():
         raise SystemExit('releases/latest does not serve this manifest yet')
-    if served(INDEX_URL) != (release / 'assets/releases.json').read_bytes():
+    if served(index_url(args.repo)) != (release / 'assets/releases.json').read_bytes():
         raise SystemExit('releases/latest does not serve this release index yet')
     (release / 'published.json').write_text(json.dumps({'tag': tag, 'title': args.title}) + '\n')
     print(f'published {tag}: uploaded {len(upload)}; latest serves it')
-    prune_github(args.keep_github)
+    prune_github(args.repo, args.keep_github)
     # This release is now the base of the next update: the base it replaces goes from out/ as well.
     prune(args.keep)
 
@@ -708,6 +735,15 @@ def publish(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
+
+    def target(p):
+        p.add_argument('--repo', type=repository, required=True, metavar='OWNER/NAME',
+                       help='the Y2Linux repository on GitHub whose releases this changes')
+
+    def signer(p):
+        p.add_argument('--key', type=local, required=True, help='the private signing key')
+        p.add_argument('--key-id', required=True, help='its id in the trust store (tools/update/trust.json)')
+
     p = sub.add_parser('bump', help='set the release identity in both repositories')
     p.add_argument('--version', required=True)
     p.add_argument('--sequence', type=int, help='update sequence (default: previous + 100)')
@@ -715,7 +751,8 @@ def main():
     p.add_argument('--label', required=True, help='baseline number, e.g. 52')
     p.add_argument('--clean', action='store_true', help='rebuild the workspace out/build from scratch')
     p.add_argument('--base-package', type=Path, help='sealed update package of the previous release')
-    p.add_argument('--key', type=Path, default=KEY)
+    p.add_argument('--stock', type=local, required=True, help='unpacked stock Innioasis Y2 FM firmware folder')
+    signer(p)
     p.add_argument('--notes', default='', help='notes inside the signed manifest')
     p.add_argument('--keep', type=int, default=2, help='release outputs kept afterwards')
     p.add_argument('--no-prune', action='store_true', help='keep every older output this time')
@@ -729,14 +766,19 @@ def main():
     p.add_argument('--notes', required=True, help='release notes (Markdown file)')
     p.add_argument('--keep-github', type=int, default=GITHUB_KEEP, help='GitHub releases kept afterwards')
     p.add_argument('--keep', type=int, default=2, help='release outputs kept in out/ afterwards')
-    p.add_argument('--key', type=Path, default=KEY, help='signs the release index')
+    target(p)
+    p.add_argument('--reborn-repo', type=repository, required=True, metavar='OWNER/NAME',
+                   help='the Y2Reborn repository on GitHub that is tagged and pushed')
+    signer(p)
     p.add_argument('--yes', action='store_true')
     p = sub.add_parser('withdraw', help='take back a published release (signed index; previous one offered)')
     p.add_argument('--tag', required=True, help='e.g. baseline-296')
     p.add_argument('--reason', required=True, help='one line, shown on the release page')
-    p.add_argument('--key', type=Path, default=KEY)
+    target(p)
+    signer(p)
     p.add_argument('--yes', action='store_true')
     p = sub.add_parser('github-prune', help='delete all but the newest GitHub releases (git tags stay)')
+    target(p)
     p.add_argument('--keep', type=int, default=GITHUB_KEEP)
     p.add_argument('--dry-run', action='store_true')
     p.add_argument('--yes', action='store_true')
@@ -748,7 +790,7 @@ def main():
         if not (args.dry_run or args.yes):
             raise SystemExit('deleting GitHub releases is outward-facing: '
                              'pass --dry-run, or --yes once the owner said so')
-        prune_github(args.keep, args.dry_run)
+        prune_github(args.repo, args.keep, args.dry_run)
         return
     {'bump': bump, 'build': build, 'publish': publish, 'sync-contract': sync_contract,
      'withdraw': withdraw}[args.command](args)
