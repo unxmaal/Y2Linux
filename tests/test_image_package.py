@@ -1,5 +1,6 @@
 """Packaging runs in a container without a network, outside BuildKit."""
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -111,6 +112,21 @@ class RootImages(unittest.TestCase):
                 (self.given / name).write_text(kept)
         (self.build / 'root-images.sha256').write_text('')
         self.assertNotEqual(self.run_helper().returncode, 0)
+
+    def test_it_needs_no_option_of_gnu_cp(self):
+        """These tests also run in the locked userspace, whose cp is BusyBox's. package.py makes Y2ROOT
+        sparse itself, whatever this copy is."""
+        cp = self.given.parent / 'bin/cp'
+        cp.parent.mkdir()
+        cp.write_text(f'#!/bin/sh\ncase "$*" in *--*) echo "cp: unrecognized option" >&2; exit 1;; esac\n'
+                      f'exec {shutil.which("cp")} "$@"\n')
+        cp.chmod(0o755)
+        done = subprocess.run(['sh', str(HELPERS / 'root_images.sh'), str(self.given), str(self.build)],
+                              text=True, capture_output=True,
+                              env={'PATH': f'{cp.parent}:{os.environ["PATH"]}'})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertRegex((HELPERS.parents[1] / 'production/package.py').read_text(),
+                         r"'cp','--sparse=always',.*rootfs\.ext4.*'Y2ROOT\.img'")
 
     def test_it_runs_before_anything_reads_them(self):
         script = (HELPERS / 'package.sh').read_text()
