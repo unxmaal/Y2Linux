@@ -350,6 +350,8 @@ fi
 python3 $PROJECT/tools/production/verify-ffmpeg.py --buildroot-output $OUT/buildroot
 [ ! -e /tmp/git-unknown ] ||
     { echo 'ROOTFS GIT QUERIES WITHOUT ANSWER:'; sort /tmp/git-unknown | uniq -c; exit 1; }
+# What packaging checks the output folder's copies against.
+(cd $OUT/buildroot/images && sha256sum rootfs.tar rootfs.ext2 > $OUT/root-images.sha256)
 # For the root's check, under a name without a pattern: for one BuildKit reads the whole tree.
 mkdir -p $OUT/ffmpeg-built
 cd $OUT/buildroot
@@ -592,9 +594,11 @@ python3 /usr/local/lib/check_root.py /rootfs.tar $VARIANT /project > /root-test
 echo passed >> /root-test
 SH
 
-# What packaging reads, and no more: package.py loads this into docker's image store. From the
-# Buildroot tree the root, the images and its fakeroot and mkfs.ext4 with their libraries. The stock
-# firmware is not given to BuildKit: tools/image/package.py binds it into a container of this image.
+# What packaging reads, and no more: build.py loads this into docker's image store. From the
+# Buildroot tree the root, and its fakeroot and mkfs.ext4 with their libraries. Not the root's tar
+# and ext4: output has them, and tools/image/package.py binds them into a container of this image,
+# which has their sums from here (root_images.sh). The stock firmware is not given to BuildKit: it is
+# bound there too.
 FROM base AS package
 # The same stamps as output's, outside everything package.sh takes into the package.
 COPY --link --from=env-check /env-checked /checks/environment
@@ -605,7 +609,6 @@ COPY --link --from=platform-test /stamp/platform-test /checks/platform
 COPY --link --from=reborn-test /stamp/reborn-test /checks/reborn
 COPY --link --from=root-test /root-test /checks/root
 COPY --from=rootfs $OUT/buildroot/.config $OUT/buildroot/
-COPY --from=rootfs $OUT/buildroot/images $OUT/buildroot/images
 COPY --from=rootfs $OUT/buildroot/target $OUT/buildroot/target
 COPY --from=rootfs $OUT/buildroot/host/bin $OUT/buildroot/host/bin
 COPY --from=rootfs $OUT/buildroot/host/sbin $OUT/buildroot/host/sbin
@@ -614,14 +617,15 @@ COPY --from=rootfs $OUT/buildroot/host/lib/libfakeroot* $OUT/buildroot/host/lib/
     $OUT/buildroot/host/lib/libcom_err.so* $OUT/buildroot/host/lib/libe2p.so* \
     $OUT/buildroot/host/lib/libblkid.so* $OUT/buildroot/host/lib/libuuid.so* \
     $OUT/buildroot/host/lib/
-COPY --from=rootfs $OUT/versions.json $OUT/kernel-source-commit $OUT/
+COPY --from=rootfs $OUT/versions.json $OUT/kernel-source-commit $OUT/root-images.sha256 $OUT/
 COPY --from=br-source $BRSRC/COPYING $BRSRC/
 COPY --from=dl wireless-regdb $PROJECT/.cache/buildroot-dl/wireless-regdb/
 # The source notice asks git in both source folders; Reborn's is not needed otherwise.
 RUN --network=none install -d $REBORN
 COPY helpers/package-git /usr/local/bin/git
 COPY helpers/package-ssh-keygen /usr/local/bin/ssh-keygen
-COPY helpers/package.sh helpers/keyroot.py helpers/key_files.py /usr/local/lib/
+COPY helpers/package.sh helpers/root_images.sh helpers/keyroot.py helpers/key_files.py \
+    /usr/local/lib/
 COPY helpers/templates /usr/local/lib/templates
 COPY --chown=1000:1000 --parents --from=proj tools/production/package.py \
     tools/production/validate.py tools/production/layout.py tools/production/owner_data.py \

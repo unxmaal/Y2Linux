@@ -5,6 +5,8 @@ set -eu
 umask 022
 cd $PROJECT
 build=out/${OUT##*/}
+# The root's tar and ext4: the output folder's, if they are still what the build made.
+sh /usr/local/lib/root_images.sh /root-images $build
 # The owner's keys, on this container's stdin, go into the root's tar and ext4 before anything
 # reads them. No program after that has a stdin to read them from.
 python3 /usr/local/lib/keyroot.py $build

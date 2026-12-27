@@ -137,7 +137,8 @@ def command(folder, target, args, named, out, tag=None, docker='rootless'):
     for name, value in args.items():
         line += ['--build-arg', f'{name}={value}']
     if tag:
-        return line + ['--load', '--tag', tag]
+        # The image is read once and removed: compressing its layers takes longer than copying them.
+        return line + ['--output', f'type=docker,name={tag},compression=uncompressed']
     line += ['--output', f'type=local,dest={out}' if out else 'type=cacheonly']
     return line
 
@@ -232,7 +233,8 @@ def packaged(a, image, keys, stop):
     has a name and is removed however the run ends. After a run that failed, the package folder
     (empty before) is emptied again."""
     name = f'y2-package-{image.rsplit(":", 1)[-1]}-{os.getpid()}'
-    line = package.command(image, a.stock, a.package, a.public_key, a.public, name,
+    line = package.command(image, a.out / 'buildroot/images', a.stock, a.package,
+                           a.public_key, a.public, name,
                            pages(a.linux, a.reborn))
 
     def stopped(number, frame):
@@ -304,6 +306,8 @@ def main(argv=None):
     if a.out.exists() and any(a.out.iterdir()):
         raise SystemExit(f'{a.out}: not empty; old files would stay beside the new ones')
     if a.package:
+        if a.target:
+            raise SystemExit('--package needs the whole build, not one --target')
         if not a.stock or not a.stock.is_dir():
             raise SystemExit('--package needs --stock, the stock firmware folder')
         package.check_key(a.public_key, a.public)
