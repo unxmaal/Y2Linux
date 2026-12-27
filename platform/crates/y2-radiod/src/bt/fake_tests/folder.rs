@@ -6,20 +6,32 @@ const MEMORY: &str = "/dev/shm";
 /// A new folder for the scenario `name`; whoever asks removes it.
 pub fn scenario(name: &str) -> PathBuf {
     let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    let memory = Some(Path::new(MEMORY)).filter(|_| on_memory(&mounts, MEMORY));
+    let memory = on_memory(&mounts, MEMORY).then_some(Path::new(MEMORY));
     below(memory, name)
 }
 
 /// The last mount on `path` is the one in use.
-fn on_memory(_mounts: &str, _path: &str) -> bool {
-    false
+fn on_memory(mounts: &str, path: &str) -> bool {
+    let mut kinds = mounts.lines().filter_map(|line| {
+        let mut words = line.split(' ').skip(1);
+        (words.next() == Some(path)).then(|| words.next())?
+    });
+    kinds.next_back() == Some("tmpfs")
 }
 
-fn below(_memory: Option<&Path>, name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("y2-radiod-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a scenario's folder");
-    dir
+/// On the memory disk if it takes the folder: the 25 times faster clock counts a slow disk write 25
+/// times.
+fn below(memory: Option<&Path>, name: &str) -> PathBuf {
+    // The time too: containers that share /dev/shm can have the same process number.
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    let unique = format!("y2-radiod-{name}-{}-{}", std::process::id(), now.as_nanos());
+    let made = |parent: &Path| {
+        let dir = parent.join(&unique);
+        std::fs::create_dir(&dir).map(|()| dir)
+    };
+    memory
+        .and_then(|memory| made(memory).ok())
+        .unwrap_or_else(|| made(&std::env::temp_dir()).expect("a scenario's folder"))
 }
 
 #[test]
