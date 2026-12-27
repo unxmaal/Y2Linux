@@ -521,7 +521,8 @@
      "health-ack",
      "auto-check",
      "probe-recovery",
-     "recovery-status"
+     "recovery-status",
+     "source"
     ],
     "default": null,
     "required": true,
@@ -557,6 +558,16 @@
     "required": false,
     "nargs": null,
     "help": "stage only: download only the release with this sequence (the approved one)"
+   },
+   {
+    "name": "--source",
+    "positional": false,
+    "type": "str",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "nargs": null,
+    "help": "source only: an id of update status's sources"
    }
   ],
   "time-bootstrap": [],
@@ -13952,6 +13963,79 @@
    "notes": [
     "core output must be a JSON object else invalid_update_core_response"
    ]
+  },
+  {
+   "group": "D",
+   "command": "update",
+   "action": "source",
+   "handler": "update/source.rs choose",
+   "arguments": [
+    {
+     "name": "--source",
+     "type/choices": "str",
+     "default": null,
+     "notes": "an id of the shipped channel's sources"
+    }
+   ],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "stored: prints update status"
+    },
+    {
+     "code": 1,
+     "when": "{'state':'Failed','failure':'update_source_unknown'|'update_in_progress'|'update_pending'|...}"
+    },
+    {
+     "code": 2,
+     "when": "argument error"
+    }
+   ],
+   "stdout": {
+    "format": "JSON object sort_keys",
+    "sort_keys": true,
+    "schema_id": null,
+    "top_level_keys": [
+     "(update status)"
+    ],
+    "important_fields": {
+     "sources": "[{id, title, chosen, one_way}], the preferred one first"
+    },
+    "failure_shapes": [
+     "{state:'Failed', failure:str}"
+    ]
+   },
+   "reads": [
+    "/etc/y2linux/update-channel.json",
+    "/data/updates/source.json",
+    "/data/updates/state.json"
+   ],
+   "writes": [
+    {
+     "path": "/data/updates/source.json",
+     "how": "atomic_json durable",
+     "shape": "{schema:1, id}"
+    },
+    {
+     "path": "/data/updates/download.json, /data/updates/last-check.json",
+     "how": "unlink, only when the source changes",
+     "shape": "-"
+    }
+   ],
+   "locks": [
+    {
+     "path": "/data/updates/.stage.lock",
+     "mode": "EX|NB",
+     "on_busy": "'update_in_progress'"
+    }
+   ],
+   "timeouts": [],
+   "subprocesses": [],
+   "trail_lines": [],
+   "signals": [],
+   "f_numbers": [],
+   "env": [],
+   "notes": []
   },
   {
    "group": "D",

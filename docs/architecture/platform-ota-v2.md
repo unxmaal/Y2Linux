@@ -58,6 +58,11 @@ it signs.
 The channel is shipped in `/etc/y2linux/update-channel.json`. This fork names no release server there and
 turns the `ota` capability off, so a player never replaces it with another project's release.
 `/data/updates/channel.json` may set `manifest_url`.
+Instead of one address it may list `sources` (`id`, `title`, `manifest_url`, `index_url`, `release_url`,
+`one_way`), the preferred one first. `y2-platform update source --source ID` stores the owner's choice in
+`/data/updates/source.json`; it is refused while a check, download or installation runs or waits, and what the
+other source offered is forgotten. `update status` shows them as `sources`. `one_way` marks a source whose systems
+do not accept this image's updates.
 HTTPS redirects are followed only to the listed hosts (`github.com`, `objects.githubusercontent.com`,
 `release-assets.githubusercontent.com`); authenticity comes from the signature, not from TLS. The
 installed release's own sequence and the accepted high-water mark on Y2DATA refuse replays and

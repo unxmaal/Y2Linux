@@ -1,0 +1,37 @@
+{
+ "argv": [
+  "update",
+  "status"
+ ],
+ "calls": [],
+ "exit": 0,
+ "stdout": {
+  "channel": "own",
+  "download": null,
+  "failure": null,
+  "full_system": true,
+  "last_check": null,
+  "physical_qualification": false,
+  "schema": 1,
+  "sources": [
+   {
+    "chosen": true,
+    "id": "own",
+    "one_way": false,
+    "title": "Own"
+   },
+   {
+    "chosen": false,
+    "id": "upstream",
+    "one_way": true,
+    "title": "Upstream"
+   }
+  ],
+  "state": "Idle"
+ },
+ "tree": {
+  "added": {},
+  "changed": {},
+  "removed": []
+ }
+}

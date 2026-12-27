@@ -2,8 +2,9 @@
 //! (`Io`, the channel, the streams and their copy with its live progress).
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
-    clock, download, free, py, record, Duration, File, Net, OpenOptions, Ordering, Path, PathBuf,
-    Raise, Read, Response, Result, Root, Sha256, Value, VecDeque, CANCELLED, CHANNEL, CLOCK_WAIT_S,
+    atomic_json, clock, download, free, journal_state, json, private_directory, py, record,
+    stage_lock, status, Duration, File, Net, OpenOptions, Ordering, Path, PathBuf, Raise, Read,
+    Response, Result, Root, Sha256, Value, VecDeque, CANCELLED, CHANNEL, CLOCK_WAIT_S,
     NETWORK_WAIT_S, PROGRESS, RETRY_PAUSE,
 };
 use crate::commands::connectivity::published;
@@ -11,7 +12,7 @@ use serde::Deserialize;
 use std::io::Write;
 use std::os::fd::AsFd;
 use std::os::unix::fs::OpenOptionsExt;
-use y2p_contract::update::{DownloadPhase, DownloadProgress};
+use y2p_contract::update::{DownloadPhase, DownloadProgress, Source as Shown};
 use y2p_core::lenient;
 
 /// The release channel: the shipped one, with the owner's `name` and `manifest_url` from
@@ -76,10 +77,91 @@ struct ChannelFile {
     index_url: Option<Value>,
     #[serde(deserialize_with = "lenient::present")]
     release_url: Option<Value>,
+    /// Several places instead of the one above, the preferred one first.
+    #[serde(deserialize_with = "lenient::or_default")]
+    sources: Vec<Place>,
+}
+
+/// One entry of the shipped channel's `sources`.
+#[derive(Deserialize, Clone)]
+struct Place {
+    id: String,
+    title: String,
+    manifest_url: String,
+    index_url: Option<String>,
+    release_url: Option<String>,
+    #[serde(default)]
+    one_way: bool,
+}
+
+/// The owner's choice among the shipped sources.
+const CHOICE: &str = "/data/updates/source.json";
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Choice {
+    #[serde(deserialize_with = "lenient::text")]
+    id: Option<String>,
+}
+
+/// The shipped sources and the chosen one's place: the first without a choice, or with one this
+/// image does not name.
+fn places(root: &Root) -> (Vec<Place>, usize) {
+    let shipped: ChannelFile = lenient::read(root.json_object(CHANNEL));
+    let choice: Choice = lenient::read(root.json_object(CHOICE));
+    let chosen = shipped
+        .sources
+        .iter()
+        .position(|place| Some(&place.id) == choice.id.as_ref());
+    (shipped.sources, chosen.unwrap_or(0))
+}
+
+/// The sources as `update status` shows them.
+pub(super) fn sources(root: &Root) -> Vec<Shown> {
+    let (places, chosen) = places(root);
+    let shown = places.into_iter().enumerate().map(|(at, place)| Shown {
+        id: place.id,
+        title: place.title,
+        chosen: at == chosen,
+        one_way: place.one_way,
+    });
+    shown.collect()
+}
+
+/// `update source --source ID`: checks and downloads use this source from now on. What the other one
+/// offered or left half downloaded is forgotten; a downloaded update waiting for its installation is
+/// not (cancel it first).
+pub(super) fn choose(root: &Root, id: Option<&str>) -> Result<Value> {
+    let known = |place: &Place| Some(place.id.as_str()) == id;
+    if !places(root).0.iter().any(known) {
+        return Err(Raise::value("update_source_unknown"));
+    }
+    let directory = root.path("/data/updates");
+    private_directory(&directory)?;
+    let _lock = stage_lock(&directory)?;
+    if !journal_state(root).terminal() {
+        return Err(Raise::value("update_pending"));
+    }
+    let (places, chosen) = places(root);
+    if !known(&places[chosen]) {
+        for name in ["download.json", "last-check.json"] {
+            let _ = crate::reply::unlink_missing_ok(&directory.join(name));
+        }
+    }
+    atomic_json(&root.path(CHOICE), &json!({"schema": 1, "id": id}), true)?;
+    Ok(json!(status(root)))
 }
 
 pub(super) fn channel(root: &Root) -> Channel {
-    let shipped: ChannelFile = lenient::read(root.json_object(CHANNEL));
+    let mut shipped: ChannelFile = lenient::read(root.json_object(CHANNEL));
+    let (mut places, chosen) = places(root);
+    if !places.is_empty() {
+        let place = places.swap_remove(chosen);
+        shipped.name = Some(place.id.into());
+        shipped.manifest_url = Some(place.manifest_url.into());
+        shipped.index_url = place.index_url.map(Value::from);
+        shipped.release_url = place.release_url.map(Value::from);
+    }
     let owner: ChannelFile = lenient::read(root.json_object("/data/updates/channel.json"));
     // An owner's own manifest is read as before: the index names only the shipped channel's releases.
     let index = match (

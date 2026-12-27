@@ -79,6 +79,9 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM
+# Around a start: a stop before the pid is noted would leave that program running, so it waits.
+hold() { stopped=; trap 'stopped=1' INT TERM; }
+noted() { trap 'exit 0' INT TERM; [ -z "$stopped" ] || exit 0; }
 card() { if [ -e /sys/block/mmcblk1 ]; then echo 1; else echo 0; fi; }
 # A background sleep, so a stop (S90reborn) is handled at once, not after it.
 nap() { sleep "$1" & napper=$!; wait "$napper"; napper=; }
@@ -88,8 +91,10 @@ repair() {
     ! ls -l /proc/[0-9]*/exe 2>/dev/null |
         grep -Eq ' -> /usr/bin/reborn( \(deleted\))?$' || return 1
     read started rest </proc/uptime; started=${started%%.*}
+    hold
     /usr/sbin/y2-platform data-owner repair player >/dev/null 2>&1 &
     child=$!
+    noted
     while kill -0 "$child" 2>/dev/null; do
         nap 0.2
         read ended rest </proc/uptime; ended=${ended%%.*}
@@ -114,8 +119,10 @@ run() {
             record "$startup" '' || startup=/dev/null
         }
         # It turns into the player, so its pid and exit status are the player's.
+        hold
         /usr/sbin/y2-platform player-start 2>"$startup" &
         child=$!
+        noted
         record "$RUN/process.pid" '%s\n' "$child"
         wait "$child"; result=$?
         child=
@@ -130,7 +137,7 @@ run() {
         record "$LOG" '{"event":"process_exit","status":%s,"attempt":%s}\n' "$result" "$attempt"
         # 125: it could not be made the player's user, and never will be by trying again.
         [ "$attempt" -lt "$1" ] && [ "$result" -ne 125 ] || break
-        sleep $((attempt * 2))
+        nap $((attempt * 2))
     done
     # Here, so that a change while the screen starts is not missed.
     seen=$(card)
@@ -189,8 +196,10 @@ write_screen() {
 }
 old_screen() {
     text_screen=
+    hold
     /usr/libexec/reborn-splash --failed &
     screen=$!
+    noted
 }
 seen=$(card)
 # S90reborn's mark: the player's files are not its own, so it would not keep its settings.
@@ -210,9 +219,11 @@ while :; do
     rm -f /run/y2/recovery-progress
     write_screen
     if [ -x /usr/libexec/y2-recovery-ui ]; then
+        hold
         /usr/libexec/y2-recovery-ui &
         screen=$!
         text_screen=1
+        noted
     else
         old_screen
     fi

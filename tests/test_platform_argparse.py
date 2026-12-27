@@ -55,7 +55,8 @@ ADDED = {
            'player-start replaces itself with the player, as its own user where the image has one'],
     'media': [',own'],
     'update': ['[--sequence SEQUENCE]', '--sequence SEQUENCE stage only: download only the release with this '
-               'sequence (the approved one)'],
+               'sequence (the approved one)', ',source', '[--source SOURCE]',
+               "--source SOURCE source only: an id of update status's sources"],
 }
 
 
