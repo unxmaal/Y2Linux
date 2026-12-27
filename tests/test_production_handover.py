@@ -292,7 +292,7 @@ poweroff() { echo "poweroff $* after $n, light $(cat ROOT/sys/class/backlight/y2
     def test_rescue_says_what_went_wrong(self):
         self.rescued({},code='s2',reason='filesystem check failed (4) on /dev/mmcblk0p7')
         self.assertEqual(self.screen,(['stop reborn-splash','screen'],
-            ["Couldn't Start (s2)",'Storage could not be read.','(filesystem check failed','(4) on /dev/mmcblk0p7)',
+            ["Couldn't Start (S2)",'Storage could not be read.','(filesystem check failed','(4) on /dev/mmcblk0p7)',
              'Connect the player','to a computer.']))
         self.rescued({},screen_fails=True)
         self.assertEqual(self.screen[0][-2:],['screen','splash --failed'])
@@ -315,7 +315,7 @@ poweroff() { echo "poweroff $* after $n, light $(cat ROOT/sys/class/backlight/y2
                 with self.subTest(reason=reason):
                     self.assertLessEqual(len(shown),lines)
                     self.assertLessEqual(max(map(len,shown)),columns)
-                    self.assertIn('('+code+')',shown[0])
+                    self.assertIn('('+code.upper()+')',shown[0])
                     self.assertIn('('+reason+')',' '.join(shown))
 
     def test_rescue_stays_on_with_a_charger(self):

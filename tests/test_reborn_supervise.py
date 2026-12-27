@@ -150,7 +150,7 @@ class Supervise(unittest.TestCase):
         self.stay()
         record = self.wrong_rights()
         self.begin()
-        self.assertEqual(self.saved_screen(), ["Couldn't Start", 'The app could not start.', '(The app has the wrong',
+        self.assertEqual(self.saved_screen(), ["Couldn't Start (R1)", 'The app could not start.', '(The app has the wrong',
                                                'rights.)', 'Report: Internal Storage', 'Connect to a computer.'])
         self.assertEqual(self.lines('platform.log'), ['player-start', 'report save --to internal --topic crash'])
         self.assertEqual(self.lines('data/logs/player/startup-last.jsonl'), [record])
@@ -370,7 +370,7 @@ class Supervise(unittest.TestCase):
             with self.subTest(reason=reason):
                 records = ['{"event":"boot"}', self.fatal('no panel', reason)]
                 self.assertEqual(self.shown(records=records),
-                                 ["Couldn't Start", words, '(no panel)',
+                                 ["Couldn't Start (R1)", words, '(no panel)',
                                   'Report: Internal Storage', 'Connect to a computer.'])
 
     def test_an_unknown_end_names_the_signal_or_status(self):
@@ -776,7 +776,7 @@ kill() { [ -n "$screen" ] && [ "${2:-}" = "$screen" ] || command kill "$@"; }
         path = self.root / 'sys/block/mmcblk1'
         path.rmdir() if path.exists() else path.mkdir()
 
-    REFUSED = ["Couldn't Start", 'Settings not ready.', 'Nothing was deleted.',
+    REFUSED = ["Couldn't Start (R1)", 'Settings not ready.', 'Nothing was deleted.',
                'Report: Internal Storage', 'Connect to a computer.']
     REPAIR = 'data-owner repair player'
 
