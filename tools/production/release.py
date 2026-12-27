@@ -467,10 +467,26 @@ def check_sums(folder):
         path = folder / name
         if path.is_symlink() or not path.is_file():
             wrong.append(f'not a file: {name}')
-        elif sha256(path) != listed[name]:
-            wrong.append(f'wrong sum: {name}')
+        else:
+            try:
+                if sha256(path) != listed[name]:
+                    wrong.append(f'wrong sum: {name}')
+            except OSError:
+                wrong.append(f'cannot be read: {name}')
     if wrong:
         raise SystemExit(f'{folder}: not what was built, nothing is signed\n- ' + '\n- '.join(wrong))
+
+
+def read_facts(path, **kinds):
+    """A JSON object the build left, with at least these entries of these types."""
+    try:
+        facts = json.loads(path.read_text())
+        good = isinstance(facts, dict) and all(type(facts.get(name)) is kind for name, kind in kinds.items())
+    except (OSError, ValueError):
+        good = False
+    if not good:
+        raise SystemExit(f'{path}: missing, or not what the build writes')
+    return facts
 
 
 def check_key(args):
@@ -483,7 +499,11 @@ def check_key(args):
         raise SystemExit(str(error)) from None
     if entry.get('purpose') != 'release':
         raise SystemExit(f'{args.trust}: the key {args.key_id} is not for releases (its purpose is not "release")')
-    if package.public_half(args.key).hex() != entry['public_key_hex']:
+    try:
+        public = package.public_half(args.key).hex()
+    except (ValueError, RuntimeError) as error:  # no key, or no libsodium
+        raise SystemExit(str(error)) from None
+    if public != entry['public_key_hex']:
         raise SystemExit(f'{args.trust}: the key given is not the one listed as {args.key_id}')
     return entry
 
@@ -522,12 +542,12 @@ def sign(args):
     if assets.exists():
         raise SystemExit(f'{release.name} is signed already: {assets}')
     check_sums(source)
-    facts = json.loads((source / FACTS).read_text())
+    facts = read_facts(source / FACTS, label=str)
     if facts['label'] != args.label:
         raise SystemExit(f'{source} is build {facts["label"]}, not {args.label}')
     previous = read_index(args.previous_index) if args.previous_index else None
     package = package_tools()
-    versions = json.loads((source / 'update/metadata/versions.json').read_text())
+    versions = read_facts(source / 'update/metadata/versions.json', update_sequence=int)
     check_sequence(check_key(args), versions['update_sequence'], args)
     part = release / 'assets.part'
     for stale in (part, ota):  # a failed attempt
