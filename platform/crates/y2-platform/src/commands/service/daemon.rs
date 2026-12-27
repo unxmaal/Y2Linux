@@ -17,7 +17,7 @@ use super::{radiofw, requests, update, usb::UsbService, wifi as wifi_requests};
 use crate::commands::connectivity::published::{self, Record};
 use crate::commands::connectivity::{
     observe_wifi::wifi,
-    radio_policy::wifi_policy,
+    radio_policy::{wifi_policy, PolicyTimer},
     wifi::{probe_dns, DnsProbeSchedule, EventMonitor, WifiRecovery},
 };
 use crate::commands::reports::state as reports;
@@ -147,7 +147,7 @@ impl Service {
         let mut associating_since: Option<f64> = None;
         let mut coexistence = Coexistence::default();
         let mut channel_mask = ChannelMask::default();
-        let mut radio_policy_timer = Timer::default();
+        let mut radio_policy_timer = PolicyTimer::default();
         let mut settled = false;
         let mut drawn_recorded = false;
         // It cannot change while the service runs.
@@ -204,9 +204,7 @@ impl Service {
                 .at(runtime.join("network.json"))?;
             let activity = coexistence.observe(root, &value, before)?;
             channel_mask.follow(root, &value, before);
-            if value.association.as_deref() == Some("COMPLETED")
-                && radio_policy_timer.due(before, 30.0)
-            {
+            if radio_policy_timer.due(root, value.association.as_deref(), before) {
                 let heavy = activity.get("wifi_heavy_transfer") == Some(&Value::Bool(true));
                 wifi_policy(root, heavy)?;
             }

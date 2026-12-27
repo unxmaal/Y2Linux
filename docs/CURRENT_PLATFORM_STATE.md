@@ -235,6 +235,8 @@ Release `1.0.0-beta.9.2.5`, tag `baseline-196`, Linux `76bd154d`, Reborn `f45f6b
 F60 (Y2Linux #83, report fa30bf96) — `WifiRecovery::restart_unseen` blocks and unblocks Wi-Fi's rfkill (waiting for
 wlan0 to go) after ≥ 4 NETWORK-NOT-FOUND over ≥ 60 s with no saved network in the scan, at most every 600 s until a
 connect; journal row `wifi_restart`. Cause of the blind scans unproven (Bluetooth reconnect at the same time).
+While Bluetooth plays, `y2-radiod` only switches Wi-Fi off, until 30 s after the music (`wifi_quiet_for_music`,
+`wifi_after_music`); a Join in the player still restarts at once.
 Details: [Beta 9.2.5 report](validation/Y2-LINUX-1.0-BETA-9.2.5.md).
 
 ## Y2Linux 1.0 Beta 9.2.4, Baseline 195 — 2026-10-31 (published)

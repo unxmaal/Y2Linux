@@ -110,3 +110,41 @@ fn automatic_ps_conservative_default_and_heavy_transfer_hook() {
     assert_eq!(value.get("requested"), Some(&json!(false)));
     assert_eq!(value.get("enabled"), Some(&json!(false)));
 }
+
+/// `/run/y2/radiod-state.json` with one Bluetooth stream, playing or not.
+pub(crate) fn radiod_state(running: bool) -> Value {
+    use y2p_contract::radiod::{Bluetooth, Pcm, State};
+    let pcm = Pcm {
+        running: Some(running),
+        ..Pcm::default()
+    };
+    json!(State {
+        schema: y2p_contract::radiod::SCHEMA.into(),
+        sequence: 1,
+        bluetooth: Bluetooth {
+            pcms: vec![pcm],
+            ..Bluetooth::default()
+        },
+        wifi: Default::default(),
+    })
+}
+
+#[test]
+fn a_new_wlan0_gets_its_power_save_while_music_plays_and_no_network_is_there() {
+    let fixture = fixture();
+    let root = &fixture.root;
+    let mut timer = PolicyTimer::default();
+    let searching = Some("SCANNING");
+    fixture.put("/sys/class/net/wlan0/ifindex", "4");
+    assert!(!timer.due(root, searching, 100.0), "silent and searching");
+    fixture.put_json("/run/y2/radiod-state.json", &radiod_state(true));
+    assert!(bluetooth_streams(root), "the fixture's state is read");
+    assert!(timer.due(root, searching, 100.0));
+    assert!(!timer.due(root, searching, 129.0));
+    fixture.put("/sys/class/net/wlan0/ifindex", "5");
+    assert!(timer.due(root, searching, 129.0), "a new interface");
+    assert!(timer.due(root, searching, 159.0));
+    fixture.put_json("/run/y2/radiod-state.json", &radiod_state(false));
+    assert!(!timer.due(root, searching, 300.0));
+    assert!(timer.due(root, Some("COMPLETED"), 300.0));
+}

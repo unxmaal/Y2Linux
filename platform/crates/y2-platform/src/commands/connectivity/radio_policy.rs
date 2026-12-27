@@ -94,7 +94,7 @@ impl WifiPower {
 }
 
 /// Whether a Bluetooth audio stream plays now (the radio daemon's state, written this boot).
-fn bluetooth_streams(root: &Root) -> bool {
+pub fn bluetooth_streams(root: &Root) -> bool {
     root.read("/run/y2/radiod-state.json")
         .and_then(|text| serde_json::from_str::<y2p_contract::radiod::State>(&text).ok())
         .is_some_and(|state| {
@@ -193,6 +193,29 @@ fn invalid() -> WifiPower {
     }
 }
 
+/// Whether the policy is due: every 30 s while associated or while Bluetooth plays, and at once for a
+/// new wlan0, which starts without power save. It searches on the same antenna when not associated.
+#[derive(Default)]
+pub struct PolicyTimer {
+    next: f64,
+    ifindex: Option<String>,
+}
+
+impl PolicyTimer {
+    pub fn due(&mut self, root: &Root, association: Option<&str>, now: f64) -> bool {
+        let ifindex = root.read("/sys/class/net/wlan0/ifindex");
+        if ifindex.is_none() || (association != Some("COMPLETED") && !bluetooth_streams(root)) {
+            return false;
+        }
+        let due = now >= self.next || self.ifindex != ifindex;
+        if due {
+            self.next = now + 30.0;
+            self.ifindex = ifindex;
+        }
+        due
+    }
+}
+
 /// `y2-platform wifi-power-policy`: exit 0 only when the readback equals the request.
 pub fn command(root: &Root) -> Outcome {
     let value = wifi_policy(root, false)?;
@@ -211,4 +234,4 @@ pub fn command(root: &Root) -> Outcome {
 
 #[cfg(test)]
 #[path = "radio_policy_tests.rs"]
-mod radio_policy_tests;
+pub(crate) mod radio_policy_tests;

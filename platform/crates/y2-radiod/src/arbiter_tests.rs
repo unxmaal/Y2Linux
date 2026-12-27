@@ -26,6 +26,7 @@ fn arbiter(name: &str) -> (Arbiter, Receiver<Order>, std::path::PathBuf) {
         subscribers: Vec::new(),
         sequence: 0,
         streaming: false,
+        quiet: None,
         rate: rate::Watch::default(),
     };
     (arbiter, told, dir)
@@ -132,4 +133,105 @@ fn a_connections_next_line_waits_for_whoever_carries_the_request_out() {
     assert_eq!(taken.try_recv(), Err(TryRecvError::Disconnected));
     assert_eq!(arbiter.subscribers.len(), 1);
     std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// Wi-Fi's switch as the test's root has it: on, wanted and with a network interface.
+fn with_wifi(arbiter: &mut Arbiter, dir: &std::path::Path) -> std::path::PathBuf {
+    let device = dir.join("sys/class/rfkill/rfkill0");
+    std::fs::create_dir_all(&device).expect("rfkill");
+    std::fs::write(device.join("type"), "wlan\n").expect("type");
+    std::fs::write(device.join("soft"), "0\n").expect("soft");
+    arbiter.wifi.wanted = true;
+    arbiter.refresh_wifi();
+    assert!(arbiter.wifi.on, "the fixture's switch is read");
+    device.join("soft")
+}
+
+fn plays(arbiter: &mut Arbiter, running: bool) {
+    let pcm = y2p_contract::radiod::Pcm {
+        running: Some(running),
+        ..Default::default()
+    };
+    arbiter.event(Event::Bluetooth(Box::new(Bluetooth {
+        pcms: vec![pcm],
+        ..Bluetooth::default()
+    })));
+}
+
+#[test]
+fn a_wifi_restart_during_bluetooth_music_leaves_wifi_off_until_the_music_has_ended() {
+    let (mut arbiter, _told, dir) = arbiter("quiet");
+    let soft = with_wifi(&mut arbiter, &dir);
+    let blocked = || std::fs::read_to_string(&soft).expect("soft").trim() == "1";
+    plays(&mut arbiter, true);
+    let (asking, _platform) = client();
+    arbiter.event(Event::Request(Request::WifiRestart, asking));
+    assert!(blocked() && arbiter.wifi.held && arbiter.wifi.wanted);
+    let now = Instant::now();
+    arbiter.release_quiet(now + QUIET_AFTER * 10);
+    assert!(blocked(), "still playing");
+    // The gap between two songs is no end.
+    plays(&mut arbiter, false);
+    arbiter.release_quiet(now + QUIET_AFTER / 2);
+    plays(&mut arbiter, true);
+    arbiter.release_quiet(now + QUIET_AFTER * 10);
+    assert!(blocked(), "the next song plays");
+    plays(&mut arbiter, false);
+    arbiter.release_quiet(Instant::now() + QUIET_AFTER);
+    assert!(!blocked() && arbiter.wifi.on && !arbiter.wifi.held);
+    assert!(arbiter.next_wake().is_none());
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+#[test]
+fn wifi_held_for_the_music_obeys_the_owners_switch_and_sleep() {
+    for (request, on) in [
+        (
+            Request::WifiPower {
+                on: true,
+                persist: false,
+            },
+            true,
+        ),
+        (
+            Request::WifiPower {
+                on: false,
+                persist: false,
+            },
+            false,
+        ),
+        (Request::Quiesce { radio: Radio::Wifi }, false),
+    ] {
+        let (mut arbiter, _told, dir) = arbiter(&format!("owner-{on}-{}", request_name(&request)));
+        with_wifi(&mut arbiter, &dir);
+        plays(&mut arbiter, true);
+        let ((first, _a), (second, _b)) = (client(), client());
+        arbiter.event(Event::Request(Request::WifiRestart, first));
+        arbiter.event(Event::Request(request, second));
+        plays(&mut arbiter, false);
+        arbiter.release_quiet(Instant::now() + QUIET_AFTER * 2);
+        assert_eq!((arbiter.wifi.on, arbiter.wifi.held), (on, false));
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+}
+
+fn request_name(request: &Request) -> &'static str {
+    match request {
+        Request::Quiesce { .. } => "sleep",
+        _ => "switch",
+    }
+}
+
+#[test]
+fn wifi_restarts_at_once_without_music_and_for_the_players_join() {
+    for (name, music, uid) in [("silent", false, 0), ("join", true, server::PLAYER)] {
+        let (mut arbiter, _told, dir) = arbiter(name);
+        with_wifi(&mut arbiter, &dir);
+        plays(&mut arbiter, music);
+        let (ours, _theirs) = UnixStream::pair().expect("pair");
+        let asking = Client::for_tests_as(ours, uid);
+        arbiter.event(Event::Request(Request::WifiRestart, asking));
+        assert!(arbiter.wifi.on && !arbiter.wifi.held, "{name}");
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
 }
