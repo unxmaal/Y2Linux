@@ -244,7 +244,7 @@ class BootOrder(unittest.TestCase):
 
     def test_storage_discovery_polls_in_small_steps(self):
         init = (ROOT / 'initramfs/production/init').read_text()
-        loop = init[init.index('# Allow asynchronous controller discovery'):init.index('rescue "missing Y2DATA: ')]
+        loop = init[init.index('# Allow asynchronous controller discovery'):init.index('rescue s1 "missing Y2DATA: ')]
         self.assertIn('sleep 0.05', loop)
         self.assertNotIn('sleep 1\n', loop)
         # F23 (report 5497435a): data alone no longer ends the wait at once, and the root is

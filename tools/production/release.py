@@ -498,7 +498,7 @@ def source_assets(assets, first, legal_info, versions):
     # The exact kernel release the images carry, e.g. linux-6.18.56.tar.xz.
     linux = PROJECT / '.cache/downloads' / f"linux-{versions['kernel_version'].split('-', 1)[0]}.tar.xz"
     shutil.copy2(linux, assets / linux.name)
-    build_packages(assets, epoch)
+    build_packages(assets, epoch, PROJECT)
 
 
 def link(source, target):

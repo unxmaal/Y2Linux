@@ -57,7 +57,7 @@ static inline int y2_spm_suspend_arm(const struct y2_spm_io *io, unsigned addres
 				     unsigned *md_settle)
 {
 	unsigned infra_flag = infra_pdn ? 0 : CC_DISABLE_INFRA_PWR;
-	unsigned val, settle, ack_r13, ack_us;
+	unsigned val, settle, n, ack_r13, ack_us;
 	/* Exact Y2 spm_cpusys_can_power_down: both copies must show CPUs1-3 off. */
 	if ((io->read(io->context, SPM_PWR_STATUS) | io->read(io->context, SPM_PWR_STATUS_S)) & Y2_SPM_SECONDARY_CPU_MASK)
 		return -EBUSY;

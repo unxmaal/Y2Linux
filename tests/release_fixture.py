@@ -69,6 +69,10 @@ class ReleaseCase(unittest.TestCase):
         self.workspace = self.out / 'build'
         write(self.project / 'buildroot/inputs.lock.json', '{"source_date_epoch": 1700000000}')
         write(self.project / '.cache/downloads/linux-6.18.56.tar.xz', 'linux')
+        for lock, name in (('inputs.lock.json', 'a-1.apk'), ('connectivity-host.lock.json', 'b-2.apk')):
+            write(self.project / '.cache/apks' / name, name)
+            found = {'name': name, 'sha256': digest(self.project / '.cache/apks' / name)}
+            write(self.project / 'tools/build' / lock, json.dumps({'apk_packages': [found]}))
         write(self.workspace / 'buildroot/.config', '')
         self.toolchain = self.root / 'Y2Linux-sources-toolchain-0123456789ab.tar'
         write(self.toolchain, 'toolchain')

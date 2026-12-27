@@ -209,7 +209,7 @@ int main(int argc,char **argv) {
         self.assertEqual(stages - known, {'initramfs'})
         # Each rescue reports its kind as rescue_<code>, and each kind has a reason line (#187).
         self.assertIn('y2_stage "rescue_$code"', init)
-        codes = set(re.findall(r"rescue (\w\d) '", init)) | {'s2', 's3'}  # the fsck picks s2/s3
+        codes = set(re.findall(r"""rescue (\w\d) ['"]""", init)) | {'s2', 's3'}  # the fsck picks s2/s3
         self.assertEqual(codes, {'s1', 's2', 's3', 'u1', 'b1'})
         reasons = {f['token']: f['reason'] for f in layout['failures']}
         for code in codes:
