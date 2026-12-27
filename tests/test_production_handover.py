@@ -47,6 +47,8 @@ class Handover(unittest.TestCase):
             paths=lambda text:re.sub(r'(?<![A-Za-z0-9_./])/(?:sbin|bin|dev|proc|sys|run|tmp|newroot|newdata|oldroot|boot-modules|display\.ko)(?=[/\s"\']|$)',
                                      lambda m:str(p)+m.group(),text)
             script=paths(script)
+            self.assertIn('-lt 40 ]',script);script=script.replace('-lt 40 ]','-lt 1 ]')
+            script=script.replace(str(p)+'/proc/uptime','/proc/uptime')  # a clock that runs
             # The recovery image's script, with its two endless PID1 loops made finite.
             recovery=(ROOT/'initramfs/production/recovery.sh').read_text()
             recovery=recovery.replace('while :; do sleep 60; done','exit 98')
@@ -90,6 +92,7 @@ exit 0
  [ "$FAILURE" != missing ] || return 1
  case "$1" in Y2ROOT) echo /dev/mmcblk0p5;; Y2DATA) echo /dev/mmcblk0p7;; esac
 }
+y2_partition_problem() { echo 'named userdata'; }
 ''')
             ledger=p/'ledger'
             build=Path(os.environ.get('Y2_ARTIFACT_TEST_ROOT','/nonexistent'))
@@ -301,7 +304,7 @@ poweroff() { echo "poweroff $* after $n, light $(cat ROOT/sys/class/backlight/y2
         columns,lines=(int(re.search(r'#define '+n+r' (\d+)',ui).group(1)) for n in ('COLUMNS','LINES'))
         script=(ROOT/'initramfs/production/init').read_text()
         functions=script[script.index('rescue_words() {'):script.index('\nrescue() {')]
-        reasons=re.findall(r"\brescue '([^']*)'",script)+['filesystem check failed (127) on /dev/mmcblk0p7']
+        reasons=re.findall(r"\brescue '([^']*)'",script)+['filesystem check failed (127) on /dev/mmcblk0p7','missing Y2DATA: named a name that is f']
         self.assertGreater(len(reasons),25)
         with tempfile.TemporaryDirectory() as p:
             (Path(p)/'busybox').write_text('#!/bin/sh\n[ "$1" = killall ] || exec "$@"\n');(Path(p)/'busybox').chmod(0o755)

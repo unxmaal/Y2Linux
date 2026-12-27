@@ -4,7 +4,9 @@
 //! remote end, the owner's own disconnect, a codec the headphones refuse, a stream that never came,
 //! a codec change that ends the link (#94), a car that pairs from its own side (#116); and the
 //! owner's name for the player (Y2Reborn #217).
+mod folder;
 mod hostile;
+mod waking;
 
 use super::*;
 use crate::arbiter::Event;
@@ -56,6 +58,8 @@ struct Fake {
     arrived: bool,
     /// This many GetCodecs calls list no codec (BlueZ has not asked the headset yet).
     late_codecs: u32,
+    /// BlueALSA lists the codecs after this long.
+    codecs_take: Duration,
     /// The headphones offer AAC too (and accept it).
     offers_aac: bool,
     /// The codec every connect negotiates (BlueZ picks BlueALSA's first endpoint, AAC); empty keeps
@@ -374,6 +378,7 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
             message.return_with_args((variant(runtime),))
         }
         "GetCodecs" if fake.late_codecs > 0 => {
+            pass(fake.codecs_take);
             fake.late_codecs -= 1;
             message.return_with_args((HashMap::<String, PropMap>::new(),))
         }
@@ -588,8 +593,7 @@ impl Harness {
             std::thread::spawn(move || serve(address, fake, stop, ready, controls))
         };
         served.recv_timeout(Duration::from_secs(5)).ok()?;
-        let dir = std::env::temp_dir().join(format!("y2-radiod-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = folder::scenario(name);
         std::fs::create_dir_all(dir.join("data/bluetooth")).ok()?;
         std::fs::create_dir_all(dir.join("etc/y2linux")).ok()?;
         std::fs::write(dir.join("data/bluetooth/enabled"), "1\n").ok()?;
