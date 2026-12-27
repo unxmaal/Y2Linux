@@ -29,10 +29,10 @@ class Shares(unittest.TestCase):
         nproc.chmod(0o755)
         script = HELPERS / ('check_jobs.sh' if name in CHECKS else 'jobs.sh')
         line = ['sh', str(script), name]
-        if name == 'kernel':
-            # A line of its own step: see Keys.
-            found = re.search(r'^jobs=.*\n\[ .*$', text_of('kernel'), re.M)
-            self.assertTrue(found, 'the kernel does not count its jobs itself')
+        if name in ('kernel', 'ffmpeg-host'):
+            # Lines of its own step: see Keys.
+            found = re.search(r'^jobs=.*(\n(\[|jobs=) .*)+$', text_of(name), re.M)
+            self.assertTrue(found, f'{name} does not count its jobs itself')
             line = ['sh', '-c', 'set -eu\n' + found.group() + '\necho $jobs']
         done = subprocess.run(line, capture_output=True, text=True,
                               env={'PATH': f'{self.bin}:/usr/bin:/bin', 'JOBS': jobs,
@@ -56,6 +56,12 @@ class Shares(unittest.TestCase):
         for name in CHECKS:
             self.assertEqual(self.share(name, 4, alone='1'), 4)
             self.assertEqual(self.share(name, 64, alone='1'), 12)
+
+    def test_ffmpeg_leaves_one_to_each_short_check_beside_it(self):
+        self.assertEqual(self.share('ffmpeg-host', 64), 9)
+        self.assertEqual(self.share('ffmpeg-host', 64, '6'), 3)
+        self.assertEqual(self.share('ffmpeg-host', 2), 1)
+        self.assertEqual(self.share('ffmpeg-host', 4, alone='1'), 4)
 
     def test_no_more_than_there_are_processors(self):
         for processors in range(5, 13):
@@ -92,9 +98,10 @@ class Keys(unittest.TestCase):
 
     def test_no_share_is_in_the_kernels_key(self):
         self.assertNotIn('jobs.sh', text_of('kernel'))
+        self.assertNotIn('jobs.sh', text_of('ffmpeg-host'))
 
     def test_another_share_of_the_checks_builds_nothing_of_ours_again(self):
-        self.assertEqual(self.readers('check_jobs.sh'), {'platform-test', 'reborn-test', 'ffmpeg-host'})
+        self.assertEqual(self.readers('check_jobs.sh'), {'platform-test', 'reborn-test'})
         self.assertEqual(self.readers('jobs.sh'), {'branch', 'rootfs'})
 
 

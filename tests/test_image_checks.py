@@ -66,7 +66,9 @@ class Stamps(unittest.TestCase):
 
     def test_the_short_ones_run_before_the_twelve_are_shared_out(self):
         self.assertEqual(needs('early') & set(STAMPS), {'env-check', 'observer-test', 'kernel-check'})
-        self.assertFalse(needs('early') & {'codecs', 'rust', 'test-base'})
+        self.assertFalse(needs('early') & {'codecs', 'rust'})
+        # With the few jobs of Reborn's check it took a quarter of an hour, and that check waited.
+        self.assertIn('ffmpeg-host', needs('early'))
         # The one other short step beside the three branches waits for one of them.
         self.assertIn('small', needs('programs'))
 
@@ -235,8 +237,6 @@ class Reborn(unittest.TestCase):
         self.assertIn('jobs=$(sh /usr/local/lib/check_jobs.sh reborn-test)', text)
         self.assertEqual(set(re.findall(r'-j(\S+)', text)), {'$jobs'})
         self.assertIn('RUST_TEST_THREADS=$jobs', text)
-        # Built only before it, so out of the same share.
-        self.assertIn('make -j$(sh /usr/local/lib/check_jobs.sh reborn-test) ', text_of('ffmpeg-host'))
 
     def test_what_a_step_cannot_have_is_left_out_by_name(self):
         text = text_of('reborn-test')
