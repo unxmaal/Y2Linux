@@ -303,6 +303,8 @@ impl Controller {
             self.expire(pace::now());
             self.reconcile(pace::now());
             self.publish();
+            #[cfg(test)]
+            self.pass_ends();
             self.wait();
         }
     }

@@ -309,3 +309,37 @@ enum Which {
     Bluez,
     Bluealsa,
 }
+
+#[cfg(test)]
+impl Supervise {
+    /// When BlueZ and BlueALSA are to be started again.
+    pub fn starts_at(&mut self, bluez: Instant, bluealsa: Instant) {
+        self.bluez.next = Some(bluez);
+        self.bluealsa.next = Some(bluealsa);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use y2p_core::command::{Outcome, Scripted};
+
+    #[test]
+    fn a_start_that_took_long_is_not_repeated_at_once() {
+        // The player's root, on which nothing runs: every start takes long and fails.
+        let runner = Scripted::responding(|_, _| {
+            std::thread::sleep(pace::real(SPACING * 2));
+            Outcome {
+                ok: false,
+                reason: None,
+                output: None,
+            }
+        });
+        let root = Root::new("/").with_runner(std::sync::Arc::new(runner));
+        let mut supervise = Supervise::new(&root, Journal::new(&root));
+        supervise.check(pace::now());
+        let ended = pace::now();
+        let next = supervise.bluealsa.next.expect("another try");
+        assert!(next > ended, "due {:?} ago", ended - next);
+    }
+}

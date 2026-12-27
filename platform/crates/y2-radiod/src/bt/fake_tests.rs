@@ -5,6 +5,7 @@
 //! a codec change that ends the link (#94), a car that pairs from its own side (#116); and the
 //! owner's name for the player (Y2Reborn #217).
 mod hostile;
+mod waking;
 
 use super::*;
 use crate::arbiter::Event;
@@ -56,6 +57,8 @@ struct Fake {
     arrived: bool,
     /// This many GetCodecs calls list no codec (BlueZ has not asked the headset yet).
     late_codecs: u32,
+    /// BlueALSA lists the codecs after this long.
+    codecs_take: Duration,
     /// The headphones offer AAC too (and accept it).
     offers_aac: bool,
     /// The codec every connect negotiates (BlueZ picks BlueALSA's first endpoint, AAC); empty keeps
@@ -374,6 +377,7 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
             message.return_with_args((variant(runtime),))
         }
         "GetCodecs" if fake.late_codecs > 0 => {
+            pass(fake.codecs_take);
             fake.late_codecs -= 1;
             message.return_with_args((HashMap::<String, PropMap>::new(),))
         }
