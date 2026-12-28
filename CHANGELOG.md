@@ -10,6 +10,11 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 - After a failed start the player powers off after ten minutes on battery, also when a cable was in before or the first try to power off failed. Before, it could stay awake and dark until the battery was empty. The recovery's search for storage ends after 40 seconds instead of several minutes. (#119)
 - A copy over USB that was cut off when its program died no longer leaves a hidden file behind that keeps its space and its folder from being deleted. (#118)
+
+## Image S, 27 December 2026
+
+**On a Y2:** not installed yet.
+
 - With the music sync program in the image, a start makes the folder for its pairing. One that is there stays as it is. (#115)
 
 ## Image R, 27 December 2026
