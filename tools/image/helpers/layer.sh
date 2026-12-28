@@ -8,7 +8,12 @@ run() {
     log=$L/$1.log; shift
     br "$@" > $log 2>&1 || { tail -n 120 $log; exit 1; }
 }
-built() { grep -h '>>> ' "$@" | sed 's/\x1b\[[0-9;]*m//g;s/\x1b(B//g' | awk '{print $2}' | sort -u; }
+# Two jobs write into one log: a package's line can begin behind another's unfinished one.
+built() {
+    sed 's/\x1b\[[0-9;]*m//g;s/\x1b(B//g' "$@" |
+        grep -oE '>>> [^ ]+ [^ ]* (Extracting|Patching|Configuring|Building|Installing)' |
+        awk '{print $2}' | sort -u
+}
 if [ "$1" = end ]; then
     cp $B/.config $OUT/config.third
     br -s --no-print-directory printvars VARS=PACKAGES | sed -n 's/^PACKAGES=//p' |

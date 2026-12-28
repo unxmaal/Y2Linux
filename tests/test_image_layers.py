@@ -212,7 +212,7 @@ class LayerStep(unittest.TestCase):
 
     LINE = '\t\t\trsync -a --hard-links --link-dest=$(PER_PACKAGE_DIR)/$(pkg)/$(2)/ \\\n'
 
-    def step(self, number, packages, builds):
+    def step(self, number, packages, builds, more=''):
         top = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, top)
         for name in ('bin', 'br/package', 'project', 'tmp', 'out', 'lib'):
@@ -222,7 +222,7 @@ class LayerStep(unittest.TestCase):
         (top / 'tmp/packages').write_text(''.join(p + '\n' for p in packages))
         (top / 'br/package/pkg-utils.mk').write_text(self.LINE)
         (top / 'bin/make').write_text('#!/bin/sh\ncat $BRSRC/package/pkg-utils.mk > $OUT/seen\n'
-                                      + ''.join(f"echo '>>> {b} 1 Building'\n" for b in builds))
+                                      + ''.join(f"echo '>>> {b} 1 Building'\n" for b in builds) + more)
         (top / 'bin/make').chmod(0o755)
         shutil.copy(HELPERS / 'rsync_guard.sh', top / 'lib')
         script = (HELPERS / 'layer.sh').read_text().replace('/tmp/', f'{top}/tmp/') \
@@ -240,6 +240,12 @@ class LayerStep(unittest.TestCase):
             self.assertEqual('--hard-links' in (top / 'out/seen').read_text(), linked)
             self.assertIn('--link-dest', (top / 'out/seen').read_text())
             self.assertFalse((top / 'project/gone').exists())
+
+    def test_two_jobs_that_write_on_one_line_are_told_apart(self):
+        more = "echo 'checking for sin... >>> b  Extracting'\necho '>>> import b'\n"
+        top, done = self.step(1, ['a', 'b'], ['a'], more)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((top / 'out/logs/third-1.built').read_text(), 'a\nb\n')
 
     def test_a_package_of_another_layer_fails_it(self):
         _, done = self.step(1, ['b'], ['a', 'b'])
