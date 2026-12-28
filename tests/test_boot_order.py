@@ -274,6 +274,27 @@ echo "$rootdev $datadev"'''
                     self.assertTrue(least <= took <= most, 'took %.1f s' % took)
                     self.assertEqual(Path(p, 'tty0').exists(), most > 40)
 
+    def test_the_recoverys_storage_discovery_ends_by_the_clock_too(self):
+        recovery = (ROOT / 'initramfs/production/recovery.sh').read_text()
+        loop = recovery[recovery.index('recovery_step storage_discovery\n'):recovery.index('recovery_step data_check\n')]
+        for look in (5, 40, 150):  # hundredths of a second
+            for appears in (0, 20, 1000):  # seconds after the search began
+                with self.subTest(look=look, appears=appears), tempfile.TemporaryDirectory() as p:
+                    Path(p, 'uptime').write_text('7.90 1.00\n')
+                    script = '''
+tick() { read -r t _ <%s/uptime; t=$((${t%%.*} * 100 + 1${t#*.} - 100 + $1)); printf '%%d.%%02d 1.00\\n' $((t / 100)) $((t %% 100)) >%s/uptime; }
+sleep() { tick 5; }
+recovery_step() { :; }
+recovery_stuck() { echo "$1"; exit; }
+y2_find_partition() { tick %d; [ "$t" -lt %d ] || echo /dev/$1; }
+''' % (p, p, look, 790 + appears * 100) + loop.replace('/proc/uptime', p + '/uptime') + '''
+echo "$datadev"'''
+                    result = subprocess.run(['sh', '-c', script], capture_output=True, text=True, timeout=50)
+                    found = appears < 1000
+                    self.assertEqual(result.stdout.strip(), '/dev/Y2DATA' if found else 'Storage not found', result.stderr)
+                    took = float(Path(p, 'uptime').read_text().split()[0]) - 7.9
+                    self.assertTrue(appears <= took <= appears + 3 if found else 39 <= took <= 47, 'took %.1f s' % took)
+
     def test_a_chip_that_appears_late_is_still_found(self):
         init = (ROOT / 'initramfs/production/init').read_text()
         loop = init[init.index('# Allow asynchronous controller discovery'):init.index('[ -n "$datadev" ] ||\n')]
