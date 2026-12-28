@@ -18,7 +18,7 @@ from pathlib import Path
 
 LAYERS = [
     # The toolchain, and the tools for this machine that most packages are built with.
-    ['toolchain', 'host-python3', 'host-meson', 'host-cmake', 'host-pkgconf', 'host-libtool',
+    ['toolchain', 'host-python3', 'host-meson', 'host-pkgconf', 'host-libtool',
      'host-automake', 'host-bison', 'host-flex', 'host-fakeroot', 'host-patchelf'],
     # Slow and seldom changed.
     ['mesa3d', 'libglib2', 'openssl', 'util-linux', 'sqlite', 'libcurl'],

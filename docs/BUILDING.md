@@ -161,7 +161,7 @@ changed package, its patches or its archive makes its layer and the ones above i
 
 | Layer | Packages |
 | --- | --- |
-| `layer-tools` | The toolchain, Python, Meson, CMake and other tools of the build |
+| `layer-tools` | The toolchain, Python, Meson and other tools of the build |
 | `layer-slow` | Mesa, GLib, OpenSSL, util-linux, SQLite, curl |
 | `layer-media` | FFmpeg, ALSA, BlueZ and the codecs, wpa_supplicant |
 | `layer-system` | BusyBox, OpenSSH, Dropbear, the start scripts, strace and other tools |
