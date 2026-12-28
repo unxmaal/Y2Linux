@@ -219,11 +219,16 @@ if [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ]; then
 fi
 start_observer
 recovery_step storage_discovery
-n=0
-while [ "$n" -lt 800 ]; do
+# By the clock, as in init: one look starts dozens of programs.
+read -r up rest < /proc/uptime
+began=${up%.*} last=''
+while :; do
     datadev=$(y2_find_partition Y2DATA 79324c69-6e75-4801-8000-000000000102 2104320 1638400)
     [ -n "$datadev" ] && break
-    n=$((n+1))
+    # One whole look more after the time is up.
+    [ -z "$last" ] || break
+    read -r up rest < /proc/uptime
+    [ $((${up%.*}-began)) -lt 40 ] || last=1
     sleep 0.05
 done
 [ -n "$datadev" ] || recovery_stuck 'Storage not found'

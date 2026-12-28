@@ -58,7 +58,7 @@ class Supervise(unittest.TestCase):
         for name in ('killall', 'chgrp'):
             text = text.replace(name, str(self.root / 'stand' / name))
         self.script = self.root / 'supervise'
-        self.script.write_text(text.replace('-eq 600', '-eq 40'))
+        self.script.write_text(text.replace(' 600 ]', ' 40 ]'))
         self.process = None
 
     def tearDown(self):
@@ -208,6 +208,21 @@ class Supervise(unittest.TestCase):
         time.sleep(.3)
         self.assertEqual(self.shutdowns(), [])
 
+    def test_unplugged_after_the_light_went_out_it_powers_off(self):
+        self.put('sys/class/power_supply/BAT0/status', 'Charging\n')
+        self.start()
+        self.wait(lambda: self.lines('splash.log') == ['start --failed', 'stop'])
+        time.sleep(.3)
+        self.put('sys/class/power_supply/BAT0/status', 'Discharging\n')
+        time.sleep(.15)
+        self.assertEqual(self.shutdowns(), [])     # ten minutes on battery first
+        self.wait(lambda: self.shutdowns() == ['shutdown poweroff --reason service'])
+
+    def test_a_power_off_that_failed_is_tried_again(self):
+        self.start()
+        self.wait(lambda: len(self.shutdowns()) == 2)
+        self.assertEqual(self.lines('splash.log'), ['start --failed', 'stop'])
+
     def test_the_screen_saves_one_report_a_boot_onto_internal_storage(self):
         self.put('data/updates/state.json', '{"state": "PendingHealth"}')
         self.start()
@@ -306,7 +321,7 @@ class Supervise(unittest.TestCase):
 
     def stay(self):
         # The screen is not given up while a test reads it.
-        self.script.write_text(self.script.read_text().replace('-eq 40', '-eq 100000'))
+        self.script.write_text(self.script.read_text().replace(' 40 ]', ' 100000 ]'))
 
     def text_screen(self, then='while :; do sleep 0.02; done'):
         # Lights the panel and leaves it lit when stopped, as y2-recovery-ui does.
@@ -791,7 +806,7 @@ kill() { [ -n "$screen" ] && [ "${2:-}" = "$screen" ] || command kill "$@"; }
         self.assertIsNone(self.process.poll())
         self.stop()
         # On battery the player still goes off after the wait.
-        self.script.write_text(self.script.read_text().replace('-eq 100000', '-eq 40'))
+        self.script.write_text(self.script.read_text().replace(' 100000 ]', ' 40 ]'))
         self.begin()
         self.wait(lambda: self.shutdowns() == ['shutdown poweroff --reason service'])
         self.assertEqual(self.lines('reborn.log'), [])

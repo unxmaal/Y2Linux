@@ -6,7 +6,7 @@
 # stale fbdev buffer) lit until the battery ran out (#49). Now a screen says
 # "Couldn't Start" and why, and Reborn gets a new budget when the SD card is inserted
 # or removed: a file on it can be what Reborn fails on. After ten minutes the
-# light goes out; on battery the player powers off instead of draining.
+# light goes out; after ten minutes on battery the player powers off instead of draining.
 #
 # When S90reborn refused the start, the same screen says so, and a card change repairs first.
 #
@@ -244,6 +244,7 @@ while :; do
         saver=$!
     fi
     waited=0
+    battery=0
     while [ "$(card)" = "$seen" ]; do
         nap 5
         waited=$((waited + 5))
@@ -254,13 +255,21 @@ while :; do
             report=$(report_line)
             write_screen
         fi
-        [ "$waited" -eq 600 ] || continue
-        stop_screen
-        echo 4 >"$LIGHT" 2>/dev/null || :
+        if [ "$waited" -eq 600 ]; then
+            stop_screen
+            echo 4 >"$LIGHT" 2>/dev/null || :
+        fi
+        # Ten minutes on battery, however long a cable was in before.
+        if [ "$(cat /sys/class/power_supply/BAT0/status 2>/dev/null)" = Discharging ]; then
+            battery=$((battery + 5))
+        else
+            battery=0
+        fi
+        [ "$battery" -ge 600 ] || continue
         # An update waiting for its health check restores itself (180 s);
         # never power off under it.
-        if [ "$(cat /sys/class/power_supply/BAT0/status 2>/dev/null)" = Discharging ] &&
-                ! grep -q '"PendingHealth"' /data/updates/state.json 2>/dev/null; then
+        if ! grep -q '"PendingHealth"' /data/updates/state.json 2>/dev/null; then
+            battery=0
             record "$LOG" '{%s,"action":"poweroff"}\n' "$event"
             /usr/sbin/y2-platform shutdown poweroff --reason service >/dev/null 2>&1 || :
         fi
