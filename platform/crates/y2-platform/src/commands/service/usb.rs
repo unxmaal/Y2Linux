@@ -324,6 +324,7 @@ impl UsbService {
         self.sd_writable(&cable);
         self.unplugged();
         if self.terminal {
+            self.end_lend_unserved(cable.as_deref());
             return self.record(
                 "Failed",
                 Some("responder_restart_budget"),
