@@ -187,6 +187,19 @@ impl UsbService {
         };
     }
 
+    /// The service gave up (its restart budget is used up), so no pass serves a lend any more: the card goes
+    /// back to the player. A card the computer still has, in a gadget that could not be unbound, stays its.
+    pub(super) fn end_lend_unserved(&mut self, cable: Option<&str>) {
+        if !lend::on_computer(&self.root) {
+            return;
+        }
+        let lending = lend::current(&self.root).is_some_and(|l| l.stage == Stage::Lending);
+        let bound = (self.root.read(&format!("{GADGET}/UDC"))).is_some_and(|udc| !udc.is_empty());
+        if lending || !bound || cable == Some("not attached") || self.backing().is_none() {
+            self.give_up_lend();
+        }
+    }
+
     fn describe(&self, link: &Link, reason: Option<&'static str>) -> DiskRecord {
         let stage = lend::current(&self.root).map(|l| l.stage);
         let (state, reason) = match (stage, self.kept) {
