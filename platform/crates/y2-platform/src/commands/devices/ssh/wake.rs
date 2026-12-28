@@ -1,5 +1,5 @@
-//! What wakes the ssh daemon: SIGTERM/SIGINT (which also end it) and SIGCHLD through a wakeup pipe,
-//! and the kernel's link and IPv4 address events on a netlink socket.
+//! What wakes the ssh and tailnet daemons: SIGTERM/SIGINT (which also end them) and SIGCHLD through
+//! a wakeup pipe, and the kernel's link and IPv4 address events on a netlink socket.
 // SPDX-License-Identifier: GPL-2.0-only
 use std::{
     io,
@@ -11,7 +11,7 @@ use y2p_core::sys::{set_signal, Disposition, Handler};
 
 // ---- signals: handlers that only note the signal and write it to a wakeup pipe -------------------
 
-pub(super) static RUNNING: AtomicBool = AtomicBool::new(true);
+pub(in crate::commands::devices) static RUNNING: AtomicBool = AtomicBool::new(true);
 static WAKE: AtomicI32 = AtomicI32::new(-1);
 const SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGCHLD];
 
@@ -22,14 +22,14 @@ extern "C" fn on_signal(signal: libc::c_int) {
     y2p_core::sys::signal_note(WAKE.load(Ordering::SeqCst), signal as u8);
 }
 
-pub(super) struct Signals {
+pub(in crate::commands::devices) struct Signals {
     previous: Vec<(libc::c_int, Disposition)>,
 }
 
 impl Signals {
     /// SIGTERM/SIGINT stop the loop, SIGCHLD only wakes it (a no-op handler); each writes its number
     /// to the wakeup pipe.
-    pub(super) fn install(wake: RawFd) -> Signals {
+    pub(in crate::commands::devices) fn install(wake: RawFd) -> Signals {
         WAKE.store(wake, Ordering::SeqCst);
         let mut previous = Vec::new();
         for signal in SIGNALS {
@@ -43,7 +43,7 @@ impl Signals {
         Signals { previous }
     }
 
-    pub(super) fn restore(self) {
+    pub(in crate::commands::devices) fn restore(self) {
         WAKE.store(-1, Ordering::SeqCst);
         for (signal, old) in self.previous {
             old.restore(signal);
@@ -54,8 +54,9 @@ impl Signals {
 // ---- AddressEvents -------------------------------------------------------------------------------
 
 /// Passive link/IPv4-address events; never configures the USB interface.
-pub(super) struct AddressEvents {
-    pub(super) sock: Option<OwnedFd>,
+pub(in crate::commands::devices) struct AddressEvents {
+    pub(in crate::commands::devices) sock: Option<OwnedFd>,
+    interface: &'static str,
     /// One netlink datagram at a time, kept for the daemon's lifetime.
     buffer: Vec<u8>,
 }
@@ -107,10 +108,10 @@ fn name_attribute(body: &[u8], fixed: usize, kind: u16) -> Option<&[u8]> {
     None
 }
 
-/// Whether a netlink datagram may concern usb0. Only a link or IPv4 address message that names
-/// another interface does not (wlan0's link and address changes need no new `ip` request); usb0
+/// Whether a netlink datagram may concern `interface`. Only a link or IPv4 address message that names
+/// another one does not (for usb0, wlan0's changes need no new `ip` request); the interface
 /// (or an alias of it), a message without a name and anything not understood do.
-fn concerns_usb0(mut data: &[u8]) -> bool {
+fn concerns(interface: &str, mut data: &[u8]) -> bool {
     while !data.is_empty() {
         let (Some(length), Some(kind)) = (u32_at(data, 0), u16_at(data, 4)) else {
             return true;
@@ -126,7 +127,7 @@ fn concerns_usb0(mut data: &[u8]) -> bool {
             _ => return true,
         };
         match name {
-            Some(name) if name != b"usb0" && !name.starts_with(b"usb0:") => {}
+            Some(name) if name.split(|b| *b == b':').next() != Some(interface.as_bytes()) => {}
             _ => return true,
         }
         data = data.get(align(length)..).unwrap_or_default();
@@ -135,23 +136,27 @@ fn concerns_usb0(mut data: &[u8]) -> bool {
 }
 
 impl AddressEvents {
-    pub(super) fn new() -> AddressEvents {
+    pub(in crate::commands::devices) fn new(interface: &'static str) -> AddressEvents {
         // RTMGRP_LINK | RTMGRP_IPV4_IFADDR.
         let sock = y2p_core::sys::netlink_route(1 | 0x10, true).ok();
-        AddressEvents::on(sock)
+        AddressEvents {
+            interface,
+            ..AddressEvents::on(sock)
+        }
     }
 
     /// The events read from `sock` (none: every tick reads the address).
-    pub(super) fn on(sock: Option<OwnedFd>) -> AddressEvents {
+    pub(in crate::commands::devices) fn on(sock: Option<OwnedFd>) -> AddressEvents {
         AddressEvents {
             sock,
+            interface: "usb0",
             buffer: Vec::new(),
         }
     }
 
     /// Wait on the wakeup pipe and the socket for up to `timeout` s; drain both; whether the
-    /// kernel reported a link or address change that may concern usb0.
-    pub(super) fn wait(&mut self, timeout: f64, wake: RawFd) -> bool {
+    /// kernel reported a link or address change that may concern its interface.
+    pub(in crate::commands::devices) fn wait(&mut self, timeout: f64, wake: RawFd) -> bool {
         let mut fds =
             [wake, self.sock.as_ref().map_or(-1, AsRawFd::as_raw_fd)].map(|fd| libc::pollfd {
                 fd,
@@ -192,7 +197,7 @@ impl AddressEvents {
                     )
                 };
                 if read >= 0 {
-                    changed |= concerns_usb0(&self.buffer[..read as usize]);
+                    changed |= concerns(self.interface, &self.buffer[..read as usize]);
                     continue;
                 }
                 match io::Error::last_os_error().raw_os_error() {
@@ -234,18 +239,20 @@ mod tests {
     fn only_events_naming_another_interface_are_ignored() {
         let address = |name| message(RTM_NEWADDR, IFADDRMSG, name);
         let link = |name| message(RTM_NEWLINK, IFINFOMSG, name);
-        assert!(!concerns_usb0(&address("wlan0")));
-        assert!(!concerns_usb0(&link("wlan0")));
-        assert!(!concerns_usb0(&[link("lo"), address("wlan0")].concat()));
-        assert!(concerns_usb0(&address("usb0")));
-        assert!(concerns_usb0(&address("usb0:1")));
-        assert!(concerns_usb0(&message(RTM_DELLINK, IFINFOMSG, "usb0")));
-        assert!(concerns_usb0(&[address("wlan0"), link("usb0")].concat()));
+        assert!(!concerns("usb0", &address("wlan0")));
+        assert!(!concerns("usb0", &link("wlan0")));
+        assert!(!concerns("usb0", &[link("lo"), address("wlan0")].concat()));
+        assert!(concerns("usb0", &address("usb0")));
+        assert!(concerns("usb0", &address("usb0:1")));
+        assert!(concerns("usb0", &message(RTM_DELLINK, IFINFOMSG, "usb0")));
+        assert!(concerns("usb0", &[address("wlan0"), link("usb0")].concat()));
         // Anything not understood counts: another type, a truncated message, stray bytes.
-        assert!(concerns_usb0(&message(2, IFADDRMSG, "wlan0")));
-        assert!(concerns_usb0(&address("wlan0")[..20]));
-        assert!(concerns_usb0(b"address-change"));
-        assert!(!concerns_usb0(b""));
+        assert!(concerns("usb0", &message(2, IFADDRMSG, "wlan0")));
+        assert!(concerns("usb0", &address("wlan0")[..20]));
+        assert!(concerns("usb0", b"address-change"));
+        assert!(!concerns("usb0", b""));
+        assert!(concerns("wlan0", &address("wlan0")));
+        assert!(!concerns("wlan0", &link("usb0")));
     }
 
     #[test]

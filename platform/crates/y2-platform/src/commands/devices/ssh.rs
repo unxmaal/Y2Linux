@@ -8,6 +8,7 @@
 //! restarts the daemon). Below a fixture root `Y2_DAEMON_TICKS=n` ends the loop after n iterations, as
 //! SIGTERM would.
 // SPDX-License-Identifier: GPL-2.0-only
+use super::alone::Alone;
 use crate::reply::At;
 use crate::reply::{atomic_json, private_directory, Failure, Outcome};
 use serde::{Deserialize, Serialize};
@@ -26,7 +27,7 @@ use y2p_core::{
     py, Root,
 };
 
-const DROPBEAR: &str = "/usr/sbin/dropbear";
+pub(super) const DROPBEAR: &str = "/usr/sbin/dropbear";
 /// Fixed policy, never credentials/configuration-derived shell text.
 const DROPBEAR_ARGS: [&str; 15] = [
     "-F",
@@ -46,7 +47,7 @@ const DROPBEAR_ARGS: [&str; 15] = [
     "600",
 ];
 
-mod wake;
+pub(super) mod wake;
 
 /// Whether usb0 carries the owner address, or the reason it does not yet.
 type Address = Result<(), &'static str>;
@@ -204,7 +205,7 @@ impl<'a> Daemon<'a> {
         self.entropy = self.entropy || py::entropy_ready();
         let (mut ready, mut reason) = prerequisites(self.root, self.entropy, address);
         if self.child.is_none() && ready == "Ready" {
-            self.child = Some(spawn_dropbear()?);
+            self.child = Some(spawn(DROPBEAR, &DROPBEAR_ARGS, &[], None, None)?);
             (ready, reason) = ("Starting", "listener_starting");
         } else if let Some(child) = &mut self.child {
             if matches!(child.try_wait(), Ok(Some(_))) {
@@ -235,54 +236,81 @@ impl<'a> Daemon<'a> {
         atomic_json(&self.record, &record, false)?;
         Ok(ready)
     }
+}
 
-    /// On the way out (also after an error): a running dropbear gets SIGTERM, 2 s, then SIGKILL.
-    fn stop_child(&mut self) {
-        let Some(child) = &mut self.child else {
-            return;
-        };
+/// On the way out (also after an error): a running child gets SIGTERM, 2 s, then SIGKILL.
+pub(super) fn stop(child: &mut Child) {
+    if !matches!(child.try_wait(), Ok(None)) {
+        return;
+    }
+    let group = child.id() as libc::pid_t;
+    // SAFETY: signals to the session the child leads (start_new_session).
+    unsafe { libc::killpg(group, libc::SIGTERM) };
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
         if !matches!(child.try_wait(), Ok(None)) {
             return;
         }
-        let group = child.id() as libc::pid_t;
-        // SAFETY: signals to the session dropbear leads (start_new_session).
-        unsafe { libc::killpg(group, libc::SIGTERM) };
-        let until = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < until {
-            if !matches!(child.try_wait(), Ok(None)) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        // SAFETY: as above.
-        unsafe { libc::killpg(group, libc::SIGKILL) };
+        thread::sleep(Duration::from_millis(5));
     }
+    // SAFETY: as above.
+    unsafe { libc::killpg(group, libc::SIGKILL) };
+    let _ = child.wait();
 }
 
-/// dropbear in its own session with stdin/stdout/stderr on /dev/null: started directly (not the
+/// A program in its own session with stdin/stdout/stderr on /dev/null: started directly (not the
 /// command runner: it outlives a request's deadline), inheriting the whole environment, never below a
 /// fixture guard. It gets no other descriptor and default SIGPIPE/SIGXFSZ.
-fn spawn_dropbear() -> Result<Child, Failure> {
-    let mut command = Command::new(DROPBEAR);
+/// With `parent` (this process) it gets SIGTERM when the calling thread ends, however that comes.
+/// With `alone` it has nothing of root's, this environment included.
+pub(super) fn spawn(
+    program: &str,
+    args: &[&str],
+    env: &[(&str, &str)],
+    parent: Option<u32>,
+    alone: Option<Alone>,
+) -> Result<Child, Failure> {
+    let mut command = Command::new(program);
+    if alone.is_some() {
+        command
+            .env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
+    }
     command
-        .args(DROPBEAR_ARGS)
+        .args(args)
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     // SAFETY: only async-signal-safe calls between fork and exec. CLOSE_RANGE_CLOEXEC (4) marks the
     // inherited descriptors close-on-exec without closing std's own exec-error pipe.
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
             if libc::setsid() < 0 {
                 return Err(io::Error::last_os_error());
             }
             libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 4u32);
             libc::signal(libc::SIGXFSZ, libc::SIG_DFL);
+            if let Some(alone) = &alone {
+                alone.enter()?;
+            }
+            // After the change of user, which would undo it.
+            if let Some(parent) = parent {
+                // Until exec the daemon's own handler would take the signal.
+                libc::signal(libc::SIGTERM, libc::SIG_DFL);
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                // A daemon that ended before the prctl sends nothing.
+                if libc::getppid() as u32 != parent {
+                    return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                }
+            }
             Ok(())
         });
     }
     command.spawn().map_err(|error| {
-        let (text, class) = py::os_error(&error, Some(DROPBEAR));
+        let (text, class) = py::os_error(&error, Some(program));
         Failure::Os { text, class }
     })
 }
@@ -312,7 +340,7 @@ pub fn serve(root: &Root) -> Outcome {
         .then(|| std::env::var("Y2_DAEMON_TICKS").ok())
         .flatten()
         .and_then(|n| n.trim().parse::<u64>().ok());
-    let mut daemon = Daemon::new(root, AddressEvents::new());
+    let mut daemon = Daemon::new(root, AddressEvents::new("usb0"));
     let mut result = Ok(());
     let mut done = 0;
     while RUNNING.load(Ordering::SeqCst) {
@@ -336,7 +364,9 @@ pub fn serve(root: &Root) -> Outcome {
     daemon.events.sock = None;
     signals.restore();
     drop((wake_read, wake_write));
-    daemon.stop_child();
+    if let Some(child) = &mut daemon.child {
+        stop(child);
+    }
     drop(lock);
     result?;
     // Exit 0 without printing anything (a Reply would print a line).
