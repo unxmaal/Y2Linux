@@ -10,6 +10,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 - The power service is started again however often it fails, in the end once a minute. Before, five quick failures left the player without sleep and without its shutdown at a low battery until the next start. (#120)
 - The player trusts updates signed with this fork's own key, and with that key only newer ones. Updates are still switched off. (#122)
+- Building an image no longer compiles every third-party package again because of a comment in the configuration. (#129)
 
 ## Image T, 28 December 2026
 
