@@ -12,6 +12,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - A program that talks to the network can run as a user of its own, without rights and without a view of the music, keys and settings. Nothing uses it yet. (#123)
 - A service can put the player in its owner's Tailscale network: a proxy for its programs and SSH with the owner's key. It runs only while it is switched on and Wi-Fi is up. Nothing switches it on yet. (#124)
 - `y2-platform tailnet` switches the Tailscale service on, also for a set time, and off, and gives the address for the login. It is off until asked for. (#125)
+- The player's own pages may ask for the Tailscale service, and a sign-in that takes long holds up nothing else. (#128)
 - A full reset also removes apps that an app launcher keeps in a folder of its own. (#127)
 - The player trusts updates signed with this fork's own key, and with that key only newer ones. Updates are still switched off. (#122)
 - When music transfer gives up after five failures while the SD card is being lent to a computer, the player gets the card back at once. Before, it could not use the card until the cable was pulled. A card the computer still has is never taken from it. (#130)

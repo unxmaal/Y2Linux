@@ -263,6 +263,20 @@ fn status_is_answered_during_a_long_request() {
     assert_eq!(answer(short), ended(0, "health\n"));
 }
 
+/// A sign-in takes many seconds: nothing else is refused for it, and only another of its kind is.
+#[test]
+fn a_tailnet_request_keeps_nobody_else_waiting() {
+    let fixture = service(&format!(
+        "case $2 in login) echo > $here/login; {WAIT};; esac; echo $1"
+    ));
+    let login = sent(&fixture, &op("tailnet_login"));
+    until_file(&fixture, "/login");
+    assert_eq!(ask(&fixture, &op("status")), ended(0, "status\n"));
+    assert_eq!(ask(&fixture, &op("tailnet_status")), failed("busy"));
+    fixture.put("/go", "");
+    assert_eq!(answer(login), ended(0, "tailnet\n"));
+}
+
 #[test]
 fn media_write_never_waits() {
     let (fixture, _long) = occupied();
