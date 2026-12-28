@@ -25,7 +25,8 @@ LAYERS = [
     # Sound, video, Bluetooth and Wi-Fi.
     ['ffmpeg', 'bluez-alsa', 'bluez5_utils', 'alsa-plugins', 'wpa_supplicant'],
     # The system.
-    ['busybox', 'openssh', 'dropbear', 'initscripts', 'ifupdown-scripts', 'ca-certificates'],
+    ['busybox', 'openssh', 'dropbear', 'initscripts', 'ifupdown-scripts', 'ca-certificates',
+     'strace', 'libsodium', 'iw', 'iperf3', 'exfatprogs', 'host-e2fsprogs'],
 ]
 DEFCONFIG = 'y2_production_defconfig'
 # What only the root's step reads. A layer's packages do not, or the comparison fails.

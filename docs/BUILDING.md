@@ -164,7 +164,7 @@ changed package, its patches or its archive makes its layer and the ones above i
 | `layer-tools` | The toolchain, Python, Meson, CMake and other tools of the build |
 | `layer-slow` | Mesa, GLib, OpenSSL, util-linux, SQLite, curl |
 | `layer-media` | FFmpeg, ALSA, BlueZ and the codecs, wpa_supplicant |
-| `layer-system` | BusyBox, OpenSSH, Dropbear, the start scripts |
+| `layer-system` | BusyBox, OpenSSH, Dropbear, the start scripts, strace and other tools |
 | `layer-rest` | Everything else |
 
 Buildroot sets a package's options by what else is configured, without a word when something is missing.
