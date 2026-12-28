@@ -398,6 +398,19 @@ fn a_full_reset_names_the_launcher_when_it_is_installed() {
     assert_eq!(busy["pids"], json!([999]));
 }
 
+/// They were in `apps` in earlier images.
+#[test]
+fn a_full_reset_takes_the_launchers_apps() {
+    let fixture = fixture(&session());
+    let root = &fixture.root;
+    fixture.put("/data/mogrix/apps/state/clock/saved", "noon");
+    let targets = |scope| plan(root, Some(scope)).unwrap()["targets"].to_string();
+    assert!(!targets("full-user").contains("\"mogrix\""), "no launcher");
+    fixture.put(LAUNCHER, "#!/bin/sh\n");
+    assert!(targets("full-user").contains("\"mogrix\""));
+    assert!(!targets("settings").contains("\"mogrix\""));
+}
+
 #[test]
 fn a_network_reset_stops_the_tailnet_and_takes_its_login() {
     let fixture = fixture(&session());
