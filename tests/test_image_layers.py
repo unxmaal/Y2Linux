@@ -225,8 +225,8 @@ class LayerStep(unittest.TestCase):
                                       + ''.join(f"echo '>>> {b} 1 Building'\n" for b in builds))
         (top / 'bin/make').chmod(0o755)
         shutil.copy(HELPERS / 'rsync_guard.sh', top / 'lib')
-        script = (HELPERS / 'layer.sh').read_text().replace('/usr/local/lib/', f'{top}/lib/') \
-            .replace('/tmp/', f'{top}/tmp/')
+        script = (HELPERS / 'layer.sh').read_text().replace('/tmp/', f'{top}/tmp/') \
+            .replace('/usr/local/lib/', f'{top}/lib/')
         done = subprocess.run(['sh', '-c', script, 'layer.sh', str(number)], capture_output=True, text=True,
                               env={'PATH': f'{top}/bin:/usr/bin:/bin', 'OUT': f'{top}/out',
                                    'BRSRC': f'{top}/br', 'PROJECT': f'{top}/project'})
