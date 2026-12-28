@@ -7,6 +7,7 @@
 use super::Command;
 use y2p_core::root::parse_int;
 
+mod alone;
 mod codec_settings;
 pub(crate) mod ssh;
 pub(crate) mod storage;

@@ -9,6 +9,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 ## Not in an image yet
 
 - The power service is started again however often it fails, in the end once a minute. Before, five quick failures left the player without sleep and without its shutdown at a low battery until the next start. (#120)
+- A program that talks to the network can run as a user of its own, without rights and without a view of the music, keys and settings. Nothing uses it yet. (#123)
 
 ## Image T, 28 December 2026
 
