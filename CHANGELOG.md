@@ -17,6 +17,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - A full reset also removes apps that an app launcher keeps in a folder of its own. (#127)
 - The player trusts updates signed with this fork's own key, and with that key only newer ones. Updates are still switched off. (#122)
 - When music transfer gives up after five failures while the SD card is being lent to a computer, the player gets the card back at once. Before, it could not use the card until the cable was pulled. A card the computer still has is never taken from it. (#130)
+- Each image can have an update number of its own (`build.py --image-number`), so the player takes it as newer than the image before. (#134)
 
 ## Image T, 28 December 2026
 
