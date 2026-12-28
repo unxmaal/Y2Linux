@@ -133,6 +133,9 @@ the locked archives and the archives of all packages in `.cache`. In a clean che
 python3 tools/image/fetch.py
 ```
 
+The build asks Buildroot which archives the commit needs (half a minute, with the same `make` and
+`gcc`). It stops before the first step and names each one that is missing or has a wrong sum.
+
 The first build in a new place also makes the kernel and the third-party packages, which later ones take
 from BuildKit's cache: the packages alone take about 75 minutes on the reference machine described below.
 The folders given with `--work` and `--name` are part of what the cache goes by, so keep them the same.

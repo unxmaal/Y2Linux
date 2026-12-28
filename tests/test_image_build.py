@@ -95,6 +95,7 @@ class Main(unittest.TestCase):
             'tools/image/Dockerfile': 'x\n', 'platform/a': 'a\n'})
         git(self.repo, 'tag', '-a', 'v1', '-m', 'v1')
         self.lines = []
+        self.asked = mock.Mock()
 
     def run_main(self, *more, moving=False, watching=True):
         def export(repo, at, paths, dest, strip=''):
@@ -104,7 +105,8 @@ class Main(unittest.TestCase):
                    mock.patch.object(build, 'watch', lambda line, *_, **__: self.lines.append(line)),
                    mock.patch.object(build, 'host_folders', lambda *_: dict.fromkeys(
                        ('downloads', 'dl', 'env', 'rust'), self.root)),
-                   mock.patch.object(contexts, 'export', export))
+                   mock.patch.object(contexts, 'export', export),
+                   mock.patch.object(build.archives, 'check', self.asked))
         for patch in patches if watching else (patches[0], *patches[2:]):
             patch.start()
             self.addCleanup(patch.stop)
@@ -116,6 +118,21 @@ class Main(unittest.TestCase):
     def test_quality_comes_first_and_alone_and_the_long_checks_beside_the_build(self):
         self.run_main()
         self.assertEqual([line[line.index('--target') + 1] for line in self.lines], TARGETS)
+
+    def test_a_missing_archive_stops_the_build_before_docker(self):
+        self.asked.side_effect = contexts.Refused('x/y.tar: missing')
+        for more in ([], ['--target', 'rootfs'], ['--public']):
+            self.asked.reset_mock()
+            with self.subTest(more), self.assertRaisesRegex(SystemExit, 'refused: x/y.tar: missing'):
+                self.run_main(*more)
+            self.assertEqual(self.lines, [])
+            made = self.root / 'ctx'
+            self.asked.assert_called_once_with(made / 'proj', made / 'reborn', self.root, self.root, made)
+
+    def test_a_step_that_builds_no_package_does_not_ask_for_archives(self):
+        for target in (*build.CHECKS, 'kernel-out'):
+            self.run_main('--target', target)
+        self.asked.assert_not_called()
 
     def test_fresh_tests_get_a_value_not_used_before(self):
         def values():
