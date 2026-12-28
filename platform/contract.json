@@ -283,6 +283,7 @@
   ],
   "wifi-power-policy": [],
   "ssh-daemon": [],
+  "tailnet-daemon": [],
   "transfer": [
    {
     "name": "action",
@@ -7313,6 +7314,68 @@
     "sockets": "NETLINK_ROUTE RTMGRP_LINK|RTMGRP_IPV4_IFADDR passive (ssh.py:47-84)",
     "spawned_platform_subcommands": []
    }
+  },
+  {
+   "group": "C",
+   "command": "tailnet-daemon",
+   "action": null,
+   "handler": "devices::tailnet::serve (platform/crates/y2-platform/src/commands/devices/tailnet.rs)",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "switched off, SIGTERM, or another one runs"
+    },
+    {
+     "code": 1,
+     "when": "tailnet_program_exited: the supervisor starts it again"
+    },
+    {
+     "code": 2,
+     "when": "argument error; usage on stderr, no stdout"
+    }
+   ],
+   "stdout": {
+    "format": "none",
+    "sort_keys": false,
+    "schema_id": null,
+    "top_level_keys": [],
+    "important_fields": {},
+    "failure_shapes": [
+     {
+      "schema": "org.y2linux.error/v1",
+      "state": "Failed",
+      "reason": "tailnet_program_exited: the supervisor starts it again",
+      "type": "ValueError"
+     }
+    ]
+   },
+   "reads": [
+    "/data/network/tailnet",
+    "/run/y2/tailnet.json",
+    "/sys/class/net/wlan0/operstate",
+    "/root/.ssh/authorized_keys"
+   ],
+   "writes": [
+    "/data/tailnet and /run/y2-tailnet (0700, user 989; tailscaled's own)"
+   ],
+   "locks": [
+    "/run/y2/tailnet.lock"
+   ],
+   "timeouts": [],
+   "subprocesses": [
+    "/usr/sbin/tailscaled (userspace, proxy on 127.0.0.1:1055, GOMEMLIMIT 40 MiB, oom_score_adj 800, output to /dev/null; user 989 without capabilities, in a view of the file system with the system read only and no owner's files)",
+    "/usr/sbin/dropbear on 127.0.0.1:22 (owner key only; not without one)"
+   ],
+   "trail_lines": [
+    "none"
+   ],
+   "signals": [],
+   "f_numbers": [],
+   "env": [],
+   "notes": [
+    "Started by S51y2-tailnet through platform-supervise, only when switched on. The programs run while wlan0 is up and stop 20 s after it went, and when the daemon ends however that comes. Without the programs on the image it ends at once."
+   ]
   },
   {
    "group": "C",

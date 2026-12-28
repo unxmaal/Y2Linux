@@ -14,7 +14,6 @@ pub struct Alone {
 }
 
 impl Alone {
-    #[cfg_attr(not(test), expect(dead_code))] // The tailnet daemon is the first user.
     /// With no folders it keeps the common view.
     pub fn new(user: u32, folders: &[&str]) -> io::Result<Alone> {
         if !folders.is_empty() {

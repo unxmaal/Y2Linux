@@ -128,9 +128,9 @@ class Supervise(unittest.TestCase):
             self.assertEqual(process.wait(timeout=10), 2, pair)
         self.assertEqual(self.calls("mogrix-appd") + self.calls("y2-platform"), b"")
 
-    def test_the_three_services_start_as_before(self):
+    def test_the_platform_services_start_as_before(self):
         for name, command in (("power", "power-daemon"), ("readiness", "service-daemon"),
-                              ("ssh", "ssh-daemon")):
+                              ("ssh", "ssh-daemon"), ("tailnet", "tailnet-daemon")):
             with self.subTest(name):
                 self.service("y2-platform")
                 (self.root / "y2-platform.calls").unlink(missing_ok=True)

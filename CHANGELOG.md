@@ -10,6 +10,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 - The power service is started again however often it fails, in the end once a minute. Before, five quick failures left the player without sleep and without its shutdown at a low battery until the next start. (#120)
 - A program that talks to the network can run as a user of its own, without rights and without a view of the music, keys and settings. Nothing uses it yet. (#123)
+- A service can put the player in its owner's Tailscale network: a proxy for its programs and SSH with the owner's key. It runs only while it is switched on and Wi-Fi is up. Nothing switches it on yet. (#124)
 
 ## Image T, 28 December 2026
 
