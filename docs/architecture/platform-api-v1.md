@@ -150,7 +150,8 @@ timing in `/run/y2/boot-stages.jsonl`. A durable, bounded eight-boot journal in
 boot ID and orderly-shutdown marker. Three unclean predecessors recommend
 recovery; no automatic reboot follows. An unclean record does not distinguish
 power loss, panic, reset or removal of power. Watchdog sysfs and pstore inventory
-are observations only; no AP watchdog is armed and no RAM region is reserved.
+are observations only. The kernel runs the SoC watchdog and feeds it; the recovery, a
+shutdown and the first start of a new version take it over for their time.
 Failures before validated writable data cannot be promised persistent retention.
 
 The platform implementation is native Rust. Files are size-bounded, PID requests capped at 32, and subprocesses

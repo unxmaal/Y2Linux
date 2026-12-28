@@ -51,6 +51,32 @@ y2_keep_previous_boot() {
     fi
     umount /sys/fs/pstore
 }
+# A new system on trial: feed the SoC watchdog (31 s) only while its start gets on.
+# Nothing new for five minutes and it restarts, a failed start that boot-check
+# counts. y2-platform takes health-debug.json away with the acknowledgement; V then
+# hands the watchdog back to the kernel, as in the recovery. It outlives
+# switch_root, so: shell builtins and open files only, and /run/y2 as its folder.
+trial_watchdog() {
+    cd /run/y2 && mknod trial-pause p || return
+    exec 3>/dev/watchdog 4<>trial-pause 5>/dev/kmsg || return
+    still=0 last=
+    while [ -e health-debug.json ]; do
+        now=
+        while read -r line; do now=$line; done <boot-stages.jsonl
+        # The name without its time: a stage reported again is nothing new.
+        now=${now%%,*} now=${now#*:}
+        [ ! -e update-health.json ] || now="$now health"
+        if [ "$now" = "$last" ]; then still=$((still+5)); else still=0; fi
+        last=$now
+        if [ "$still" -ge 300 ]; then
+            echo "<3>Y2TRIAL: nothing new for 300 s after $now; watchdog restart" >&5
+            while :; do read -r -t 5 line <&4; done
+        fi
+        printf . >&3
+        read -r -t 5 line <&4
+    done
+    printf V >&3
+}
 y2_stage initramfs
 mount -t debugfs debugfs /sys/kernel/debug
 [ -e /dev/y2diag ] || mknod -m 600 /dev/y2diag c 120 0
@@ -221,6 +247,8 @@ if [ "$update_record" != 0 ]; then
     /sbin/y2-update-core boot-check > /run/y2/update-boot-check.json
     update_decision=$?
     cp /run/y2/update-boot-check.json /newdata/updates/boot-check-last.json 2>/dev/null
+    update_restart=reboot
+    if grep -q '"mode": *"poweroff"' /newdata/updates/restart.json 2>/dev/null; then update_restart=poweroff; fi
     health_boot=$(sed -n 's/.*"health_boots": *\([0-9]*\).*/\1/p' /run/y2/update-boot-check.json)
     y2_keep_previous_boot /newdata/updates/health "boot${health_boot:-x}" "$data_fsck"
     sync
@@ -240,13 +268,15 @@ if [ "$update_record" != 0 ]; then
             echo 7 > /proc/sys/kernel/printk
             echo 10 > /proc/sys/kernel/panic
             echo 1 > /proc/sys/kernel/panic_on_rcu_stall 2>/dev/null
+            if [ -c /dev/watchdog ]; then trial_watchdog & fi
             ;;
         20)
-            # The recovery image restores the previous system on the next power-on.
-            echo '<3>Y2RESCUE: update unfinished; recovery requested; power off' > /dev/kmsg
+            # The recovery image restores the previous system: at once, or with the
+            # owner's switch on the next power-on.
+            echo "<3>Y2RESCUE: update unfinished; recovery requested; $update_restart" > /dev/kmsg
             sync
-            poweroff -f
-            rescue u1 'power off failed' ;;
+            "$update_restart" -f
+            rescue u1 'restart failed' ;;
         *) rescue u1 'update needs attention; update-boot-check.json' ;;
     esac
 fi

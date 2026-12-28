@@ -37,7 +37,7 @@ class Handover(unittest.TestCase):
             (p/'newdata/updates').mkdir()
             if failure.startswith('update-') or cmdline.endswith('y2.recovery=1'):
                 (p/'newdata/updates/state.json').write_text('{"schema":2,"state":"PendingHealth"}')
-            if failure == 'poweroff-mode':
+            if failure in ('poweroff-mode', 'update-recover-off'):
                 (p/'newdata/updates/restart.json').write_text('{"mode": "poweroff"}')
             script=(ROOT/'initramfs/production/init').read_text()
             # Replace the terminal rescue loop with a finite test exit, keeping
@@ -70,7 +70,7 @@ y2-offline-charge) [ "$FAILURE" != boot-metadata ] || exit 2;;
 y2-update-core)
   case "$1:$FAILURE" in
   boot-needed:*) exit 0;;
-  boot-check:update-recover) exit 20;;
+  boot-check:update-recover*) exit 20;;
   boot-check:update-attention) exit 11;;
   boot-check:*) exit 10;;
   recovery:recovery-stuck) echo '{"outcome":"rescue_required"}'; exit 1;;
@@ -99,6 +99,8 @@ y2_partition_problem() { echo 'named userdata'; }
             if (build/'buildroot/target/bin/busybox').exists() and shutil.which('qemu-arm'):
                 shell=['qemu-arm','-cpu','cortex-a7','-L',str(build/'buildroot/target'),
                        str(build/'buildroot/target/bin/busybox'),'sh']
+            elif shutil.which('busybox'):
+                shell=['busybox','sh']
             else:
                 shell=[str(ROOT/'.cache/environment/lib/ld-musl-x86_64.so.1'),
                        str(ROOT/'.cache/environment/bin/busybox'),'sh']
@@ -155,13 +157,64 @@ y2_partition_problem() { echo 'named userdata'; }
         self.assertIn('BUILDROOT INIT',events)
         result, events, _ = self.exercise('update-recover')
         self.assertEqual(result.returncode,99,result.stderr)
-        self.assertIn('poweroff -f',events)
+        self.assertIn('reboot -f',events)
+        self.assertNotIn('poweroff',events)
         self.assertNotIn('mount -t ext4 -o ro,noload /dev/mmcblk0p5',events)
+        # The owner's switch (restart.json) turns off, as after an install.
+        _, off, _ = self.exercise('update-recover-off')
+        self.assertIn('poweroff -f',off)
+        self.assertNotIn('reboot',off)
         self.assertNotIn('switch_root ',events)
         result, events, _ = self.exercise('update-attention')
         self.assertEqual(result.returncode,99,result.stderr)
         self.assertNotIn('mount -t ext4 -o rw /dev/mmcblk0p5',events)
         self.assertNotIn('poweroff',events)
+
+    def trial(self, during, seconds=300, health=True):
+        """What the guard of a new system's start writes to the watchdog; a 5 s wait takes 10 ms here."""
+        init = (ROOT/'initramfs/production/init').read_text()
+        guard = re.search(r'^trial_watchdog\(\) \{\n.*?^\}$', init, re.M | re.S).group()
+        self.assertEqual(guard.count('-t 5 '), 2)
+        self.assertIn(f'-ge {seconds} ]', guard)
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory)
+            (p/'boot-stages.jsonl').write_text('{"stage":"rescue_update","monotonic_s":4.0}\n')
+            if health: (p/'health-debug.json').write_text('{}')
+            for old, new in (('/run/y2', directory), ('/dev/watchdog', directory + '/watchdog'),
+                             ('/dev/kmsg', directory + '/kmsg'), ('-t 5 ', '-t 0.01 ')):
+                guard = guard.replace(old, new)
+            script = f'cd {directory}\n{guard}\ntrial_watchdog & guard=$!\n{during}\nkill $guard 2>/dev/null; :'
+            subprocess.run(['busybox', 'sh', '-c', script], check=True, timeout=60)
+            return (p/'watchdog').read_text(), (p/'kmsg').read_text()
+
+    @unittest.skipUnless(shutil.which('busybox'), 'needs busybox')
+    def test_a_new_system_is_watched_only_until_it_is_confirmed(self):
+        fed, log = self.trial('sleep 0.3; rm health-debug.json; wait $guard')
+        self.assertRegex(fed, r'^\.{3,}V$')
+        self.assertEqual(log, '')
+
+    @unittest.skipUnless(shutil.which('busybox'), 'needs busybox')
+    def test_a_start_that_stands_still_starves_the_watchdog(self):
+        fed, log = self.trial('sleep 2')
+        self.assertEqual(fed, '.' * 60)
+        self.assertIn('nothing new for 300 s after "rescue_update"', log)
+
+    @unittest.skipUnless(shutil.which('busybox'), 'needs busybox')
+    def test_only_a_new_stage_is_progress_not_the_same_one_again(self):
+        line = 'echo "{\\"stage\\":\\"%s\\",\\"monotonic_s\\":$n}" >> boot-stages.jsonl'
+        again = 'n=0; while [ $n -lt 40 ]; do n=$((n+1)); %s; sleep 0.05; done' % line
+        self.assertEqual(self.trial(again % 'application_ready')[0].rstrip('.'), '')
+        self.assertIn('after "application_ready"', self.trial(again % 'application_ready')[1])
+        self.assertEqual(self.trial(again % 'step$n')[1], '')
+        # The health check's beginning counts once.
+        self.assertIn('after "rescue_update" health', self.trial('sleep 0.2; echo > update-health.json; sleep 2')[1])
+
+    def test_the_watch_begins_with_a_counted_start_and_ends_no_other_way(self):
+        init = (ROOT/'initramfs/production/init').read_text()
+        self.assertEqual(init.count('trial_watchdog &'), 1)
+        counted = init[init.index('        10)\n            # First boots'):]
+        self.assertLess(counted.index('/run/y2/health-debug.json'), counted.index('trial_watchdog &'))
+        self.assertLess(counted.index('trial_watchdog &'), counted.index(';;'))
 
     def test_recovery_image_installs_and_restarts_without_starting_the_system(self):
         # OTA-46: restart into the new system by default.
