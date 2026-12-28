@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <unistd.h>
 static int write_fault, sync_fault, space_fault;
 static ssize_t test_write(int fd, const void *data, size_t size)
@@ -119,6 +120,32 @@ static void the_players_files(const char *media)
     assert(!lstat64(album,&st) && S_ISLNK(st.st_mode) && !access(target,F_OK));
     assert(!unlink(album) && !rmdir(target) && !rmdir(top));
 }
+static void leftovers_go(const char *media)
+{
+    char top[4096], song[4096+16], mine[4096+32], live[4096+100];
+    snprintf(top,sizeof top,"%s/left",media); assert(!y2_mkdir(top,0700));
+    snprintf(song,sizeof song,"%s/song.flac",top);
+    snprintf(mine,sizeof mine,"%s/.y2-mtp-notes.txt",top);
+    int fd=open(mine,O_CREAT|O_EXCL|O_WRONLY,0600); assert(fd>=0); close(fd);
+    /* A responder that dies in the middle of a copy. */
+    pid_t child=fork(); assert(child>=0);
+    if(!child) {
+        struct y2_upload *u=y2_upload_begin(song,6);
+        _exit(u && !y2_upload_write(u,"ab",2) ? 0 : 1);
+    }
+    int status; assert(waitpid(child,&status,0)==child && WIFEXITED(status) && !WEXITSTATUS(status));
+    assert(entries(top)==2);
+    struct y2_upload *u=y2_upload_begin(song,6); assert(u);
+    snprintf(live,sizeof live,"%s/%s",top,u->temporary);
+    DIR *dir=y2_opendir(top); assert(dir);
+    unsigned seen=0;
+    for(struct dirent *e;(e=readdir(dir));) seen += e->d_name[0]!='.' || e->d_name[1]=='y';
+    closedir(dir);
+    assert(entries(top)==2 && "the dead copy's file is still there");
+    assert(seen==2 && !access(live,F_OK) && !access(mine,F_OK));
+    assert(!y2_upload_write(u,"abcdef",6) && !y2_upload_finish(u) && !access(song,F_OK));
+    assert(!unlink(mine) && !y2_remove(song) && !y2_remove(top));
+}
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -174,5 +201,6 @@ int main(int argc, char **argv)
         u=y2_upload_begin(other,6); assert(u); assert(!y2_upload_write(u,"abcdef",6)); assert(!y2_upload_finish(u));
     }
     the_players_files(argv[1]);
+    leftovers_go(argv[1]);
     puts("PASS atomic writes, short/EINTR/ENOSPC/fsync failure, cancellation, race, traversal, symlink, special file, owner, 64-bit streaming, small files");
 }
