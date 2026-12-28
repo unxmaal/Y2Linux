@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ask a player over SSH which image it runs, and whether it would take a finished image as an update.
+"""Update a player over SSH with a finished image: sign, copy, stage, restart, and see which image runs.
 
 Runs where the signing key is. The key only makes the signature: it never leaves this computer.
 """
@@ -12,11 +12,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.update import package
 
 IMAGES = ('Y2ROOT.img', 'BOOTIMG.img', 'RECOVERY.img', 'metadata/versions.json')
+UPLOADS = '/media/internal/.y2-update'  # beside music/, so no computer and no scan sees it
 RESERVE, HALF = 96 * 1024 * 1024, 50  # RESERVE and MINIMUM_PERCENT of the player's update.rs
 FACTS = {'trust': '/etc/y2linux/update-trust.json', 'compat': '/etc/y2linux/update-compat.json',
          'versions': '/etc/y2linux/versions.json', 'accepted': '/data/updates/accepted.json',
@@ -193,9 +195,134 @@ def prepared(a, player):
     return facts, folder, manifest, name, waiting
 
 
+def copy(player, source, target, tries=20, pause=5):
+    """One file, going on where a broken connection left it; its hash decides."""
+    size, wanted, fresh = source.stat().st_size, digest(source), True
+    while True:
+        try:
+            has = int(player.run(f'[ ! -f {target} ] || wc -c <{target}').strip() or 0)
+            if has < size:
+                if has:
+                    print(f'  {source.name}: going on at {has * 100 // size} %')
+                with source.open('rb') as stream:
+                    stream.seek(has)
+                    # The shared lock keeps the player from falling asleep over the copy.
+                    player.run(f'flock -s {player.at}/run/y2/activity.lock cat >>{target}', stream, timeout=7200)
+            if player.run(f'sha256sum <{target}', timeout=600).split()[0] == wanted:
+                return
+            player.run(f'rm -f {target}')
+            if not fresh:
+                raise Refused(f'{source.name} arrives damaged')
+            fresh = False
+        except Lost as error:
+            tries -= 1
+            if tries <= 0:
+                raise
+            print(f'  {error}; trying again')
+            time.sleep(pause)
+
+
+def upload(player, folder, name):
+    top = player.at + UPLOADS
+    target = f'{top}/{name}'
+    # Another package's rest is only in the way.
+    player.run(f'umask 077; mkdir -p {target} && cd {top} && for d in *; do [ "$d" = {name} ] || rm -rf "./$d"; done')
+    for path in sorted(folder.iterdir()):
+        print(f'copying {path.name}, {path.stat().st_size / 1e6:.1f} MB')
+        copy(player, path, f'{target}/{path.name}')
+    return target
+
+
+def stage(player, target, pause=3, limit=900):
+    """Checked and queued by the player itself, in its own session: a lost connection does not end it."""
+    answer = f'{player.at}/run/y2/over-ssh'
+    player.run(f'rm -f {answer}.*; setsid sh -c "y2-platform update stage --package {target} >{answer}.out 2>&1; '
+               f'echo \\$? >{answer}.rc" </dev/null >/dev/null 2>&1 &')
+    until = time.monotonic() + limit
+    while time.monotonic() < until:
+        time.sleep(pause)
+        try:
+            if code := player.run(f'cat {answer}.rc 2>/dev/null || :').strip():
+                said = read(player.run(f'cat {answer}.out'))
+                if code != '0':
+                    raise Refused(f'the player refuses the package: {said.get("failure", "no reason given")}')
+                return
+        except Lost:
+            pass
+    raise Lost('the player has not finished checking the package')
+
+
+def follow(player, boot, sequence, limit=1200, pause=5):
+    """Until the new image has confirmed itself, or the player went back to the one before."""
+    until, told, asked = time.monotonic() + limit, None, None
+    while time.monotonic() < until:
+        time.sleep(pause)
+        try:
+            facts = player.facts()
+        except (Lost, Refused, LookupError):
+            continue
+        state = facts['status'].get('state')
+        if facts['boot'] == boot:
+            continue
+        if state == 'Acknowledged' and facts['compat'].get('sequence') == sequence:
+            print(f'updated: the player runs {running(facts)}')
+            return True
+        if state == 'RollbackPending' and facts['boot'] != asked:
+            asked = facts['boot']
+            print('the new image runs but did not confirm itself; restarting the player to put the old one back')
+            until = time.monotonic() + limit
+            try:
+                player.run('y2-platform shutdown reboot --reason update')
+            except (Lost, Refused):
+                pass
+            continue
+        if state == 'Queued':
+            print(f'not installed: the player started again before the installation began and runs {running(facts)}.\n'
+                  'The package still waits on it; run this again.')
+            return False
+        if state in ('Failed', 'RolledBack', 'RescueRequired'):
+            why = facts['status'].get('failure') or 'no reason given'
+            print(f'not updated ({why}): the player runs {running(facts)}')
+            return False
+        if state != told:
+            told = state
+            print(f'the player is back and checks itself ({state})')
+    print('the player has not answered: it may still be installing, or be out of reach after the restart (Wi-Fi off, '
+        'Tailscale not set to stay on). Dark or stuck: hold the power button and start it, up to three times; then it '
+        'puts the old image back. Ask again with "status".')
+    return False
+
+
+def install(a, player):
+    facts, folder, manifest, name, waiting = prepared(a, player)
+    try:
+        if waiting:
+            print('the player has this package already, checked')
+        else:
+            target = upload(player, folder, name[:16])
+            print('the player checks the package')
+            stage(player, target)
+    except Refused:
+        player.run(f'rm -rf {player.at}{UPLOADS}')
+        raise
+    player.run(f'rm -rf {player.at}{UPLOADS}; sync')
+    print('\nNEXT STEP RESTARTS THE PLAYER. Music stops; it installs for a minute or a few and starts again by '
+          'itself.\nIf the new image does not work it goes back to the one it has now.')
+    if not a.yes and input('Type yes to go on: ').strip().lower() != 'yes':
+        print('Not restarted. The package waits on the player; run this again to install it, or there: '
+              'y2-platform update cancel')
+        return False
+    check_power(player.facts())
+    try:
+        player.run('y2-platform update apply', timeout=180)
+    except Lost:
+        pass  # the restart takes the connection with it
+    return follow(player, facts['boot'], manifest['sequence'])
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action', choices=('status', 'check'))
+    p.add_argument('action', choices=('status', 'check', 'install'))
     p.add_argument('host', help='the player: a name or address, root@ is added')
     p.add_argument('folder', type=Path, nargs='?', help='the finished image, what build.py --package made')
     p.add_argument('--key', type=Path, help='the private signing key (0600, outside every repository)')
@@ -205,6 +332,7 @@ def main(argv=None):
     p.add_argument('--port', type=int)
     p.add_argument('--work', type=Path, help='folder for the signed package (default: FOLDER-update)')
     p.add_argument('--notes', default='', help='what is new, for the Software Update page')
+    p.add_argument('--yes', action='store_true', help='restart the player without asking')
     a = p.parse_args(argv)
     if a.action != 'status' and not (a.folder and a.key and a.key_id):
         p.error(f'{a.action} needs FOLDER, --key and --key-id')
@@ -212,6 +340,8 @@ def main(argv=None):
                *((f'-oUserKnownHostsFile={a.known_hosts}',) if a.known_hosts else ())]
     player = Player(a.host, options)
     try:
+        if a.action == 'install':
+            return 0 if install(a, player) else 1
         if a.action == 'check':
             prepared(a, player)
             print('the player would take it')

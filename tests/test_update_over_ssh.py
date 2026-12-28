@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -15,12 +16,33 @@ from tests.test_platform_update import root_image
 from tools.build.bootimage import pack
 from tools.update import over_ssh, package
 
+# Runs the script here. A file `cut` holds how many bytes of its input still arrive before the line breaks.
 SSH = '''#!/bin/sh
 for script; do :; done
+echo "$script" >>"$AT/asked"
+if [ -s "$AT/cut" ] && case "$script" in *flock*) ;; *) false;; esac; then
+    n=$(head -n 1 "$AT/cut"); sed -i.bak 1d "$AT/cut"
+    head -c "$n" | sh -c "$script"; exit 255
+fi
 exec sh -c "$script"
 '''
 PLATFORM = '''#!/bin/sh
-cat "$AT/state"
+state() {
+    printf '{"state": "%s", "sequence": %s, "manifest_sha256": "%s", "failure": %s}' "$1" "$2" "$3" "${4:-null}" \\
+        >"$AT/state"
+}
+case "$2" in
+status) cat "$AT/state" ;;
+stage) [ ! -f "$AT/refuse" ] || { echo '{"state": "Failed", "failure": "invalid signature"}'; exit 1; }
+    cp -R "$4" "$AT/queued"; state Queued 23101 "$(sha256sum <"$4/manifest.json" | cut -d' ' -f1)"; cat "$AT/state" ;;
+apply) echo applied >>"$AT/applied"; echo b >>"$AT/boot"
+    if [ -f "$AT/bad" ]; then state RolledBack 23101 x '"health_timeout"'
+    elif [ -f "$AT/cutoff" ] && [ "$(wc -l <"$AT/applied")" -eq 1 ]; then :
+    elif [ -f "$AT/silent" ]; then state RollbackPending 23101 x '"new system did not confirm health"'
+    else state Acknowledged 23101 x; sed -i.bak s/23100/23101/ "$AT/etc/y2linux/update-compat.json"; fi ;;
+reboot) echo restarted >>"$AT/restarted"; echo c >>"$AT/boot"
+    state RolledBack 23101 x '"new system did not confirm health"' ;;
+esac
 '''
 
 
@@ -30,7 +52,8 @@ def write(path, content, mode=0o644):
     path.chmod(mode)
 
 
-@unittest.skipUnless(ctypes.util.find_library('sodium'), 'needs libsodium')
+@unittest.skipUnless(shutil.which('flock') and shutil.which('setsid') and ctypes.util.find_library('sodium'),
+                     'needs flock, setsid and libsodium')
 class OverSsh(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -49,9 +72,10 @@ class OverSsh(unittest.TestCase):
             (self.at / path).mkdir(parents=True)
         write(self.root / 'bin/ssh', SSH, 0o755)
         write(self.root / 'bin/y2-platform', PLATFORM, 0o755)
-        patch = mock.patch.dict(os.environ, AT=str(self.at), PATH=f'{self.root}/bin:{os.environ["PATH"]}')
-        patch.start()
-        self.addCleanup(patch.stop)
+        for patch in (mock.patch.dict(os.environ, AT=str(self.at), PATH=f'{self.root}/bin:{os.environ["PATH"]}'),
+                      mock.patch.object(over_ssh.time, 'sleep', lambda _: None)):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.image()
         self.player = over_ssh.Player('y2', at=str(self.at))
         real = self.player.run
@@ -74,19 +98,32 @@ class OverSsh(unittest.TestCase):
         write(self.folder / 'SHA256SUMS', ''.join(
             f'{hashlib.sha256(content).hexdigest()}  {name}\n' for name, content in files.items()))
 
-    def command(self, action, *more):
+    def install(self, *more, answer=None):
+        return self.command('install', *more, answer=answer)
+
+    def command(self, action, *more, answer=None):
         said = io.StringIO()
         with mock.patch.object(over_ssh, 'Player', lambda *_: self.player), \
+                mock.patch('builtins.input', lambda _: answer), \
                 contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
             code = over_ssh.main([action, 'y2', str(self.folder), '--key', str(self.key), '--key-id', 'k', *more])
         return code, said.getvalue()
 
     def refused(self, words, action='check'):
-        code, said = self.command(action)
+        code, said = self.command(action, '--yes')
         self.assertEqual(code, 1, said)
         self.assertIn(words, said)
         self.assertFalse((self.at / 'applied').exists())
         self.assertFalse(list((self.at / 'media/internal').rglob('*.gz')))
+
+    def test_an_update_from_the_folder_to_the_confirmed_image(self):
+        code, said = self.install(answer='yes')
+        self.assertEqual(code, 0, said)
+        self.assertIn('updated: the player runs', said)
+        self.assertLess(said.index('RESTARTS THE PLAYER'), said.index('updated'))
+        self.assertEqual(sorted(path.name for path in (self.at / 'queued').iterdir()),
+                         ['bootimg.img.gz', 'manifest.json', 'manifest.sig', 'recovery.img.gz', 'rootfs.ext4.gz'])
+        self.assertFalse((self.at / 'media/internal/.y2-update').exists())
 
     def test_a_check_signs_but_changes_nothing_on_the_player(self):
         code, said = self.command('check')
@@ -101,6 +138,69 @@ class OverSsh(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('the player runs v, number 23100', said)
         self.assertIn('last update: RolledBack, interrupted update', said)
+
+    def test_the_key_never_reaches_the_player(self):
+        self.install('--yes')
+        secret = self.key.read_bytes()
+        for path in [*self.at.rglob('*'), *(self.root / 'image-update').rglob('*')]:
+            if path.is_file():
+                content = path.read_bytes()
+                self.assertNotIn(secret[:32], content, path)
+                self.assertNotIn(secret[:32].hex().encode(), content, path)
+        self.assertNotIn(str(self.key), (self.at / 'asked').read_text())
+
+    def test_without_a_yes_nothing_restarts_and_the_next_run_goes_on_from_there(self):
+        code, said = self.install(answer='')
+        self.assertEqual(code, 1)
+        self.assertIn('Not restarted', said)
+        self.assertFalse((self.at / 'applied').exists())
+        (self.at / 'asked').unlink()
+        code, said = self.install(answer='yes')
+        self.assertEqual(code, 0, said)
+        self.assertNotIn('flock', (self.at / 'asked').read_text())
+
+    def test_a_broken_copy_goes_on_where_it_stopped(self):
+        write(self.at / 'cut', '10\n5\n')
+        code, said = self.install('--yes')
+        self.assertEqual(code, 0, said)
+        self.assertEqual(said.count('going on at'), 2, said)
+
+    def test_a_damaged_copy_is_made_anew(self):
+        first = self.root / 'first'
+        write(first, b'x' * 5000)
+        write(self.at / 'copy', b'y' * 3000)
+        over_ssh.copy(self.player, first, self.at / 'copy')
+        self.assertEqual((self.at / 'copy').read_bytes(), b'x' * 5000)
+
+    def test_a_line_that_stays_broken_ends_it(self):
+        write(self.at / 'cut', '0\n' * 40)
+        code, said = self.install('--yes')
+        self.assertEqual((code, said.count('trying again')), (1, 19), said)
+        self.assertFalse((self.at / 'queued').exists())
+
+    def test_an_image_that_does_not_work_is_told(self):
+        write(self.at / 'bad', '')
+        code, said = self.install('--yes')
+        self.assertEqual(code, 1)
+        self.assertIn('not updated (health_timeout): the player runs v, number 23100', said)
+
+    def test_an_image_that_never_confirms_itself_is_sent_back_by_a_restart(self):
+        write(self.at / 'silent', '')
+        code, said = self.install('--yes')
+        self.assertEqual(code, 1)
+        self.assertEqual((self.at / 'restarted').read_text(), 'restarted\n')
+        self.assertIn('not updated (new system did not confirm health): the player runs v, number 23100', said)
+
+    def test_a_power_cut_before_the_install_leaves_the_package_for_the_next_run(self):
+        write(self.at / 'cutoff', '')
+        code, said = self.install('--yes')
+        self.assertEqual(code, 1)
+        self.assertIn('not installed: the player started again', said)
+        write(self.at / 'media/internal/.y2-update/x/rootfs.ext4.gz', 'deleted, but the cut came before the disk knew')
+        code, said = self.install('--yes')
+        self.assertEqual(code, 0, said)
+        self.assertNotIn('copying', said)
+        self.assertFalse((self.at / 'media/internal/.y2-update').exists())
 
     def test_what_the_player_would_refuse_is_refused_before_the_copy(self):
         power, state = self.at / 'run/y2/power.json', self.at / 'state'
@@ -137,6 +237,22 @@ class OverSsh(unittest.TestCase):
         self.trust(package.public_half(self.key).hex(), status='revoked')
         self.refused('not active')
         self.assertFalse((self.root / 'image-update/package').exists())
+
+    def test_a_package_the_player_refuses_is_removed_again(self):
+        write(self.at / 'refuse', '')
+        self.refused('invalid signature', 'install')
+        self.assertFalse((self.at / 'media/internal/.y2-update').exists())
+
+    def test_a_package_is_signed_again_for_another_key_of_the_same_name(self):
+        self.command('check')
+        made = self.root / 'image-update/package/manifest.sig'
+        first = made.read_bytes()
+        self.command('check')
+        self.assertEqual(made.read_bytes(), first)
+        self.key = self.root / 'secret/second'
+        self.trust(package.keygen(self.key))
+        self.assertEqual(self.command('check')[0], 0)
+        self.assertNotEqual(made.read_bytes(), first)
 
     def test_two_runs_do_not_work_on_one_package_at_once(self):
         write(self.root / 'image-update/lock', '')
