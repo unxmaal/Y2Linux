@@ -18,6 +18,15 @@
       "minimum_sequence": 3500,
       "maximum_sequence": 2147483647,
       "allow_downgrade": false
+    },
+    {
+      "id": "unxmaal-release-20261228",
+      "purpose": "release",
+      "status": "active",
+      "public_key_hex": "e9894e957bec469ccdf38138f50a8cad74f1e672d876b42022302b7619635909",
+      "minimum_sequence": 22901,
+      "maximum_sequence": 2147483647,
+      "allow_downgrade": false
     }
   ]
 }
