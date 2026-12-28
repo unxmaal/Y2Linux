@@ -1,6 +1,7 @@
 """What the image's Dockerfile must keep to, read as text, and its two rsync workarounds."""
 import ast
 import fnmatch
+import importlib.util
 from pathlib import Path
 import re
 import shutil
@@ -95,10 +96,10 @@ class Pins(unittest.TestCase):
 
     def test_an_unanswered_git_query_fails_the_step(self):
         steps = [run for run in runs() if 'git-unknown' in run]
-        # The third-party step only prints: FFmpeg and Mesa ask there. Later steps inherit its list,
-        # so they empty it first and fail on what they ask themselves.
-        self.assertEqual(len(steps), 2)
-        for text in (steps[1], (IMAGE / 'helpers/branch.sh').read_text()):
+        # The third-party layers only print (layer.sh): FFmpeg and Mesa ask there. Later steps inherit
+        # their list, so they empty it first and fail on what they ask themselves.
+        self.assertEqual(len(steps), 1)
+        for text in (steps[0], (IMAGE / 'helpers/branch.sh').read_text()):
             self.assertLess(text.index('\nrm -f /tmp/git-unknown\n'), text.index('\nbr() {'))
             with tempfile.TemporaryDirectory() as folder:
                 asked = Path(folder) / 'git-unknown'
@@ -196,8 +197,23 @@ class Remaining(unittest.TestCase):
         text = (IMAGE / 'Dockerfile').read_text()
         self.assertNotIn('from=stock', text)
 
+    LAYERS = ('layer-tools', 'layer-slow', 'layer-media', 'layer-system', 'layer-rest')
+
+    def test_each_third_party_layer_is_given_its_own_part_only(self):
+        spec = importlib.util.spec_from_file_location('layers', IMAGE / 'helpers/layers.py')
+        layers = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(layers)
+        self.assertEqual(len(self.LAYERS), len(layers.LAYERS) + 1)
+        for number, (below, name) in enumerate(zip(('layer-base', *self.LAYERS), self.LAYERS)):
+            text = text_of(name)
+            self.assertEqual(stages()[name][0], below)
+            self.assertEqual(set(re.findall(r'/tmp/plan/(\d+)/', text)), {str(number)})
+            self.assertEqual(set(re.findall(r'from=([\w-]+)', text)), {'third-plan', 'third-archives'})
+            self.assertIn(f'layer.sh {number}', text)
+        self.assertEqual(stages()['third-party'][0], self.LAYERS[-1])
+
     def test_the_variant_leaves_the_third_party_stage_alone(self):
-        for name in ('third-party', 'br-source', 'apt', 'base'):
+        for name in ('third-party', 'third-plan', 'br-source', 'apt', 'base', *self.LAYERS):
             self.assertNotIn('VARIANT', text_of(name))
         self.assertEqual(stages()['codecs'][0], 'third-party')
         for name in ('programs', 'branch', 'rootfs'):

@@ -173,7 +173,7 @@ class Again(unittest.TestCase):
     """Buildroot compares file times: a context's file has its commit's time, whatever it holds."""
 
     def test_the_root_keeps_the_fragment_busybox_was_built_with(self):
-        self.assertIn('buildroot/board/y2/busybox.fragment', text_of('third-party'))
+        self.assertIn('buildroot/board/y2/busybox.fragment', text_of('third-plan'))
         copies = [rest for word, rest in stages()['rootfs'][1]
                   if word == 'COPY' and 'buildroot/board' in rest]
         self.assertEqual(len(copies), 1)
