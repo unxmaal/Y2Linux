@@ -13,6 +13,7 @@ use std::{
         unix::ffi::OsStrExt,
     },
     path::{Path, PathBuf},
+    ptr::null,
 };
 
 /// `realpath(path)` (`fs::canonicalize`) as the kernel resolved it: the path of an `O_PATH`
@@ -452,6 +453,24 @@ pub enum ProcessChange<'a> {
     User(u32),
     /// No program started from here on gets more rights than it is started with.
     NoNewPrivileges,
+    /// Mounts of its own (of one thread), at first the common ones.
+    OwnMounts,
+    /// What is mounted here and elsewhere from now on stays apart.
+    ApartMounts,
+    /// The first folder shows in the second too.
+    Bind(&'a CStr, &'a CStr),
+    /// A bound folder of the system: read only, without setuid.
+    ReadOnly(&'a CStr),
+    /// A small empty folder in memory over this one.
+    Empty(&'a CStr),
+    /// The rights new files lack.
+    Mask(libc::mode_t),
+    NewFolder(&'a CStr),
+    Folder(&'a CStr),
+    /// This folder is `/`; the old one lies over it.
+    RootHere,
+    /// Lets go of the old `/` and all that is mounted there.
+    DropOldRoot,
     /// `setuid(0)`, for a process that must not be able to.
     BackToRoot,
 }
@@ -486,6 +505,34 @@ pub fn change_process(change: ProcessChange<'_>) -> io::Result<()> {
                 let yes: libc::c_ulong = 1;
                 libc::prctl(libc::PR_SET_NO_NEW_PRIVS, yes, NONE, NONE, NONE)
             }
+            ProcessChange::OwnMounts => libc::unshare(libc::CLONE_NEWNS),
+            ProcessChange::ApartMounts => {
+                let flags = libc::MS_REC | libc::MS_PRIVATE;
+                libc::mount(null(), c"/".as_ptr(), null(), flags, null())
+            }
+            ProcessChange::Bind(from, to) => {
+                libc::mount(from.as_ptr(), to.as_ptr(), null(), libc::MS_BIND, null())
+            }
+            ProcessChange::ReadOnly(at) => {
+                let flags = libc::MS_REMOUNT | libc::MS_BIND | libc::MS_RDONLY | libc::MS_NOSUID;
+                libc::mount(null(), at.as_ptr(), null(), flags, null())
+            }
+            ProcessChange::Empty(at) => {
+                let (kind, how) = (c"tmpfs".as_ptr(), c"mode=755,size=64k".as_ptr());
+                let flags = libc::MS_NOSUID | libc::MS_NODEV;
+                libc::mount(kind, at.as_ptr(), kind, flags, how.cast())
+            }
+            ProcessChange::Mask(mode) => {
+                libc::umask(mode);
+                0
+            }
+            ProcessChange::NewFolder(at) => libc::mkdir(at.as_ptr(), 0o755),
+            ProcessChange::Folder(at) => libc::chdir(at.as_ptr()),
+            ProcessChange::RootHere => {
+                let here = c".".as_ptr();
+                libc::syscall(libc::SYS_pivot_root, here, here) as libc::c_int
+            }
+            ProcessChange::DropOldRoot => libc::umount2(c".".as_ptr(), libc::MNT_DETACH),
             ProcessChange::BackToRoot => libc::setuid(0),
         }
     })

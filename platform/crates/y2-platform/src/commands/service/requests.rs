@@ -100,6 +100,7 @@ fn listen(root: &Root, limits: Limits) -> Result<(), Failure> {
         clients: AtomicUsize::new(0),
         long: Mutex::new(()),
         short: Mutex::new(()),
+        tailnet: Mutex::new(()),
         download: Mutex::new(None),
     });
     thread::Builder::new()
@@ -269,6 +270,8 @@ struct Service {
     /// Held while a long command runs, and while another one does.
     long: Mutex<()>,
     short: Mutex<()>,
+    /// A sign-in takes seconds: the others are not refused for it.
+    tailnet: Mutex<()>,
     /// The running `update_stage`.
     download: Mutex<Option<Arc<Mutex<Child>>>>,
 }
@@ -314,6 +317,11 @@ impl Service {
     fn run(&self, request: &Request, args: &[String]) -> Reply<'_> {
         let slot = match request {
             Request::MediaWrite { .. } => None,
+            Request::TailnetStatus
+            | Request::TailnetOn { .. }
+            | Request::TailnetOff
+            | Request::TailnetLogin
+            | Request::TailnetLogout => Some(&self.tailnet),
             _ if request.limit() > LONG => Some(&self.long),
             _ => Some(&self.short),
         };

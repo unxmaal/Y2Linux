@@ -220,6 +220,13 @@ pub const COMMANDS: &[Command] = &[
     ]),
     command("wifi-power-policy", &[]),
     command("ssh-daemon", &[]),
+    command("tailnet", &[
+        positional("action").choices(&["status", "on", "off", "login", "logout"]),
+        Arg::new("--minutes", Kind::One(Type::Int), false)
+            .help("on: switch off again after this time, or at a restart"),
+        option("--server").help("login: address of the owner's own control server"),
+    ]),
+    command("tailnet-daemon", &[]),
     command("transfer", &[
         positional("action").choices(&["begin", "commit", "status", "discard"]),
         option("--id"),
