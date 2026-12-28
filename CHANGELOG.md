@@ -8,6 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- The power service is started again however often it fails, in the end once a minute. Before, five quick failures left the player without sleep and without its shutdown at a low battery until the next start. (#120)
 - After a failed start the player powers off after ten minutes on battery, also when a cable was in before or the first try to power off failed. Before, it could stay awake and dark until the battery was empty. The recovery's search for storage ends after 40 seconds instead of several minutes. (#119)
 - A copy over USB that was cut off when its program died no longer leaves a hidden file behind that keeps its space and its folder from being deleted. (#118)
 - With the music sync program in the image, a start makes the folder for its pairing. One that is there stays as it is. (#115)
