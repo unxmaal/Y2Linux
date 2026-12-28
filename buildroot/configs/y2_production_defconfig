@@ -134,6 +134,9 @@ BR2_PACKAGE_Y2_FONT_NOTO_EMOJI=y
 BR2_PACKAGE_Y2_FONT_NOTO_SYMBOLS=y
 BR2_PACKAGE_Y2_FONT_NOTO_SYMBOLS2=y
 
+# The owner's own network, off until switched on (y2-platform tailnet).
+BR2_PACKAGE_Y2_TAILSCALE=y
+
 # Shared platform diagnostics, bounded policy and maintenance tools; no pip.
 BR2_PACKAGE_LIBOPENSSL_BIN=y
 
