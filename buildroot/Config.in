@@ -8,6 +8,7 @@ source "$BR2_EXTERNAL_Y2LINUX_PATH/package/libldac/Config.in"
 source "$BR2_EXTERNAL_Y2LINUX_PATH/package/y2-codec-experiments/Config.in"
 
 source "$BR2_EXTERNAL_Y2LINUX_PATH/package/y2-mtp/Config.in"
+source "$BR2_EXTERNAL_Y2LINUX_PATH/package/y2-tailscale/Config.in"
 
 source "$BR2_EXTERNAL_Y2LINUX_PATH/package/y2-font-noto-cjk/Config.in"
 source "$BR2_EXTERNAL_Y2LINUX_PATH/package/y2-font-noto-emoji/Config.in"

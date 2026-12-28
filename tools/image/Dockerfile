@@ -310,7 +310,7 @@ COPY --chown=1000:1000 --parents --from=proj buildroot/external.desc buildroot/e
 FROM branch AS small
 COPY --chown=1000:1000 --parents --from=proj buildroot/package/y2-connectivity \
     buildroot/package/y2-gpu-check buildroot/package/y2-mtp buildroot/package/y2-update \
-    buildroot/package/y2-font-* tools/connectivity tools/update tools/usb \
+    buildroot/package/y2-font-* buildroot/package/y2-tailscale tools/connectivity tools/update tools/usb \
     kernel/platform/connectivity/protocol.h kernel/platform/connectivity/calibration.h $PROJECT/
 COPY --chown=1000:1000 --parents --from=proj --exclude=**/reborn-splash* tools/graphics $PROJECT/
 COPY --chown=1000:1000 --from=br-config /small/Config.in $PROJECT/buildroot/
@@ -322,7 +322,8 @@ COPY --chown=1000:1000 --from=kernel /headers/unistd-eabi.h \
     $OUT/kernel/arch/arm/include/generated/uapi/asm/
 ARG JOBS=
 RUN --network=none sh /usr/local/lib/branch.sh small y2-connectivity y2-font-noto-cjk \
-    y2-font-noto-emoji y2-font-noto-symbols y2-font-noto-symbols2 y2-gpu-check y2-mtp y2-update
+    y2-font-noto-emoji y2-font-noto-symbols y2-font-noto-symbols2 y2-gpu-check y2-mtp y2-tailscale \
+    y2-update
 
 FROM branch AS platform
 COPY --chown=1000:1000 --parents --from=proj buildroot/package/y2-platform platform $PROJECT/

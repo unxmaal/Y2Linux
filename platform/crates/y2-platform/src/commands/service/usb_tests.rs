@@ -947,6 +947,65 @@ fn a_computer_that_keeps_breaking_the_connection_is_stopped_until_it_is_unplugge
     }
 }
 
+/// A lend under way when the responder fails for the last time the budget allows.
+fn lend_when_the_budget_ends(lent: bool) -> Usb {
+    let mut usb = Usb::new();
+    lending_card(&usb);
+    usb.fixture.put(PRESENCE, "1");
+    usb.ready();
+    assert_eq!(disk(&usb.tick()), ("Lending", None));
+    if lent {
+        usb.fixture.put("/proc/self/mountinfo", MOUNT);
+        assert_eq!(disk(&usb.tick()), ("Lent", None));
+    }
+    usb.service.failures = 4;
+    usb.responder_exits();
+    assert_eq!(usb.tick()["reason"], "responder_restart_budget");
+    assert!(usb.service.terminal);
+    assert!(usb.fixture.exists("/run/y2/sd-lent.json"));
+    usb
+}
+
+fn mount_refusal(usb: &Usb) -> Option<String> {
+    let answer = crate::commands::storage::media::operation(&usb.fixture.root, "mount");
+    answer.unwrap().reason.map(|reason| reason.to_string())
+}
+
+#[test]
+fn a_lend_under_way_when_the_budget_ends_gives_the_card_back() {
+    for lent in [false, true] {
+        let mut usb = lend_when_the_budget_ends(lent);
+        let record = usb.tick();
+        assert_eq!(record["reason"], "responder_restart_budget", "{lent}");
+        assert_eq!(disk(&record), ("Kept", Some("lend_failed")), "{lent}");
+        assert_eq!(record["block_export"], false, "{lent}");
+        assert!(!usb.fixture.exists("/run/y2/sd-lent.json"), "{lent}");
+        assert_ne!(mount_refusal(&usb).as_deref(), Some("sd_on_computer"));
+        // Admitted again only when it had been unmounted.
+        let asked = usb.fixture.exists("/run/y2/media-lifecycle.json");
+        assert_eq!(asked, lent);
+    }
+}
+
+#[test]
+fn a_lent_card_is_never_taken_from_a_computer_that_still_has_it() {
+    let mut usb = lend_when_the_budget_ends(true);
+    // The gadget could not be unbound: the computer still reads and writes the card.
+    usb.fixture.put(&format!("{GADGET}/UDC"), "musb-hdrc.0");
+    for _ in 0..3 {
+        let record = usb.tick();
+        assert_eq!(record["reason"], "responder_restart_budget");
+        assert_eq!(disk(&record), ("Lent", None));
+        assert_eq!(usb.gadget(LUN_FILE), "/dev/mmcblk1p1");
+        assert_eq!(mount_refusal(&usb).as_deref(), Some("sd_on_computer"));
+        assert!(!usb.fixture.exists("/run/y2/media-lifecycle.json"));
+    }
+    // The computer ejects it: now it is the player's.
+    usb.fixture.put(&format!("{GADGET}/{LUN_FILE}"), "");
+    assert_eq!(disk(&usb.tick()), ("Kept", Some("lend_failed")));
+    assert!(!usb.fixture.exists("/run/y2/sd-lent.json"));
+}
+
 #[test]
 fn a_responder_that_fails_without_a_cable_is_stopped() {
     let mut usb = Usb::new();
