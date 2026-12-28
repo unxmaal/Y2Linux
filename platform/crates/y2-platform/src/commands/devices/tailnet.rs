@@ -23,6 +23,8 @@ use std::{
 };
 use y2p_core::Root;
 
+pub mod switch;
+
 /// Where the two programs are, for all of this file.
 macro_rules! program {
     ($name:literal) => {

@@ -283,6 +283,44 @@
   ],
   "wifi-power-policy": [],
   "ssh-daemon": [],
+  "tailnet": [
+   {
+    "name": "action",
+    "positional": true,
+    "type": "str",
+    "choices": [
+     "status",
+     "on",
+     "off",
+     "login",
+     "logout"
+    ],
+    "default": null,
+    "required": true,
+    "nargs": null,
+    "help": null
+   },
+   {
+    "name": "--minutes",
+    "positional": false,
+    "type": "int",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "nargs": null,
+    "help": "on: switch off again after this time, or at a restart"
+   },
+   {
+    "name": "--server",
+    "positional": false,
+    "type": "str",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "nargs": null,
+    "help": "login: address of the owner's own control server"
+   }
+  ],
   "tailnet-daemon": [],
   "transfer": [
    {
@@ -7314,6 +7352,445 @@
     "sockets": "NETLINK_ROUTE RTMGRP_LINK|RTMGRP_IPV4_IFADDR passive (ssh.py:47-84)",
     "spawned_platform_subcommands": []
    }
+  },
+  {
+   "group": "C",
+   "command": "tailnet",
+   "action": "status",
+   "handler": "devices::tailnet::switch::status (platform/crates/y2-platform/src/commands/devices/tailnet/switch.rs)",
+   "arguments": [
+    {
+     "name": "action",
+     "type/choices": [
+      "status",
+      "on",
+      "off",
+      "login",
+      "logout"
+     ],
+     "default": null,
+     "notes": "positional"
+    }
+   ],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "always"
+    },
+    {
+     "code": 1,
+     "when": "none"
+    },
+    {
+     "code": 2,
+     "when": "argument error; usage on stderr, no stdout"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": false,
+    "schema_id": "org.y2linux.tailnet/v1",
+    "top_level_keys": [
+     "schema",
+     "state",
+     "ends_in",
+     "name",
+     "address",
+     "login_url",
+     "ssh"
+    ],
+    "important_fields": {},
+    "failure_shapes": [
+     {
+      "schema": "org.y2linux.error/v1",
+      "state": "Failed",
+      "reason": "none",
+      "type": "ValueError"
+     }
+    ]
+   },
+   "reads": [
+    "/data/network/tailnet",
+    "/run/y2/tailnet.json",
+    "/sys/class/net/wlan0/operstate",
+    "/root/.ssh/authorized_keys"
+   ],
+   "writes": [],
+   "locks": [],
+   "timeouts": [],
+   "subprocesses": [
+    {
+     "argv": [
+      "/usr/sbin/tailscale",
+      "--socket=/run/y2-tailnet/api",
+      "status",
+      "--json",
+      "--peers=false"
+     ],
+     "timeout_s": 5
+    }
+   ],
+   "trail_lines": [
+    "none"
+   ],
+   "signals": [],
+   "f_numbers": [],
+   "env": [],
+   "notes": [
+    "state: Unavailable (no tailscaled on the image), Off, WaitingForWifi, Starting, NeedsLogin, NeedsApproval, Online, Unknown (an answer it cannot read). Name, address and login_url are only printed: no file, log or report holds them."
+   ]
+  },
+  {
+   "group": "C",
+   "command": "tailnet",
+   "action": "on",
+   "handler": "devices::tailnet::switch::on (platform/crates/y2-platform/src/commands/devices/tailnet/switch.rs)",
+   "arguments": [
+    {
+     "name": "action",
+     "type/choices": [
+      "status",
+      "on",
+      "off",
+      "login",
+      "logout"
+     ],
+     "default": null,
+     "notes": "positional"
+    }
+   ],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "the switch is saved and the service started"
+    },
+    {
+     "code": 1,
+     "when": "tailnet_not_installed, minutes_out_of_range (1 to 10080), tailnet_not_started"
+    },
+    {
+     "code": 2,
+     "when": "argument error; usage on stderr, no stdout"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": false,
+    "schema_id": "org.y2linux.tailnet/v1",
+    "top_level_keys": [
+     "schema",
+     "state",
+     "ends_in",
+     "name",
+     "address",
+     "login_url",
+     "ssh"
+    ],
+    "important_fields": {},
+    "failure_shapes": [
+     {
+      "schema": "org.y2linux.error/v1",
+      "state": "Failed",
+      "reason": "tailnet_not_installed, minutes_out_of_range (1 to 10080), tailnet_not_started",
+      "type": "ValueError"
+     }
+    ]
+   },
+   "reads": [
+    "/data/network/tailnet",
+    "/run/y2/tailnet.json",
+    "/sys/class/net/wlan0/operstate",
+    "/root/.ssh/authorized_keys"
+   ],
+   "writes": [
+    "/data/network/tailnet (durable; without --minutes)",
+    "/run/y2/tailnet.json {\"until\": CLOCK_BOOTTIME seconds} (with --minutes: a restart ends it)"
+   ],
+   "locks": [],
+   "timeouts": [],
+   "subprocesses": [
+    {
+     "argv": [
+      "/etc/init.d/S51y2-tailnet",
+      "start"
+     ],
+     "timeout_s": 5
+    },
+    {
+     "argv": [
+      "/usr/sbin/tailscale",
+      "--socket=/run/y2-tailnet/api",
+      "status",
+      "--json",
+      "--peers=false"
+     ],
+     "timeout_s": 5
+    }
+   ],
+   "trail_lines": [
+    "none"
+   ],
+   "signals": [
+    "SIGCHLD to a running tailnet-daemon: look again"
+   ],
+   "f_numbers": [],
+   "env": [],
+   "notes": []
+  },
+  {
+   "group": "C",
+   "command": "tailnet",
+   "action": "off",
+   "handler": "devices::tailnet::switch::off (platform/crates/y2-platform/src/commands/devices/tailnet/switch.rs)",
+   "arguments": [
+    {
+     "name": "action",
+     "type/choices": [
+      "status",
+      "on",
+      "off",
+      "login",
+      "logout"
+     ],
+     "default": null,
+     "notes": "positional"
+    }
+   ],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "the programs have ended"
+    },
+    {
+     "code": 1,
+     "when": "tailnet_still_running after 10 s"
+    },
+    {
+     "code": 2,
+     "when": "argument error; usage on stderr, no stdout"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": false,
+    "schema_id": "org.y2linux.tailnet/v1",
+    "top_level_keys": [
+     "schema",
+     "state",
+     "ends_in",
+     "name",
+     "address",
+     "login_url",
+     "ssh"
+    ],
+    "important_fields": {},
+    "failure_shapes": [
+     {
+      "schema": "org.y2linux.error/v1",
+      "state": "Failed",
+      "reason": "tailnet_still_running after 10 s",
+      "type": "ValueError"
+     }
+    ]
+   },
+   "reads": [],
+   "writes": [
+    "removes /data/network/tailnet and /run/y2/tailnet.json"
+   ],
+   "locks": [
+    "/run/y2/tailnet.lock (tried: whether the daemon runs)"
+   ],
+   "timeouts": [],
+   "subprocesses": [],
+   "trail_lines": [
+    "none"
+   ],
+   "signals": [
+    "SIGTERM to tailnet-daemon"
+   ],
+   "f_numbers": [],
+   "env": [],
+   "notes": []
+  },
+  {
+   "group": "C",
+   "command": "tailnet",
+   "action": "login",
+   "handler": "devices::tailnet::switch::login (platform/crates/y2-platform/src/commands/devices/tailnet/switch.rs)",
+   "arguments": [
+    {
+     "name": "action",
+     "type/choices": [
+      "status",
+      "on",
+      "off",
+      "login",
+      "logout"
+     ],
+     "default": null,
+     "notes": "positional"
+    }
+   ],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "logged in, or login_url is there for the owner"
+    },
+    {
+     "code": 1,
+     "when": "server_not_an_address, tailnet_not_running, no_login_address"
+    },
+    {
+     "code": 2,
+     "when": "argument error; usage on stderr, no stdout"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": false,
+    "schema_id": "org.y2linux.tailnet/v1",
+    "top_level_keys": [
+     "schema",
+     "state",
+     "ends_in",
+     "name",
+     "address",
+     "login_url",
+     "ssh"
+    ],
+    "important_fields": {},
+    "failure_shapes": [
+     {
+      "schema": "org.y2linux.error/v1",
+      "state": "Failed",
+      "reason": "server_not_an_address, tailnet_not_running, no_login_address",
+      "type": "ValueError"
+     }
+    ]
+   },
+   "reads": [],
+   "writes": [],
+   "locks": [],
+   "timeouts": [],
+   "subprocesses": [
+    {
+     "argv": [
+      "/usr/sbin/tailscale",
+      "--socket=/run/y2-tailnet/api",
+      "status",
+      "--json",
+      "--peers=false"
+     ],
+     "timeout_s": 5
+    },
+    {
+     "argv": [
+      "/usr/sbin/tailscale",
+      "--socket=/run/y2-tailnet/api",
+      "up",
+      "--reset",
+      "--accept-dns=false",
+      "--hostname=y2",
+      "--timeout=8s",
+      "[--login-server=URL]"
+     ],
+     "timeout_s": 12
+    }
+   ],
+   "trail_lines": [
+    "none"
+   ],
+   "signals": [],
+   "f_numbers": [],
+   "env": [],
+   "notes": []
+  },
+  {
+   "group": "C",
+   "command": "tailnet",
+   "action": "logout",
+   "handler": "devices::tailnet::switch::logout (platform/crates/y2-platform/src/commands/devices/tailnet/switch.rs)",
+   "arguments": [
+    {
+     "name": "action",
+     "type/choices": [
+      "status",
+      "on",
+      "off",
+      "login",
+      "logout"
+     ],
+     "default": null,
+     "notes": "positional"
+    }
+   ],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "off, and the login removed"
+    },
+    {
+     "code": 1,
+     "when": "tailnet_still_running, or the errno text"
+    },
+    {
+     "code": 2,
+     "when": "argument error; usage on stderr, no stdout"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": false,
+    "schema_id": null,
+    "top_level_keys": [
+     "state",
+     "network_told"
+    ],
+    "important_fields": {},
+    "failure_shapes": [
+     {
+      "schema": "org.y2linux.error/v1",
+      "state": "Failed",
+      "reason": "tailnet_still_running, or the errno text",
+      "type": "ValueError"
+     }
+    ]
+   },
+   "reads": [],
+   "writes": [
+    "removes /data/tailnet"
+   ],
+   "locks": [],
+   "timeouts": [],
+   "subprocesses": [
+    {
+     "argv": [
+      "/usr/sbin/tailscale",
+      "--socket=/run/y2-tailnet/api",
+      "status",
+      "--json",
+      "--peers=false"
+     ],
+     "timeout_s": 5
+    },
+    {
+     "argv": [
+      "/usr/sbin/tailscale",
+      "--socket=/run/y2-tailnet/api",
+      "logout"
+     ],
+     "timeout_s": 10
+    }
+   ],
+   "trail_lines": [
+    "none"
+   ],
+   "signals": [
+    "SIGTERM to tailnet-daemon"
+   ],
+   "f_numbers": [],
+   "env": [],
+   "notes": []
   },
   {
    "group": "C",

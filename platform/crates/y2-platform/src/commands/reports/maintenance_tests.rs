@@ -399,6 +399,26 @@ fn a_full_reset_names_the_launcher_when_it_is_installed() {
 }
 
 #[test]
+fn a_network_reset_stops_the_tailnet_and_takes_its_login() {
+    let fixture = fixture(&session());
+    let root = &fixture.root;
+    fixture.put("/etc/init.d/S51y2-tailnet", "#!/bin/sh\n");
+    fixture.put("/data/tailnet/tailscaled.state", "login");
+    for scope in ["network", "full-user"] {
+        let plan = plan(root, Some(scope)).unwrap();
+        let stopped = plan["stop_services"].to_string();
+        assert!(stopped.contains("S51y2-tailnet"), "{scope}");
+        let targets = plan["targets"].to_string();
+        assert!(targets.contains("\"tailnet\""), "{scope}");
+    }
+    let settings = plan(root, Some("settings")).unwrap();
+    assert!(!settings["stop_services"].to_string().contains("tailnet"));
+    fixture.put("/proc/999/cmdline", "/usr/sbin/tailscaled\0");
+    let busy = plan(root, Some("network")).unwrap();
+    assert_eq!(busy["pids"], json!([999]));
+}
+
+#[test]
 fn other_resets_do_not() {
     let fixture = fixture(&session());
     let root = &fixture.root;
