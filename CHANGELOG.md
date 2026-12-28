@@ -10,6 +10,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 - The power service is started again however often it fails, in the end once a minute. Before, five quick failures left the player without sleep and without its shutdown at a low battery until the next start. (#120)
 - The image carries the Tailscale program. Nothing starts it by itself. (#126)
+- An image build stops at once when an archive it needs is missing or damaged, and names it. Before, it stopped after more than an hour. (#132)
 
 ## Image T, 28 December 2026
 
