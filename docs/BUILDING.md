@@ -135,7 +135,7 @@ python3 tools/image/fetch.py
 
 The first build in a new place also makes the kernel and the third-party packages, which later ones take
 from BuildKit's cache: the packages alone take about 75 minutes on the reference machine described below.
-The folders given with `--work` and `--name` are part of what the cache goes by, so keep them the same.
+The folders inside the build are the same for every build, whatever `--out` is: the cache goes by them.
 
 The build makes four docker calls: the quality limits, before
 anything is compiled; the kernel; the short checks and the FFmpeg the tests use; then everything
