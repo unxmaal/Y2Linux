@@ -3711,7 +3711,7 @@
       "Reborn reborn-platform/src/power.rs (request + ack; reads /run/y2/shutdown.json)"
      ]
     },
-    "supervisor": "S04y2-power -> start-stop-daemon -b -m -p /run/y2/power-supervisor.pid -x /usr/libexec/y2/power-supervise -> exec platform-supervise power power-daemon: runs \"/usr/sbin/y2-platform power-daemon >/run/y2/power-last.log 2>&1 &\", writes pid, waits; exit 0 -> supervisor exits 0 (no restart); non-zero -> attempt++ (reset to 0 first if the run lasted >= 60 s by /proc/uptime), write power-supervisor.json, sleep 2*attempt, max 5 attempts then {\"state\":\"Failed\",\"reason\":\"restart_budget_exhausted\",\"exits\":5} exit 1; TERM/INT -> kill -TERM child, exit 0",
+    "supervisor": "S04y2-power -> start-stop-daemon -b -m -p /run/y2/power-supervisor.pid -x /usr/libexec/y2/power-supervise -> exec platform-supervise power power-daemon: runs \"/usr/sbin/y2-platform power-daemon >/run/y2/power-last.log 2>&1 &\", writes pid, waits; exit 0 -> supervisor exits 0 (no restart); non-zero -> attempt++ (reset to 0 first if the run lasted >= 60 s by /proc/uptime), write power-supervisor.json, sleep 2*attempt, no limit (attempt stays at 30: once a minute); TERM/INT -> kill -TERM child, exit 0",
     "spawned_platform_subcommands": [
      {
       "argv": "y2-platform boot-stage shutdown_pending",
@@ -6925,7 +6925,7 @@
     {
      "path": "/run/y2/power-supervisor.json",
      "how": "printf after each non-zero exit / on budget exhaustion",
-     "shape": "{\"exits\":N,\"last_status\":S} | {\"state\":\"Failed\",\"reason\":\"restart_budget_exhausted\",\"exits\":5}"
+     "shape": "{\"exits\":N,\"last_status\":S}"
     },
     {
      "path": "/run/y2/power-supervisor.pid",
