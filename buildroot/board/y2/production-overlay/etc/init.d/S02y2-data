@@ -31,6 +31,12 @@ for dir in settings apps y2player logs cache ssh/authorized_keys.d ssh/host-keys
     mkdir -p "/data/$dir"
 done
 chmod 700 /data/updates /data/ssh /data/ssh/authorized_keys.d /data/ssh/host-keys
+# The pairing of the program that syncs music; a folder that is there stays as it is.
+if [ -x /usr/bin/ponticello-pull ] && [ ! -e /data/ponticello ] && [ ! -L /data/ponticello ]; then
+    { mkdir -p /data/ponticello.new && chmod 700 /data/ponticello.new &&
+        chown 991:991 /data/ponticello.new && mv /data/ponticello.new /data/ponticello; } 2>/dev/null ||
+        note 'no folder for the music sync'
+fi
 # Application payload area intentionally permits execution; root updates run in rescue.
 
 # Connectivity additions preserve the existing schema and all saved user data.

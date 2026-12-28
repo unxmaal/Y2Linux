@@ -563,6 +563,35 @@ class Shell:
         self.assertEqual([line for line in self.lines() if line.startswith('mount ')],
                          ['mount -o remount,resgid=991 /data'])
 
+    def test_the_sync_program_finds_its_folder(self):
+        folder = self.root / 'data/ponticello'
+        self.assertEqual(self.run_script('S02'), 0)
+        self.assertFalse(folder.exists(), 'made without the program')
+        self.tool('usr/bin/ponticello-pull', '')
+        self.tool('stand/chown', self.note('chown') + 'exit 1\n')
+        self.assertEqual(self.run_script('S02'), 0)
+        self.assertFalse(folder.exists(), 'a folder of root stays for ever')
+        self.assertEqual(len(self.lines('dev/kmsg')), 1)
+        self.tool('stand/chown', self.note('chown'))
+        self.assertEqual(self.run_script('S02'), 0)
+        self.assertEqual(folder.stat().st_mode & 0o7777, 0o700)
+        self.assertEqual(sorted(p.name for p in folder.parent.glob('ponticello*')), ['ponticello'])
+        self.assertEqual(self.lines()[self.place('chown 991:991 /data/ponticello')],
+                         'chown 991:991 /data/ponticello.new')
+
+    def test_a_sync_folder_that_is_there_stays_as_it_is(self):
+        self.tool('usr/bin/ponticello-pull', '')
+        folder = self.root / 'data/ponticello'
+        folder.mkdir(mode=0o750)
+        (folder / 'pairing.json').write_text('{}')
+        before = folder.stat()
+        self.assertEqual(self.run_script('S02'), 0)
+        after = folder.stat()
+        self.assertEqual((after.st_ino, after.st_mode, after.st_mtime_ns),
+                         (before.st_ino, before.st_mode, before.st_mtime_ns))
+        self.assertEqual((folder / 'pairing.json').read_text(), '{}')
+        self.assertEqual([line for line in self.lines() if 'ponticello' in line], [])
+
     def test_none_of_these_stops_the_script_when_it_fails(self):
         root = self.root
         real = shutil.which('chmod')
