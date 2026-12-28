@@ -34,7 +34,7 @@ mk=$BRSRC/package/pkg-utils.mk
 cp -p $mk /tmp/pkg-utils.mk
 # The first layer has nothing below it.
 [ "$n" = 0 ] || sh /usr/local/lib/rsync_guard.sh layer $mk
-[ -z "$packages" ] || run third-$n-packages -j2 $packages
+[ -z "$packages" ] || run third-$n-packages -j4 BR2_JLEVEL=4 $packages
 cp -p /tmp/pkg-utils.mk $mk
 rm /tmp/pkg-utils.mk
 : > $L/third-$n.built
