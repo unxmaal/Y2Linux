@@ -282,13 +282,10 @@ def check(work, out, inside, ours, where, last):
 
 
 def archives(out, downloads):
-    done = set()
-    for folder in sorted((p for p in out.iterdir() if p.name.isdigit()), key=lambda p: int(p.name)):
+    """A layer sees no other's: a package and its host twin in two layers both have theirs."""
+    for folder in (p for p in out.iterdir() if p.name.isdigit()):
         (folder / 'dl').mkdir()
         for name in (folder / 'archives').read_text().split():
-            if name in done:
-                continue
-            done.add(name)
             if not (downloads / name).is_dir():
                 raise SystemExit(f'layers.py: no archive of {name} in the download folder')
             copy(downloads / name, folder / 'dl' / name)

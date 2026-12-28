@@ -189,7 +189,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(files['0/project/buildroot/Config.in'], '')
         self.assertIn('choice', files['1/project/buildroot/Config.in'])
 
-    def test_each_archive_is_given_once_and_a_missing_one_is_named(self):
+    def test_each_layer_is_given_all_its_archives_and_a_missing_one_is_named(self):
         out, downloads = self.top / 'o', self.top / 'dl'
         for number, names in enumerate(('a\n', 'a\nb\n')):
             (out / str(number)).mkdir(parents=True)
@@ -204,7 +204,7 @@ class Plan(unittest.TestCase):
         (downloads / 'b/b.tar').write_text('b')
         layers.archives(out, downloads)
         self.assertEqual(sorted(str(p.relative_to(out)) for p in out.rglob('*.tar')),
-                         ['0/dl/a/a.tar', '1/dl/b/b.tar'])
+                         ['0/dl/a/a.tar', '1/dl/a/a.tar', '1/dl/b/b.tar'])
 
 
 class LayerStep(unittest.TestCase):
