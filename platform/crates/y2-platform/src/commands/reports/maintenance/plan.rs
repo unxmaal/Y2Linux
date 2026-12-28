@@ -183,6 +183,8 @@ fn paths(root: &Root, scope: &str) -> Result<Vec<String>, Failure> {
             v.extend(child_paths(root, "bluetooth/bluez")?);
             v.extend(child_paths(root, "bluetooth/bluealsa")?);
             v.extend(has_tailnet(root, scope).then(|| "tailnet".to_owned()));
+            // "apps" has those of earlier images and the player's own.
+            v.extend(has_launcher(root, scope).then(|| "mogrix".to_owned()));
             v
         }
     })
