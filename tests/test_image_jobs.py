@@ -116,11 +116,12 @@ class Stages(unittest.TestCase):
         self.assertIn('jobs.sh root', text_of('rootfs'))
         self.assertIn('br() { nice make ', text_of('rootfs'))
 
-    def test_the_checks_are_niced_too(self):
+    def test_the_checks_compile_niced_and_test_at_the_builds_own_priority(self):
+        # A niced test gets no processor beside a busy step, and fails on the time it took.
         for name in ('platform-test', 'reborn-test'):
             text = text_of(name)
-            self.assertIn('\nset -eu\nrenice -n 10 -p $$ >/dev/null\n', text, name)
-            self.assertLess(text.index('renice'), text.index('cargo fmt'), name)
+            self.assertNotIn('renice', text, name)
+            self.assertIn('nice -n 10 cargo clippy ', text, name)
 
     def test_the_lower_number_reaches_every_stage_that_shares(self):
         for name in ('kernel-base', 'kernel', 'small', 'platform', 'reborn-build', 'rootfs', 'ffmpeg-host', *CHECKS):
