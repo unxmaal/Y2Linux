@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from unittest import mock
 from tests.test_image_contexts import commit, git
 from tools.image import build, contexts
 
+PROJECT = Path(__file__).resolve().parents[1]
 LOCK = {'source_date_epoch': 7, 'build_user': 'u', 'build_host': 'h', 'base_archives': [
     {'name': 'linux-6.1.tar.xz', 'sha256': 'ab' * 32, 'destination': 'sources'}]}
 
@@ -116,6 +118,33 @@ class Main(unittest.TestCase):
     def test_quality_comes_first_and_alone_and_the_long_checks_beside_the_build(self):
         self.run_main()
         self.assertEqual([line[line.index('--target') + 1] for line in self.lines], TARGETS)
+
+    def test_each_image_can_have_an_update_sequence_of_its_own(self):
+        def number(*more):
+            self.lines.clear()
+            self.run_main(*more)
+            line = self.lines[-1]
+            return next(value for value in line if value.startswith('IMAGE_NUMBER='))
+        self.assertEqual(number(), 'IMAGE_NUMBER=0')
+        self.assertEqual(number('--image-number', '7'), 'IMAGE_NUMBER=7')
+        for wrong in ('100', '-1', 'x', '1.5'):
+            with self.subTest(wrong), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.run_main('--image-number', wrong)
+
+    def test_the_image_number_raises_the_sequence_the_player_compares(self):
+        project = self.root / 'versions'
+        for path, content in {'.cache/sources/linux-6.18/Makefile': 'VERSION = 6\nPATCHLEVEL = 18\nSUBLEVEL = 1\n',
+                              'kernel/config/production.config': 'CONFIG_LOCALVERSION="-y2"\n',
+                              'tools/production/release.json': '{"update_sequence": 23100}',
+                              'Cargo.toml': '[workspace.package]\nversion = "1.0"\n'}.items():
+            (project / path).parent.mkdir(parents=True, exist_ok=True)
+            (project / path).write_text(content)
+        shutil.copy(PROJECT / 'tools/production/application.py', project / 'tools/production')
+        for number in (0, 7):
+            subprocess.run([sys.executable, PROJECT / 'tools/image/helpers/versions.py', project, project,
+                            project / 'v.json', '1' * 40, '2' * 40, str(number)], check=True)
+            self.assertEqual(json.loads((project / 'v.json').read_text())['update_sequence'], 23100 + number)
 
     def test_fresh_tests_get_a_value_not_used_before(self):
         def values():

@@ -1,8 +1,9 @@
-"""versions.json as tools/production/build.py main() writes it, without git."""
+"""versions.json as tools/production/build.py main() writes it, without git, its update_sequence
+raised by build.py's --image-number."""
 import json, re, sys
 from pathlib import Path
 project, reborn, out = map(Path, sys.argv[1:4])
-commit, reborn_commit = sys.argv[4:6]
+commit, reborn_commit, number = sys.argv[4:7]
 sys.path.insert(0, str(project))
 from tools.production.application import source_version
 makefile = (project/'.cache/sources/linux-6.18/Makefile').read_text()
@@ -14,4 +15,5 @@ v = {**json.loads((project/'tools/production/release.json').read_text()), 'layou
      'kernel_version': base + local, 'data_schema_version': 1,
      'reborn_version': source_version((reborn/'Cargo.toml').read_text()),
      'build_git_commit': commit, 'reborn_source_commit': reborn_commit}
+v['update_sequence'] += int(number)
 out.write_text(json.dumps(v, indent=2) + '\n')
