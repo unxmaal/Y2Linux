@@ -14,6 +14,11 @@ fn has_launcher(root: &Root, scope: &str) -> bool {
     scope == "full-user" && root.path("/etc/init.d/S89mogrix-appd").exists()
 }
 
+/// Its login is a setting of the network with a folder of its own.
+fn has_tailnet(root: &Root, scope: &str) -> bool {
+    matches!(scope, "network" | "full-user") && root.path("/etc/init.d/S51y2-tailnet").exists()
+}
+
 fn services(root: &Root, scope: &str) -> Vec<String> {
     let mut value = vec!["S90reborn", "S42y2-readiness"];
     if matches!(scope, "network" | "bluetooth-bonds" | "full-user") {
@@ -21,6 +26,9 @@ fn services(root: &Root, scope: &str) -> Vec<String> {
     }
     if has_launcher(root, scope) {
         value.push("S89mogrix-appd");
+    }
+    if has_tailnet(root, scope) {
+        value.push("S51y2-tailnet");
     }
     value.into_iter().map(str::to_owned).collect()
 }
@@ -54,6 +62,9 @@ pub(super) fn busy(root: &Root, scope: &str) -> Result<Vec<u64>, Failure> {
     }
     if has_launcher(root, scope) {
         needles.push("mogrix-appd");
+    }
+    if has_tailnet(root, scope) {
+        needles.extend(["tailnet-daemon", "tailscaled"]);
     }
     let proc = root.path("/proc");
     // pathlib's glob('[0-9]*/cmdline') in scandir order.
@@ -137,7 +148,11 @@ fn paths(root: &Root, scope: &str) -> Result<Vec<String>, Failure> {
             v.extend(copies.into_iter().filter(|p| p.starts_with(SESSION_COPY)));
             v
         }
-        "network" => own(&["network"]),
+        "network" => {
+            let mut v = own(&["network"]);
+            v.extend(has_tailnet(root, scope).then(|| "tailnet".to_owned()));
+            v
+        }
         "bluetooth-bonds" => {
             let mut v = own(&["bluetooth/preferred-audio"]);
             v.extend(child_paths(root, "bluetooth/bluez")?);
@@ -167,6 +182,9 @@ fn paths(root: &Root, scope: &str) -> Result<Vec<String>, Failure> {
             ]);
             v.extend(child_paths(root, "bluetooth/bluez")?);
             v.extend(child_paths(root, "bluetooth/bluealsa")?);
+            v.extend(has_tailnet(root, scope).then(|| "tailnet".to_owned()));
+            // "apps" has those of earlier images and the player's own.
+            v.extend(has_launcher(root, scope).then(|| "mogrix".to_owned()));
             v
         }
     })

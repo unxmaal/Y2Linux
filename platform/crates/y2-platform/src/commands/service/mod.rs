@@ -3,7 +3,7 @@
 pub(crate) mod daemon;
 mod download;
 mod image;
-mod player;
+pub(crate) mod player;
 mod process;
 pub mod radiofw;
 mod requests;

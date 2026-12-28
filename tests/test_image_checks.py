@@ -415,6 +415,14 @@ class Root(unittest.TestCase):
         root = {name: (project / source).read_text() for name, source in zip(UPDATES, sources)}
         self.assertEqual(check_root.failures(self.root(root), 'public', NAMES), [])
 
+    def test_the_forks_own_key_may_only_go_forward(self):
+        keys = json.loads((IMAGE.parents[1] / 'tools/update/trust.json').read_text())['keys']
+        ours = [key for key in keys if key['id'].startswith(check_root.FORK_KEY)]
+        # Upstream's newest release when this fork began is 22900.
+        self.assertEqual([(key['purpose'], key['status'], key['allow_downgrade'], key['minimum_sequence'] > 22900)
+                          for key in ours], [('release', 'active', False, True)])
+        self.assertEqual(len({key['public_key_hex'] for key in keys}), len(keys))
+
     def test_the_contents_are_a_list(self):
         root = self.root({'etc/hostname': 'y2\n', 'bin/sh': 'x' * 70})
         said = check_root.contents(root, 'public', NAMES)
