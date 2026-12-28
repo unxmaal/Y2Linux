@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
@@ -218,11 +219,30 @@ int y2_stat(const char *path, struct stat64 *st)
     if (fd < 0) return -1;
     int result = fstat64(fd, st); close(fd); return result;
 }
+/* A copy that runs holds a lock on its hidden file. One without a lock was left by a responder
+ * that died: nobody sees it, and it keeps its space and its folder from being deleted. */
+static void drop_leftovers(DIR *dir)
+{
+    int folder = dirfd(dir);
+    for (struct dirent *e; (e = readdir(dir));) {
+        long pid; unsigned long long number; int end = 0;
+        if (sscanf(e->d_name, ".y2-mtp-%ld-%llu.part%n", &pid, &number, &end) != 2 || !end || e->d_name[end]) continue;
+        int fd = openat(folder, e->d_name, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+        if (fd < 0) continue;
+        struct stat64 st;
+        if (!fstat64(fd, &st) && S_ISREG(st.st_mode) && !flock(fd, LOCK_EX|LOCK_NB)) unlinkat(folder, e->d_name, 0);
+        close(fd);
+    }
+    rewinddir(dir);
+}
 DIR *y2_opendir(const char *path)
 {
     int fd = y2_open(path, O_RDONLY|O_DIRECTORY, 0);
     if (fd < 0) return NULL;
-    DIR *dir = fdopendir(fd); if (!dir) close(fd); return dir;
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return NULL; }
+    drop_leftovers(dir);
+    return dir;
 }
 int y2_remove(const char *path)
 {
@@ -302,6 +322,7 @@ struct y2_upload *y2_upload_begin(const char *path, uint64_t size)
     snprintf(u->temporary, sizeof u->temporary, ".y2-mtp-%ld-%llu.part", (long)getpid(), (unsigned long long)++serial);
     u->fd = openat(u->parent, u->temporary, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600);
     if (u->fd < 0 || own(u->fd)) goto fail;
+    if (flock(u->fd, LOCK_EX|LOCK_NB) && errno == EWOULDBLOCK) goto fail;
     event(1, 0, 0);
     return u;
 fail:

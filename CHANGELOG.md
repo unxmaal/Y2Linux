@@ -8,6 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- A copy over USB that was cut off when its program died no longer leaves a hidden file behind that keeps its space and its folder from being deleted. (#118)
 - With the music sync program in the image, a start makes the folder for its pairing. One that is there stays as it is. (#115)
 
 ## Image R, 27 December 2026
