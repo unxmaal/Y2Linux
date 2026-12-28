@@ -1,15 +1,18 @@
 //! The devices commands: `ssh-daemon` (owner SSH over USB), `usb-mode` (the gadget mode), `usb-sd-disk`
 //! (the SD card as a USB drive), `transfer`
 //! (verified uploads), `codec-settings` (Bluetooth codec quality) and the clock commands `time-set`,
-//! `time-bootstrap`, `rtc-alarm`. `route` sees the parser's canonical form (cli.rs); it takes exactly
-//! the forms below and nothing else (`None`: no implementation).
+//! `time-bootstrap`, `rtc-alarm`; `tailnet` and `tailnet-daemon` (Tailscale, off unless asked for).
+//! `route` sees the parser's canonical form (cli.rs); it takes exactly the forms below and nothing
+//! else (`None`: no implementation).
 // SPDX-License-Identifier: GPL-2.0-only
 use super::Command;
 use y2p_core::root::parse_int;
 
+mod alone;
 mod codec_settings;
 pub(crate) mod ssh;
 pub(crate) mod storage;
+mod tailnet;
 mod timekeeping;
 mod transfer;
 mod usb;
@@ -18,6 +21,8 @@ mod usb;
 pub fn route(args: &[&str]) -> Option<Command> {
     Some(match args {
         ["ssh-daemon"] => Box::new(ssh::serve),
+        ["tailnet-daemon"] => Box::new(tailnet::serve),
+        ["tailnet", rest @ ..] => tailnet::switch::route(&crate::cli::given("tailnet", rest)?)?,
         ["usb-mode", mode] if ["mtp", "developer"].contains(mode) => {
             let mode = mode.to_string();
             Box::new(move |root| usb::request_mode(root, &mode))
