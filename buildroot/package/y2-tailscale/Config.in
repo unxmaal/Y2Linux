@@ -1,0 +1,8 @@
+config BR2_PACKAGE_Y2_TAILSCALE
+	bool "Tailscale for the owner's own network (off until switched on)"
+	help
+	  tailscaled and its client in one program, without the parts the
+	  player does not use (log upload, Tailscale's own SSH, web pages,
+	  routes for others). y2-platform's `tailnet` commands run it.
+	  17 MB on the player. Built with its own Go, on x86-64.
+	  https://github.com/tailscale/tailscale

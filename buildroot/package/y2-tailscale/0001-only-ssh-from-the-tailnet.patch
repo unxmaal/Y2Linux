@@ -1,0 +1,34 @@
+Of the player only SSH is reachable from the tailnet
+
+Without a TUN device tailscaled leads every incoming connection to the same port on
+127.0.0.1: also to its own proxy, which leads on into the local network, and to the
+pages Wi-Fi Share serves. Y2 only, not for upstream.
+
+diff --git a/wgengine/netstack/netstack.go b/wgengine/netstack/netstack.go
+index de27614..87ecab4 100644
+--- a/wgengine/netstack/netstack.go
++++ b/wgengine/netstack/netstack.go
+@@ -1814,6 +1814,11 @@ func (ns *Impl) acceptTCP(r *tcp.ForwarderRequest) {
+ 		r.Complete(true) // sends a RST
+ 		return
+ 	case isTailscaleIP:
++		// Y2: only SSH; the player's proxy, web pages and the like stay its own.
++		if reqDetails.LocalPort != 22 {
++			r.Complete(true) // sends a RST
++			return
++		}
+ 		dialIP = ipv4Loopback
+ 	}
+ 	dialAddr := netip.AddrPortFrom(dialIP, uint16(reqDetails.LocalPort))
+@@ -2080,6 +2085,11 @@ func (ns *Impl) acceptUDP(r *udp.ForwarderRequest) {
+ 		}
+ 	}
+ 
++	if ns.isLocalIP(dstAddr.Addr()) {
++		ep.Close() // Y2: no UDP service of the player is for the network
++		return
++	}
++
+ 	c := gonet.NewUDPConn(&wq, ep)
+ 	go ns.forwardUDP(c, srcAddr, dstAddr)
+ }
