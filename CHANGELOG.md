@@ -8,6 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- The licence of the Mosaic skin's font is listed with the others. (#117)
 - With the music sync program in the image, a start makes the folder for its pairing. One that is there stays as it is. (#115)
 
 ## Image R, 27 December 2026
