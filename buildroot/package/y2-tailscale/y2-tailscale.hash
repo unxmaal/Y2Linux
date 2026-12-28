@@ -1,0 +1,6 @@
+# Computed from GitHub's archive of the tag v1.106.7
+sha256  2d94275c1370e6cf1e759fb292ba2b9907cf96de53094b9af19b12ae52abc38e  v1.106.7.tar.gz
+# From https://go.dev/dl/?mode=json
+sha256  7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  go1.27.4.linux-amd64.tar.gz
+sha256  a7ca6186a7963a0a60740f6047760eecd7a0234e8c38bd7e1e0bbcb324bda45b  LICENSE
+sha256  19026dcf420c20b4b9ddbaf40f78ba25f8d7e3a50a089248beaf822d5cdc8ebf  MODULE-LICENSES
