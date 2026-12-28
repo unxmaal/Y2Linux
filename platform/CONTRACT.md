@@ -102,7 +102,8 @@ own. The first step that fails ends the start with 125 and one fatal record on s
 SIGKILLed (`kill_tree`, V1 code review B5) and a D-state child is left; result `{ok, reason, output}` with reasons
 `command_unavailable`, `command_timeout`, `command_output_limit`, `command_failed`. Exceptions to the rule (direct
 `subprocess.Popen`): service-daemon's children (`media reconcile|verify`, `update auto-check`, `report work`,
-`firmware scan`), ssh-daemon's dropbear (inherits the environment), the shutdown steps in `power.py`.
+`firmware scan`), ssh-daemon's dropbear and tailnet-daemon's tailscaled and dropbear (inherit the
+environment, tailscaled apart), the shutdown steps in `power.py`.
 
 **Clocks.** CLOCK_MONOTONIC for most deadlines, records (`monotonic_ns`, `monotonic_s`) and write windows;
 CLOCK_BOOTTIME for battery state, the sleep retry gate and "did a sleep happen" (`boottime − monotonic` grew: F49

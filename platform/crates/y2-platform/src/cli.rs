@@ -220,6 +220,7 @@ pub const COMMANDS: &[Command] = &[
     ]),
     command("wifi-power-policy", &[]),
     command("ssh-daemon", &[]),
+    command("tailnet-daemon", &[]),
     command("transfer", &[
         positional("action").choices(&["begin", "commit", "status", "discard"]),
         option("--id"),
