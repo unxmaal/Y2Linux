@@ -98,6 +98,15 @@ class Supervise(unittest.TestCase):
         self.assertEqual(json.loads((self.root / "run/apps-supervisor.json").read_text()),
                          {"state": "Failed", "reason": "restart_budget_exhausted", "exits": 5})
 
+    def test_the_power_service_is_never_given_up(self):
+        # It shuts the player down at a low battery: 40 quick crashes, the last waits a minute each.
+        self.service("y2-platform", "exit 7")
+        process = self.start("power", "power-daemon")
+        sleeps = self.root / "sleeps"
+        self.wait_for(lambda: sleeps.exists() and len(sleeps.read_text().split()) >= 40, process)
+        self.assertEqual(sleeps.read_text().split()[:40],
+                         [str(min(2 * n, 60)) for n in range(1, 41)])
+
     def test_stop_ends_it(self):
         self.service("mogrix-appd")
         process = self.start("apps", "mogrix-appd")

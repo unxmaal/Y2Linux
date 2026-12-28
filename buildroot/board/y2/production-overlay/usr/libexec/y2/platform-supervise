@@ -10,7 +10,8 @@ child=
 stop() { [ -z "$child" ] || kill -TERM "$child" 2>/dev/null || :; exit 0; }
 trap stop TERM INT
 attempt=0
-while [ "$attempt" -lt 5 ]; do
+# The power service shuts down at a low battery: never given up, tried once a minute in the end.
+while [ "$attempt" -lt 5 ] || [ "$name" = power ]; do
     read start rest </proc/uptime; start=${start%%.*}
     "$@" >/run/y2/$name-last.log 2>&1 &
     child=$!
@@ -20,7 +21,7 @@ while [ "$attempt" -lt 5 ]; do
     [ "$result" -ne 0 ] || exit 0
     read end rest </proc/uptime; end=${end%%.*}
     [ $((end-start)) -lt 60 ] || attempt=0
-    attempt=$((attempt+1))
+    [ "$attempt" -ge 30 ] || attempt=$((attempt+1))
     printf '{"exits":%s,"last_status":%s}\n' "$attempt" "$result" >/run/y2/$name-supervisor.json
     sleep $((attempt*2))
 done
