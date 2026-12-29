@@ -43,7 +43,7 @@ pub fn select(fds: &[RawFd], timeout: f64) -> io::Result<Vec<RawFd>> {
 
 // ---- signals ------------------------------------------------------------------------------------
 
-crate::signal_wake::signal_wake!();
+crate::signal_wake::signal_wake!(polled);
 
 // ---- netlink ------------------------------------------------------------------------------------
 

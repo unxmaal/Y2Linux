@@ -40,7 +40,7 @@
   "scope": "settings",
   "state": "Planned",
   "stop_services": [
-   "S90reborn",
+   "S90y2-session",
    "S42y2-readiness"
   ],
   "targets": [
@@ -89,7 +89,7 @@
      "scope": "settings",
      "state": "Planned",
      "stop_services": [
-      "S90reborn",
+      "S90y2-session",
       "S42y2-readiness"
      ],
      "targets": [

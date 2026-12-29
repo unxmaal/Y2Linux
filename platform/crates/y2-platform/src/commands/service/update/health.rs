@@ -70,18 +70,20 @@ pub fn application_healthy(app: &Value) -> bool {
     AppStatus::of(app.clone()).healthy()
 }
 
-/// What `rebornctl status --json` answers when it succeeds (exit 0), else nothing. On the player
-/// straight from Reborn's control socket (the same request, no rebornctl process), with rebornctl's
-/// exit rule. Below a fixture root the command as before (the goldens record it).
+/// What the program in front answers to `status` when it succeeds, else nothing. On the player
+/// straight from its control socket, with rebornctl's
+/// exit rule. Below a fixture root a command stands in for the socket (the goldens record it).
 fn application_status(root: &Root) -> AppStatus {
     if root.is_real() {
-        use crate::commands::observation::{reborn_control, REBORN_CONTROL};
-        return reborn_control(&root.path(REBORN_CONTROL), "status", 2.0)
+        return y2p_core::front::control(root)
+            .and_then(|socket| {
+                crate::commands::observation::front_control(&root.path(&socket), "status", 2.0)
+            })
             .map(AppStatus::of)
             .filter(AppStatus::succeeded)
             .unwrap_or_default();
     }
-    let answer = command::run(root, &["/usr/bin/rebornctl", "status", "--json"], 2.0);
+    let answer = command::run(root, &["front-program", "status"], 2.0);
     match answer.output.as_deref() {
         Some(text) if answer.ok => {
             serde_json::from_str(text).map_or_else(|_| AppStatus::default(), AppStatus::of)

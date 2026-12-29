@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from platform_golden import (SKIP, TRAIL_CLOCK, VOLATILE_KEYS, base_environment, check, check_all,  # noqa: E402
                              normalise_json, read_golden, run_case, rust_binary, snapshot, touched, tree_difference)
 from platform_cases import power  # noqa: E402
+import platform_front as front  # noqa: E402
 import test_platform_differential  # noqa: E402
 
 VOLATILE = VOLATILE_KEYS | {'wall_time', 'collector_cpu_seconds', 'requested_monotonic_ns', 'deadline_monotonic_ns',
@@ -73,17 +74,13 @@ def conversation(binary, fixture, scratch):
     shutil.copytree(fixture, root, symlinks=True)
     for name, text in power.battery(3850000).items():
         (root / name.lstrip('/')).write_text(text)
-    # This process plays Reborn: its pid in /run/y2/player/process.pid, its exe is the fixture's /usr/bin/reborn.
+    # This process plays Reborn, the program in front.
     pid = os.getpid()
-    (root / 'run/y2/player').mkdir(parents=True, exist_ok=True)
-    (root / 'run/y2/player/process.pid').write_text('%d\n' % pid)
+    (root / 'run/y2').mkdir(parents=True, exist_ok=True)
+    (root / 'run/y2/front.json').write_text(front.record(pid, 777))
     (root / 'proc' / str(pid)).mkdir(parents=True)
-    (root / 'proc' / str(pid) / 'exe').write_text('')
     (root / 'proc' / str(pid) / 'stat').write_text('%d (reborn) S 1 %d %d 0 -1 0 0 0 0 0 5 3 0 0 20 0 3 0 777 1 1\n'
                                                    % (pid, pid, pid))
-    reborn = root / 'usr/bin/reborn'
-    reborn.unlink()
-    reborn.symlink_to(os.path.relpath(root / 'proc' / str(pid) / 'exe', reborn.parent))
     (root / 'dev/watchdog').write_text('')
     (scratch / 'commands.json').write_text(json.dumps(power.answers(['/bin/busybox', 'sync'])))
     (scratch / 'calls.jsonl').touch()
@@ -164,7 +161,7 @@ class PowerExtraCases(unittest.TestCase):
                 if name == 'power-daemon-resume-bad-ack-due':
                     # Unacknowledged: every step ran, the init request (no fixture answer) failed.
                     trail = touched(result)['/dev/pmsg0']['content']
-                    self.assertIn('<clock> shutdown S90reborn fixture', trail)
+                    self.assertIn('<clock> shutdown S90y2-session fixture', trail)
                     self.assertEqual(trail[-1], '<clock> shutdown init_poweroff fixture')
                     intent = touched(result)['/run/y2/shutdown.json']['content']
                     self.assertEqual((intent['state'], intent['acknowledgement']), ('Failed', ['Ready']))

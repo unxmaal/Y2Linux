@@ -40,7 +40,8 @@ the log.
 ## 2. Get the sources
 
 Y2Linux and Y2Reborn must sit **next to each other** in the same parent folder.
-Buildroot builds Reborn from `../Y2Reborn`.
+Buildroot builds Reborn from `../Y2Reborn`. (The platform also builds alone:
+[an image without Reborn](developer/PROGRAMS.md#an-image-without-reborn).)
 
 ```sh
 mkdir y2 && cd y2

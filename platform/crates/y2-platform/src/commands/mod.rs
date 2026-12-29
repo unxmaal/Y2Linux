@@ -19,6 +19,7 @@ pub mod observation;
 pub mod power;
 pub mod reports;
 pub mod service;
+pub mod session;
 pub mod storage;
 pub mod suspend;
 
@@ -74,6 +75,7 @@ pub fn route(args: &[&str]) -> Option<Command> {
                 .or_else(|| reports::route(args))
                 .or_else(|| power::route(args))
                 .or_else(|| suspend::route(args))
+                .or_else(|| session::route(args))
         }
     })
 }

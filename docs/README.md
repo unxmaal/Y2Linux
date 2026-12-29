@@ -1,65 +1,21 @@
 # Y2Linux documentation
 
-**Y2Linux 1.0 Beta 8.22 (Baseline 121, 2026-10-22)** is the current state (eighth
-public beta: headphone level and profiles, faster updates, error reports, charging fix, Internal Storage setup on battery, crash loop and silent-audio fixes, songs in Strawberry over USB, random shuffle, Japanese text, large libraries, headphones after a pause and SD cards Windows reads, audiobooks and sharper covers, headphone audio that would not start): ready-made images on the [GitHub releases](https://github.com/SchulzCode/Y2Linux/releases),
-installed once with SP Flash Tool, then updated over Wi-Fi by the player itself
-([recovery and updates](RECOVERY-AND-UPDATES.md)). No image carries MediaTek's radio firmware: each
-player takes it from its owner's Innioasis package ([INSTALL](INSTALL.md)). What works, what does not
-and the latest hardware results: [current platform state](CURRENT_PLATFORM_STATE.md); Last.fm
-scrobbling and why it is safe: [Last.fm scrobbling](LASTFM.md); Internal Storage, the SD card and
-USB copying: [Storage](STORAGE.md); audiobooks (chapters, progress, speed, sleep timer):
-[Audiobooks](AUDIOBOOKS.md); headphone level, profiles and DAC filter:
-[Headphone output](HEADPHONE-OUTPUT.md); saving a report for an issue: [Error reports](ERROR-REPORTS.md);
-the beta's evidence and open gaps: [1.0 Beta 8.22 report](validation/Y2-LINUX-1.0-BETA-8.22.md),
-[1.0 Beta 8.21 report](validation/Y2-LINUX-1.0-BETA-8.21.md),
-[1.0 Beta 8.20 report](validation/Y2-LINUX-1.0-BETA-8.20.md),
-[1.0 Beta 8.19 report](validation/Y2-LINUX-1.0-BETA-8.19.md),
-[1.0 Beta 8.17 report](validation/Y2-LINUX-1.0-BETA-8.17.md),
-[1.0 Beta 8.16 report](validation/Y2-LINUX-1.0-BETA-8.16.md),
-[1.0 Beta 8.15 report](validation/Y2-LINUX-1.0-BETA-8.15.md),
-[1.0 Beta 8.14 report](validation/Y2-LINUX-1.0-BETA-8.14.md),
-[1.0 Beta 8.13 report](validation/Y2-LINUX-1.0-BETA-8.13.md),
-[1.0 Beta 8.12 report](validation/Y2-LINUX-1.0-BETA-8.12.md),
-[1.0 Beta 8.11 report](validation/Y2-LINUX-1.0-BETA-8.11.md),
-[1.0 Beta 8.10 report](validation/Y2-LINUX-1.0-BETA-8.10.md),
-[1.0 Beta 8.9 report (not published)](validation/Y2-LINUX-1.0-BETA-8.9.md),
-[1.0 Beta 8.8 report](validation/Y2-LINUX-1.0-BETA-8.8.md),
-[1.0 Beta 8.7 report](validation/Y2-LINUX-1.0-BETA-8.7.md),
-[1.0 Beta 8.6 report](validation/Y2-LINUX-1.0-BETA-8.6.md),
-[1.0 Beta 8.5 report](validation/Y2-LINUX-1.0-BETA-8.5.md),
-[1.0 Beta 8.4 report](validation/Y2-LINUX-1.0-BETA-8.4.md),
-[1.0 Beta 8.3 report](validation/Y2-LINUX-1.0-BETA-8.3.md),
-[1.0 Beta 8.2 report](validation/Y2-LINUX-1.0-BETA-8.2.md),
-[1.0 Beta 8.1 report](validation/Y2-LINUX-1.0-BETA-8.1.md),
-[1.0 Beta 8.0 report](validation/Y2-LINUX-1.0-BETA-8.0.md),
-[1.0 Beta 7.11 report](validation/Y2-LINUX-1.0-BETA-7.11.md),
-[1.0 Beta 7.10 report](validation/Y2-LINUX-1.0-BETA-7.10.md),
-[1.0 Beta 7.9 report](validation/Y2-LINUX-1.0-BETA-7.9.md),
-[1.0 Beta 7.8 report](validation/Y2-LINUX-1.0-BETA-7.8.md),
-[1.0 Beta 7.7 report](validation/Y2-LINUX-1.0-BETA-7.7.md),
-[1.0 Beta 7.6 report](validation/Y2-LINUX-1.0-BETA-7.6.md),
-[1.0 Beta 7.5 report](validation/Y2-LINUX-1.0-BETA-7.5.md),
-[1.0 Beta 7.4 report](validation/Y2-LINUX-1.0-BETA-7.4.md),
-[1.0 Beta 7.3 report](validation/Y2-LINUX-1.0-BETA-7.3.md),
-[1.0 Beta 7.2 report](validation/Y2-LINUX-1.0-BETA-7.2.md),
-[1.0 Beta 7.1 report](validation/Y2-LINUX-1.0-BETA-7.1.md),
-[1.0 Beta 7 report](validation/Y2-LINUX-1.0-BETA-7.md),
-[1.0 Beta 6.3 report](validation/Y2-LINUX-1.0-BETA-6.3.md),
-[1.0 Beta 6.2 report](validation/Y2-LINUX-1.0-BETA-6.2.md),
-[1.0 Beta 6.1 report](validation/Y2-LINUX-1.0-BETA-6.1.md),
-[1.0 Beta 6 report](validation/Y2-LINUX-1.0-BETA-6.md),
-[1.0 Beta 5.1 report](validation/Y2-LINUX-1.0-BETA-5.1.md),
-[1.0 Beta 5 report](validation/Y2-LINUX-1.0-BETA-5.md),
-[1.0 Beta 4.1 report](validation/Y2-LINUX-1.0-BETA-4.1.md),
-[1.0 Beta 4 report](validation/Y2-LINUX-1.0-BETA-4.md),
-[1.0 Beta 3 report](validation/Y2-LINUX-1.0-BETA-3.md),
-[1.0 Beta 2 report](validation/Y2-LINUX-1.0-BETA-2.md),
-[1.0 Beta 1 report](validation/Y2-LINUX-1.0-BETA-1.md).
+Y2Linux is in public beta. The version of today is named in the [readme](../readme.md), with ready-made images on the
+[GitHub releases](https://github.com/SchulzCode/Y2Linux/releases): installed once, then updated over Wi-Fi by the player
+itself. No image carries MediaTek's radio firmware; each player takes it from its owner's Innioasis package
+([INSTALL](INSTALL.md)). Every release has a report in plain words: [the newest](validation/Y2-LINUX-1.0-BETA-9.3.81.md),
+and all of them in the [catalog](DOCUMENTATION_CATALOG.md).
+
+**Using the player:** [Storage](STORAGE.md) · [Wi-Fi Share](WIFI-SHARE.md) · [Buttons](BUTTONS.md) ·
+[Audiobooks](AUDIOBOOKS.md) · [Videos](VIDEO.md) · [FM radio](FM-RADIO.md) · [Headphone output](HEADPHONE-OUTPUT.md) ·
+[Last.fm](LASTFM.md) · [Apps](APPS.md) · [Error reports](ERROR-REPORTS.md)
 
 | Need | Start here |
 | --- | --- |
 | Build it yourself | [BUILDING.md](BUILDING.md) |
 | Flash it, connect, update, go back to stock | [INSTALL.md](INSTALL.md) |
+| Add apps, or start something other than Reborn | [APPS.md](APPS.md) |
+| Make an app and share it | [Make an app](developer/APP-GUIDE.md), [submit it](https://schulzcode.github.io/Y2Reborn/apps/submit.html), [the contract underneath](developer/PROGRAMS.md), [the platform's interfaces](developer/README.md) |
 | How updates and the Y2 recovery image work | [RECOVERY-AND-UPDATES.md](RECOVERY-AND-UPDATES.md) |
 | What works, what doesn't, latest hardware results | [Current platform state](CURRENT_PLATFORM_STATE.md) |
 | What the path to the beta changed (35–50) | [1.0 Beta 1](validation/Y2-LINUX-1.0-BETA-1.md), [49 firmware-free images](validation/Y2-PLATFORM-V1-POWER-FINAL-49.md), [48 download screen](validation/Y2-PLATFORM-V1-POWER-FINAL-48.md), [47 DSI clock gating](validation/Y2-PLATFORM-V1-POWER-FINAL-47.md), [46 update space](validation/Y2-PLATFORM-V1-POWER-FINAL-46.md), [43 restart fixed](validation/Y2-PLATFORM-V1-POWER-FINAL-43.md), [35 over-the-air updates](validation/Y2-PLATFORM-V1-POWER-FINAL-35.md) |

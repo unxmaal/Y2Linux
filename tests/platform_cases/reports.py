@@ -144,7 +144,7 @@ def plan(**changes):
     """reset-plan.json as Python's plan() writes it, with its confirmation (compact sorted json.dumps)."""
     value = {'schema': 1, 'id': PLAN_ID, 'state': 'Planned', 'scope': 'caches', 'boot_id': 'boot-a',
              'data_generation': GENERATION, 'data_uuid': DATA_UUID, 'expires_monotonic_s': 1e12, 'targets': [],
-             'stop_services': ['S90reborn', 'S42y2-readiness'], 'restart': 'owner reboot after completion',
+             'stop_services': ['S90y2-session', 'S42y2-readiness'], 'restart': 'owner reboot after completion',
              'preserved': ['SSH identity', 'entropy']}
     tamper = changes.pop('tamper', None)
     value.update(changes)

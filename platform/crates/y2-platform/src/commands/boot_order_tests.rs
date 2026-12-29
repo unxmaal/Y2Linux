@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 /// `test_reborn_is_installed_last_…`: the power-off coordinator and the maintenance service list name
-/// Reborn's init script by its last-place name.
+/// the session's init script by its last-place name.
 #[test]
-fn reborn_is_installed_last_and_everything_else_runs_before_it() {
+fn the_session_is_installed_last_and_everything_else_runs_before_it() {
     for (name, text) in [
         (
             "power/coordinator/steps.rs",
@@ -16,8 +16,7 @@ fn reborn_is_installed_last_and_everything_else_runs_before_it() {
             include_str!("reports/maintenance/plan.rs"),
         ),
     ] {
-        assert!(text.contains("S90reborn"), "{name}");
-        assert!(!text.contains("S05reborn"), "{name}");
+        assert!(text.contains("S90y2-session"), "{name}");
     }
 }
 

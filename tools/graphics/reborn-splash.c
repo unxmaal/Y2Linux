@@ -552,7 +552,7 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
     /* Never change KD_GRAPHICS to KD_TEXT, even on a service failure. */
     display_close(&d); state("stopped"); event("stopped",0); return 1;
 }
-/* reborn-supervise: Reborn exited at every start. Its DRM last close
+/* y2-platform session-daemon: the home exited at every start. Its DRM last close
  * restored the stale fbdev buffer (#49: a "glitch" left lit). Show the
  * "Couldn't Start" screen and hold it until terminated; the next owner, a new
  * Reborn, lights the panel itself, so the light goes out on the way out. */

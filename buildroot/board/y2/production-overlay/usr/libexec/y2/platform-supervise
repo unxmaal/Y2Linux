@@ -1,7 +1,7 @@
 #!/bin/sh
 # Bounded, independent service supervision.
 case "$1:$2" in
-    power:power-daemon|readiness:service-daemon|ssh:ssh-daemon|tailnet:tailnet-daemon) name=$1; set -- /usr/sbin/y2-platform "$2";;
+    power:power-daemon|readiness:service-daemon|ssh:ssh-daemon|session:session-daemon|tailnet:tailnet-daemon) name=$1; set -- /usr/sbin/y2-platform "$2";;
     apps:mogrix-appd) name=$1; set -- /usr/sbin/mogrix-appd;;
     *) exit 2;;
 esac

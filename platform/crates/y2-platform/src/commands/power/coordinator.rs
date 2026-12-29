@@ -11,7 +11,7 @@ pub use y2p_contract::power::{Acknowledgement, Intent, IntentState, ShutdownActi
 use crate::reply::{live_state, private_directory, At, Failure};
 use serde_json::Value;
 use std::{fs::File, io::Write};
-use y2p_core::{lenient::Shaped, power_identity::process_identity, py, Root};
+use y2p_core::{front, lenient::Shaped, py, Root};
 
 /// Who asked for a shutdown (`reason`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +131,7 @@ impl Coordinator {
             reason: Some(reason.as_str().into()),
             requested_monotonic_ns: Some(now as i64),
             deadline_monotonic_ns: (now + i128::from(grace) * 1_000_000_000) as i64,
-            client: process_identity(&self.root, "process", "/usr/bin/reborn"),
+            client: front::client(&self.root),
             acknowledgement: None,
             failure: None,
             stop_results: None,
@@ -155,7 +155,7 @@ impl Coordinator {
         else {
             return Err(Failure::value("stale_shutdown_ack"));
         };
-        let current = process_identity(&self.root, "process", "/usr/bin/reborn");
+        let current = front::client(&self.root);
         let same = current.is_some_and(|c| intent.client == Some(c) && c.pid == pid);
         if !same {
             return Err(Failure::value("ack_client_identity_changed"));

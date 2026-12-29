@@ -171,7 +171,7 @@
  },
  "unsafe": {
   "platform/y2-platform": 47,
-  "platform/y2p-core": 82,
+  "platform/y2p-core": 87,
   "reborn/reborn-audio": 22,
   "reborn/reborn-graphics": 18,
   "reborn/reborn-media": 49,

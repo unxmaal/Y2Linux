@@ -166,20 +166,11 @@ struct StatusOptions {
     interval: f64,
 }
 
-/// The pid in /run/y2/player/<name>.pid while its executable is still `expected` (not a reused
-/// pid), with its start time.
-pub fn process_identity(root: &Root, name: &str, expected: &str) -> Option<(i64, i64)> {
-    y2p_core::power_identity::process_identity(root, name, expected).map(|p| (p.pid, p.start_ticks))
-}
-
-/// Reborn's control socket (rebornctl's default).
-pub const REBORN_CONTROL: &str = "/run/reborn/control.sock";
-
-/// One request `{"op": op}` to Reborn's control socket with rebornctl's bounds (`timeout` seconds in
+/// One request `{"op": op}` to a program's control socket with rebornctl's bounds (`timeout` seconds in
 /// all, the answer at most what `command::run` keeps of rebornctl's output plus the reply's
 /// envelope): the result of an `ok` reply, as `rebornctl <op> --json` prints it; None for no answer,
 /// a refusal or an answer too long or not JSON.
-pub fn reborn_control(path: &std::path::Path, op: &str, timeout: f64) -> Option<Value> {
+pub fn front_control(path: &std::path::Path, op: &str, timeout: f64) -> Option<Value> {
     use std::io::{Read, Write};
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(timeout);
     let left = || {
@@ -214,7 +205,8 @@ pub fn reborn_control(path: &std::path::Path, op: &str, timeout: f64) -> Option<
 /// same command as before is asked (the goldens record it).
 pub fn reborn_metrics(root: &Root) -> Value {
     let metrics = if root.is_real() {
-        reborn_control(&root.path(REBORN_CONTROL), "metrics", 1.0)
+        y2p_core::front::control(root)
+            .and_then(|socket| front_control(&root.path(&socket), "metrics", 1.0))
     } else {
         let answer = command::run(root, &["/usr/bin/rebornctl", "metrics", "--json"], 1.0);
         answer
@@ -232,9 +224,9 @@ pub fn reborn_metrics(root: &Root) -> Value {
 fn status(root: &Root, options: &StatusOptions) -> Outcome {
     let mut pids = options.pids.clone();
     if options.reborn {
-        // Reborn's own process too, each pid once (the first mention keeps its place).
-        if let Some((pid, _)) = process_identity(root, "process", "/usr/bin/reborn") {
-            pids.push(pid);
+        // The program in front too, each pid once (the first mention keeps its place).
+        if let Some(program) = y2p_core::front::program(root) {
+            pids.push(program.pid);
         }
         let mut unique = Vec::with_capacity(pids.len());
         for pid in pids {

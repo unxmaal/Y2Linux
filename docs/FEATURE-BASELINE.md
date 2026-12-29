@@ -96,6 +96,11 @@ features that are in releases but tried on few players; they get Fixes, not grow
 
 **Look and feel**
 - The shipped skins, Reborn's own look and Reborn Light; skins copied into `Skins`.
+- **Early:** the skin store (**Get Skins**, the gallery and submission on the website), added before 1.0 by the owner's
+  decision of 2026-12-28 ([how it works](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/SKIN-STORE.md)). No
+  ratings, accounts or uploads from the player.
+- **Early:** apps and the app store (**Get Apps**), by the owner's decision of 2026-12-29
+  ([how it works](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/APP-STORE.md)). No ratings, accounts or payments.
 - Home order, Cover Flow on/off, wrap-around lists, wheel click, haptic ticks, button layouts (In Menus, On Now
   Playing, Screen Off), Hold Time, Smooth Scrolling, brightness and Screen Off After.
 
@@ -115,7 +120,7 @@ starts again, and most of it is meant for plugins rather than the core.
 |---|---|---|
 | Sound path | 24-bit, 48 kHz or higher, bit-perfect, USB DAC output, headphone measurement | [Y2Linux #162](https://github.com/SchulzCode/Y2Linux/issues/162), [Y2Linux #163](https://github.com/SchulzCode/Y2Linux/issues/163) (PR), [Y2Reborn #232](https://github.com/SchulzCode/Y2Reborn/issues/232) (PR), [Y2Reborn #167](https://github.com/SchulzCode/Y2Reborn/issues/167) (PR) |
 | Media servers and network sources | Navidrome, Jellyfin, Plex, Subsonic, Audiobookshelf, network shares, any cloud | [Y2Reborn #190](https://github.com/SchulzCode/Y2Reborn/issues/190), [Y2Reborn #227](https://github.com/SchulzCode/Y2Reborn/issues/227), [Y2Reborn #127](https://github.com/SchulzCode/Y2Reborn/issues/127) (PR) |
-| Other software on the player | SDKs, sockets, import APIs, apps, plugins | [Y2Linux #168](https://github.com/SchulzCode/Y2Linux/issues/168) (PR), [Y2Reborn #243](https://github.com/SchulzCode/Y2Reborn/issues/243) (PR), [Y2Reborn #226](https://github.com/SchulzCode/Y2Reborn/issues/226) |
+| Other software on the player | Sockets into Reborn, import APIs, plugins inside Reborn (separate programs: [PROGRAMS.md](developer/PROGRAMS.md), owner decision 2026-12-27) | [Y2Linux #168](https://github.com/SchulzCode/Y2Linux/issues/168) (PR), [Y2Reborn #243](https://github.com/SchulzCode/Y2Reborn/issues/243) (PR), [Y2Reborn #226](https://github.com/SchulzCode/Y2Reborn/issues/226) |
 | Video beyond what plays today | Downloads, streaming, new sources | [Y2Reborn #230](https://github.com/SchulzCode/Y2Reborn/issues/230) (PR) |
 | New listening services | ListenBrainz and other scrobblers, podcasts | [Y2Reborn #211](https://github.com/SchulzCode/Y2Reborn/issues/211), [Y2Reborn #19](https://github.com/SchulzCode/Y2Reborn/issues/19) |
 | New library features | Ratings, smart mixes and suggestions, CUE sheets | [Y2Reborn #184](https://github.com/SchulzCode/Y2Reborn/issues/184), [Y2Reborn #229](https://github.com/SchulzCode/Y2Reborn/issues/229), [Y2Reborn #136](https://github.com/SchulzCode/Y2Reborn/issues/136) |

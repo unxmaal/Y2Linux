@@ -12,7 +12,10 @@ def reborn_source() -> Path:
 
 
 REBORN = reborn_source()
-VERSION = (REBORN / "FFMPEG_VERSION").read_text().strip()
+# FFmpeg is the platform's, for every program; Reborn's bindings name the version they were made for.
+VERSION = "9.0.2"
+if (REBORN / "FFMPEG_VERSION").is_file() and (REBORN / "FFMPEG_VERSION").read_text().strip() != VERSION:
+    raise SystemExit(f"Y2Reborn's FFMPEG_VERSION is not the platform's FFmpeg {VERSION}")
 ARCHIVE = f"ffmpeg-{VERSION}.tar.xz"
 ARCHIVE_URL = f"https://ffmpeg.org/releases/{ARCHIVE}"
 ARCHIVE_SHA256 = "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e"

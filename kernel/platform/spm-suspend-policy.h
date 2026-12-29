@@ -52,6 +52,22 @@ static inline void y2_spm_normal(const struct y2_spm_io *io, unsigned address)
 	io->write(io->context, SPM_PCM_CON0, CON0_CFG_KEY | CON0_IM_KICK | CON0_PCM_KICK);
 	io->write(io->context, SPM_PCM_CON0, CON0_CFG_KEY);
 }
+/* Whose sleep the PCM waits for (vendor spm_set_pwrctl_for_sleep: bit 19 "unmask MD", bit 20
+ * "unmask CONN", bit 4 reduce AND). F87 follow-up (Y2Linux #197, Y2Reborn #326): an MD1 that LK
+ * powered and no firmware ever ran keeps its 26 MHz request raised even with its power off, and
+ * the sleep stayed shallow (event 0x90010000 instead of 0x90100000, 48 mA). A modem without
+ * power needs no clock: leave it out then, and only then. */
+#define Y2_STANDBY_MD (1U << 19)
+#define Y2_STANDBY_CONN (1U << 20)
+static inline int y2_spm_md_stuck(const struct y2_spm_io *io)
+{
+	return !((io->read(io->context, SPM_PWR_STATUS) | io->read(io->context, SPM_PWR_STATUS_S)) & 1U) &&
+	       (io->read(io->context, SPM_PCM_REG13_DATA) & R13_MD_SRCCLKENI);
+}
+static inline unsigned y2_spm_standby(const struct y2_spm_io *io)
+{
+	return Y2_STANDBY_CONN | (y2_spm_md_stuck(io) ? 0 : Y2_STANDBY_MD) | (1U << 4);
+}
 static inline int y2_spm_suspend_arm(const struct y2_spm_io *io, unsigned address,
 				     unsigned infra_pdn, unsigned timer,
 				     unsigned *md_settle)
@@ -99,7 +115,7 @@ static inline int y2_spm_suspend_arm(const struct y2_spm_io *io, unsigned addres
 	for (n = SPM_PCM_EVENT_VECTOR4; n <= SPM_PCM_EVENT_VECTOR7; n += 4)
 		io->write(io->context, n, 0);
 	io->write(io->context, SPM_APMCU_PWRCTL, 0); /* no MT6333 */
-	io->write(io->context, SPM_AP_STANBY_CON, (3U << 19) | (1U << 4));
+	io->write(io->context, SPM_AP_STANBY_CON, y2_spm_standby(io));
 	for (n = SPM_CORE0_WFI_SEL; n <= SPM_CORE3_WFI_SEL; n += 4) io->write(io->context, n, 1);
 	/* Clear only the software CPU wake request before arming, never an RTC
 	 * or EINT pending bit. Source wake polarity remains IRQ-owner defined. */

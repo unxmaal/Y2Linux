@@ -8,6 +8,8 @@ import json
 import os
 import time
 
+import platform_front as front
+
 BOOT = 'boot-a'
 EPOCH = 'b6a2f0de-6a1c-4b7e-9c0e-3f1d2a4b5c6d'
 BSSID = 'aa:bb:cc:dd:ee:ff'
@@ -169,7 +171,7 @@ SYSTEM = {
     '/sys/kernel/config/usb_gadget/y2/configs/c.1/strings': 'not a link',
     '/run/y2/mtp-roots.json': json.dumps({'roots': ['/data/music']}),
     '/run/y2/application-ready.json': json.dumps({'boot_id': BOOT, 'state': 'Ready'}),
-    '/data/logs/player/supervisor-last.json': json.dumps({'exit': 0}),
+    '/data/logs/session/supervisor-last.json': json.dumps({'exit': 0}),
     '/data/system/platform/previous-boot-evidence.json': json.dumps({
         'captured_on_boot_id': 'boot-z', 'previous_boot_id': 'boot-y', 'reset_cause': None, 'retained': {'files': []},
         'pmic': {'state': 'Ready'}, 'logs': [{'name': 'system.log', 'tail_sha256': 'ab', 'tail_lines': ['x']}]}),
@@ -264,14 +266,14 @@ CASES = [
     status('status-everything', [], files=EVERYTHING, commands=EVERYTHING_COMMANDS, volatile=TIMING),
     status('status-pid', ['--pid', '4242', '--pss']),
     status('status-pid-missing', ['--pid', '4242', '--pid', '1', '--pid', '4242']),
-    status('status-reborn-pss', ['--reborn', '--pss'], files={'/run/y2/player/process.pid': '4242\n'},
+    status('status-reborn-pss', ['--reborn', '--pss'], files={front.RECORD: front.record(4242, 123456)},
            commands=[METRICS]),
-    status('status-reborn-wrong-exe', ['--pss', '--reborn'], files={'/run/y2/player/process.pid': '4243\n'}),
-    status('status-reborn-no-pid', ['--reborn'], files={'/run/y2/player/process.pid': '1\n'},
+    status('status-reborn-gone', ['--pss', '--reborn'], files={front.RECORD: front.record(4243, 99)}),
+    status('status-reborn-no-pid', ['--reborn'], files={front.RECORD: front.record(1, 123456)},
            commands=[answer(REBORN, '[1, 2]')]),
     status('status-reborn-dedupe', ['wifi', '--pid', '4242', '--reborn', '--json'],
-           files={'/run/y2/player/process.pid': '4242\n'}, commands=[answer(REBORN, 'not json')]),
-    status('status-reborn-section', ['memory', '--reborn'], files={'/run/y2/player/process.pid': '4242\n'},
+           files={front.RECORD: front.record(4242, 123456)}, commands=[answer(REBORN, 'not json')]),
+    status('status-reborn-section', ['memory', '--reborn'], files={front.RECORD: front.record(4242, 123456)},
            commands=[METRICS]),
     status('status-interval', ['--interval', '0.1'], files=CPU),
     status('status-interval-zero', ['--interval', '0']),
@@ -570,7 +572,7 @@ CASES += [
     ('collect-growth', ['collect', '--seconds', '2', '--interval', '1', '--pid', '4242', '--pss', '--workload', 'play'],
      {'volatile': [*TIMING, 'bytes', 'slope_kib_per_hour']}),
     ('collect-reborn', ['collect', '--seconds', '1', '--interval', '1', '--warmup', '1', '--reborn'], {
-        'volatile': [*TIMING, 'bytes'], 'files': {'/run/y2/player/process.pid': '4242\n'},
+        'volatile': [*TIMING, 'bytes'], 'files': {front.RECORD: front.record(4242, 123456)},
         'commands': [METRICS]}),
     ('collect-bounds', ['collect', '--seconds', '0'], {}),
     ('collect-warmup-bounds', ['collect', '--seconds', '1', '--warmup', '2'], {}),

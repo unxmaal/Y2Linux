@@ -393,24 +393,22 @@ fn output_held_open_by_a_grandchild_is_given_up() {
 fn ready_is_taken_only_from_the_player_that_was_started() {
     let fixture = service("");
     let me = std::process::id();
-    fixture
-        .put("/proc/sys/kernel/random/boot_id", "one\n")
-        .put("/usr/bin/reborn", "")
-        .mkdir("/run/y2/player");
+    fixture.put("/proc/sys/kernel/random/boot_id", "one\n");
     let another = me + 1;
     for (pid, ticks) in [(me, 900), (another, 800)] {
         let stat = format!("{pid} (reborn) S {} {ticks}", ["0"; 18].join(" "));
         fixture.put(&format!("/proc/{pid}/stat"), &stat);
-        let exe = fixture.path(&format!("/proc/{pid}/exe"));
-        std::os::unix::fs::symlink(fixture.path("/usr/bin/reborn"), exe).unwrap();
     }
     const RECORD: &str = "/run/y2/application-ready.json";
     assert_eq!(ask(&fixture, &op("ready")), failed("not_yet"));
-    fixture.put("/run/y2/player/process.pid", &another.to_string());
+    crate::testing::front(&fixture, another.into(), 800);
+    assert_eq!(ask(&fixture, &op("ready")), failed("not_yet"));
+    // A record left by a player that had this pid before.
+    crate::testing::front(&fixture, me.into(), 899);
     assert_eq!(ask(&fixture, &op("ready")), failed("not_yet"));
     assert!(!fixture.exists(RECORD));
 
-    fixture.put("/run/y2/player/process.pid", &me.to_string());
+    crate::testing::front(&fixture, me.into(), 900);
     let before = fixture.root.clock().monotonic();
     assert_eq!(ask(&fixture, &op("ready")), done());
     let mut record = fixture.json(RECORD);

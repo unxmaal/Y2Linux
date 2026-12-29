@@ -134,8 +134,7 @@ pub(super) fn delta(a: &Sample, b: &Sample, duration: f64) -> Result<Summary, E>
     if duration <= 0.0 || a.boot_id != b.boot_id {
         return Err(E::value("counter_window_crosses_boot_or_has_no_duration"));
     }
-    // SAFETY: sysconf has no preconditions.
-    let clock = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
+    let clock = y2p_core::sys::clock_ticks();
     let mut offenders = Vec::new();
     for (key, old) in &a.threads {
         let Some(new) = b.threads.iter().find(|(k, _)| k == key).map(|(_, t)| t) else {

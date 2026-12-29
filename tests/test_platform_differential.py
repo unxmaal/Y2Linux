@@ -276,7 +276,7 @@ def player_root(root, groups=()):
         'prerequisite_%s=1\n' % n for n in ('system_running', 'boot_policy', 'spm', 'local_events', 'cirq',
                                             'linux_context', 'timer_context', 'broken')))
     for group in GROUPS:
-        if group.__name__.rsplit('.', 1)[1] in groups:
+        if group.__name__.rsplit('.', 1)[1] in groups and hasattr(group, 'fixture'):
             group.fixture(root)
     return root
 

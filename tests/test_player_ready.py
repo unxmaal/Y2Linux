@@ -1,4 +1,4 @@
-"""S90reborn and S02y2-data: the player's files are put right before each start, and what a
+"""player-ready and S02y2-data: the player's files are put right before each start, and what a
 player with a user of its own needs from the system. The scripts run for real on copies: each
 path is below a test folder, and stand-ins take the place of the programs."""
 import json
@@ -12,7 +12,7 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-S90 = ROOT / 'buildroot/package/reborn/S90reborn'
+READY = ROOT / 'buildroot/board/y2/production-overlay/usr/libexec/y2/player-ready'
 S02 = ROOT / 'buildroot/board/y2/production-overlay/etc/init.d/S02y2-data'
 FOLDERS = ['data/reborn'] + ['data/reborn/' + name for name in ('state', 'cache', 'logs', 'diagnostics')]
 PROGRAMS = ('chown', 'chgrp', 'mount', 'mountpoint', 'start-stop-daemon', 'sysctl', 'killall', 'poweroff')
@@ -20,6 +20,8 @@ NOT_CALLED = 'the repair is not called'
 MUSIC = 'y2-platform data-owner repair music --wait'
 GIVE_UP = 'y2-platform data-owner give-up music'
 STATE = 'run/y2-live/music-owner.json'
+# Made up. The project's own key is in no test.
+KEY = 'not-a-real-key-5f1c'
 NO_MUSIC = 'the music is not repaired'
 # Read, never written: /proc/uptime and the programs of the processes.
 REAL = ('/dev/null', '/proc/uptime', '/proc/[0-9]*/exe', '/bin/sh')
@@ -56,12 +58,11 @@ class Shell:
         self.put('proc/sys/net/ipv4/ip_unprivileged_port_start', '1024\n')
         for name in PROGRAMS:
             self.tool('stand/' + name, self.note(name))
-        self.tool('usr/libexec/y2/boot-gate', self.note('boot-gate'))
         self.repair('exit 0')
         self.music('echo Ready > %s' % STATE)
         self.addCleanup(self.end_music)
         self.scripts = {}
-        for name, source in (('S90', S90), ('S02', S02)):
+        for name, source in (('ready', READY), ('S02', S02)):
             self.write(name, rooted(source.read_text(), self.root))
 
     # ---- helpers --------------------------------------------------------------------------------------
@@ -112,7 +113,8 @@ class Shell:
         path = self.root / name
         return path.read_text().replace(str(self.root), '').splitlines() if path.exists() else []
 
-    def begin(self, name='S90', action='start', before=()):
+    def begin(self, name='ready', action=None, before=()):
+        action = action or {'ready': 'files', 'S02': 'start'}[name]
         process = subprocess.Popen([*before, *self.shell, str(self.scripts[name]), action], text=True,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self.root)
         self.addCleanup(self.end, process)
@@ -123,7 +125,7 @@ class Shell:
             process.kill()
         process.communicate(timeout=10)
 
-    def run_script(self, name='S90', action='start', before=()):
+    def run_script(self, name='ready', action=None, before=()):
         process = self.begin(name, action, before)
         process.communicate(timeout=60)
         return process.returncode
@@ -143,35 +145,15 @@ class Shell:
     def repaired(self):
         return [line for line in self.lines() if line.startswith('y2-platform') and 'music' not in line]
 
-    def launched(self):
-        return [line for line in self.lines() if line.startswith('start-stop-daemon -S')]
-
-    def refused(self):
-        return (self.root / 'run/y2/player/start-refused').exists()
-
     def own_user(self):
         self.put('etc/y2linux/player-user', 'reborn\n')
 
-    def process(self, program, *arguments):
-        """A shell that runs until the test ends or its input is closed: BusyBox's is one by its name only."""
-        process = subprocess.Popen(['sh', *map(str, arguments)], executable=str(program), stdin=subprocess.PIPE)
-        self.addCleanup(process.communicate)
-        return process
+    # ---- player-ready: the repair ------------------------------------------------------------------------
 
-    def player(self):
-        """A process whose program is this test's /usr/bin/reborn."""
-        path = self.root / 'usr/bin/reborn'
-        shutil.copy(os.path.realpath('/bin/sh'), path)
-        return self.process(path, '-c', 'read line')
-
-    # ---- S90reborn: the repair ------------------------------------------------------------------------
-
-    def test_the_repair_runs_after_the_folders_and_before_the_player(self):
+    def test_the_repair_runs_after_the_folders(self):
         self.assertEqual(self.run_script(), 0)
-        self.assertLess(self.place('y2-platform'), self.place('start-stop-daemon -S'))
         self.assertEqual(self.repaired(), ['y2-platform data-owner repair player'])
         self.assertEqual(sorted(self.lines('found')), sorted(FOLDERS + ['run/reborn']))
-        self.assertFalse(self.refused())
         self.assertEqual(self.lines('dev/kmsg'), [])
 
     def test_a_player_that_is_root_starts_even_when_the_repair_failed(self):
@@ -179,31 +161,15 @@ class Shell:
         self.assertEqual(self.run_script(), 0)
         self.assertEqual(len(self.repaired()), 1, NOT_CALLED)
         self.assertEqual(len(self.lines('dev/kmsg')), 1)
-        self.assertEqual(len(self.launched()), 1)
-        self.assertFalse(self.refused())
 
     def test_a_player_with_its_own_user_does_not_start_after_a_failed_repair(self):
         self.own_user()
         self.repair('exit 1')
-        self.assertEqual(self.run_script(), 0)
+        self.assertEqual(self.run_script(), 1)
         self.assertEqual(len(self.repaired()), 1, NOT_CALLED)
-        self.assertTrue(self.refused())
         self.assertEqual(len(self.lines('dev/kmsg')), 1)
-        # The next start tries again; the mark is gone before it does.
-        self.repair('[ ! -e run/y2/player/start-refused ] || echo marked >> found\nexit 0')
+        self.repair('exit 0')
         self.assertEqual(self.run_script(), 0)
-        self.assertFalse(self.refused())
-        self.assertNotIn('marked', self.lines('found'))
-
-    def test_a_refused_start_reaches_the_supervisor(self):
-        self.own_user()
-        self.repair('exit 1')
-        self.tool('stand/start-stop-daemon', self.note('start-stop-daemon')
-                  + 'ls %s >> %s\n' % (self.root / 'run/y2/player', self.root / 'marks'))
-        self.assertEqual(self.run_script(), 0)
-        self.assertIn('start-refused', self.lines('marks'), NOT_CALLED)
-        self.assertEqual(len(self.launched()), 1)
-        self.assertIn('/usr/libexec/reborn-supervise', self.launched()[0])
 
     def test_a_platform_without_the_command_counts_as_a_failed_repair(self):
         for name, make in (('older', lambda: self.repair('exit 2')),
@@ -217,28 +183,24 @@ class Shell:
                     if own:
                         self.own_user()
                     self.put('dev/kmsg', '')
-                    self.assertEqual(self.run_script(), 0)
-                    self.assertEqual(len(self.launched()), 1)
+                    self.assertEqual(self.run_script(), int(own))
                     self.assertEqual(len(self.lines('dev/kmsg')), 1, NOT_CALLED)
-                    self.assertEqual(self.refused(), own)
 
     def test_a_repair_that_hangs_is_ended_and_not_waited_for(self):
         self.own_user()
-        text = self.scripts['S90'].read_text()
+        text = self.scripts['ready'].read_text()
         self.assertIn('up + 25', text, NOT_CALLED)
         # The uptime is in whole seconds: 2 is at least one, 1 can be none.
-        self.write('S90', text.replace('up + 25', 'up + 2'))
+        self.write('ready', text.replace('up + 25', 'up + 2'))
         # Not even a TERM ends it.
         self.repair("trap '' TERM\necho $$ > hangs\nwhile :; do sleep 0.1; done")
         began = time.monotonic()
-        self.assertEqual(self.run_script(), 0)
+        self.assertEqual(self.run_script(), 1)
         self.assertLess(time.monotonic() - began, 5)
-        self.assertTrue(self.refused())
-        self.assertEqual(len(self.launched()), 1)
         self.assertEqual(len(self.lines('dev/kmsg')), 1)
         self.wait(lambda: not Path('/proc', self.lines('hangs')[0]).exists())
 
-    def test_a_stop_during_the_repair_leaves_no_supervisor(self):
+    def test_a_stop_during_the_repair_ends_it(self):
         self.repair('echo $$ > hangs\nwhile :; do sleep 0.1; done')
         start = self.begin()
         self.wait(lambda: self.lines('hangs') or start.poll() is not None)
@@ -247,22 +209,19 @@ class Shell:
         self.assertEqual(self.run_script(action='stop'), 0)
         self.assertLess(time.monotonic() - began, 1)
         start.communicate(timeout=3)
-        self.assertEqual(self.launched(), [])
+        self.assertEqual(start.returncode, 3)
         self.wait(lambda: not Path('/proc', self.lines('hangs')[0]).exists())
 
-    def test_a_stop_at_any_other_moment_leaves_no_supervisor(self):
-        stop = '%s %s stop\n' % (' '.join(self.shell), self.scripts['S90'])
-        self.tool('usr/libexec/y2/boot-gate', self.note('boot-gate') + stop)
-        self.assertEqual(self.run_script(), 0)
-        self.assertEqual(self.launched(), [], 'started after a stop')
-        # Between the start of the supervisor and its pid file: it is stopped once more.
-        self.tool('usr/libexec/y2/boot-gate', '')
-        self.tool('stand/start-stop-daemon', 'case "$1" in -S) %s;; esac\n' % stop.strip()
-                  + self.note('start-stop-daemon'))
-        self.put('log', '')
-        self.assertEqual(self.run_script(), 0)
-        self.assertEqual([line.split()[1] for line in self.lines() if line.startswith('start-stop-daemon')],
-                         ['-K', '-S', '-K'])
+    def test_a_term_ends_the_repair_too(self):
+        # The daemon ends the script when it is stopped itself.
+        self.repair('echo $$ > hangs\nwhile :; do sleep 0.1; done')
+        start = self.begin()
+        self.wait(lambda: self.lines('hangs') or start.poll() is not None)
+        self.assertTrue(self.lines('hangs'), NOT_CALLED)
+        start.terminate()
+        start.communicate(timeout=3)
+        self.assertEqual(start.returncode, 3)
+        self.wait(lambda: not Path('/proc', self.lines('hangs')[0]).exists())
 
     def test_a_later_start_takes_over_from_one_that_still_repairs(self):
         self.repair('[ ! -e hangs ] || exit 0\necho $$ > hangs\nwhile :; do sleep 0.1; done')
@@ -271,7 +230,7 @@ class Shell:
         self.assertTrue(self.lines('hangs'), NOT_CALLED)
         self.assertEqual(self.run_script(), 0)
         first.communicate(timeout=3)
-        self.assertEqual(len(self.launched()), 1)
+        self.assertEqual(first.returncode, 3)
 
     def test_the_repairs_duration_is_in_the_boot_trace(self):
         self.put('run/y2/boot-trace.jsonl', '{"script":"S42","start_s":1.00,"end_s":2.00}\n')
@@ -281,7 +240,7 @@ class Shell:
         self.assertEqual([line['script'] for line in trace], ['S42', 'data-owner'], NOT_CALLED)
         self.assertTrue(.4 < trace[1]['end_s'] - trace[1]['start_s'] < 5, trace[1])
 
-    # ---- S90reborn: the music -------------------------------------------------------------------------
+    # ---- player-ready: the music -------------------------------------------------------------------------
 
     def test_the_music_is_repaired_only_when_the_player_has_its_own_user(self):
         self.assertEqual(self.run_script(), 0)
@@ -296,21 +255,19 @@ class Shell:
         self.own_user()
         self.repair('exit 1')
         for count in (1, 2):
-            self.assertEqual(self.run_script(), 0)
+            self.assertEqual(self.run_script(), 1)
             self.assertEqual(self.lines().count(MUSIC), count, NO_MUSIC)
 
-    def test_the_supervisor_starts_once_the_state_is_there(self):
+    def test_the_player_starts_once_the_state_is_there(self):
         self.own_user()
-        self.tool('stand/start-stop-daemon', self.note('start-stop-daemon')
-                  + 'cat %s >> %s || :\n' % (self.root / STATE, self.root / 'seen'))
         self.works('sleep 0.5; echo Running > ' + STATE)
         began = time.monotonic()
         self.assertEqual(self.run_script(), 0)
         self.assertLess(time.monotonic() - began, 1.8)
-        self.assertEqual(self.lines('seen'), ['Running'], 'started before the state')
+        self.assertEqual(self.state(), ['Running'], 'started before the state')
         self.wait(self.alive, 1)
 
-    def test_the_supervisor_starts_after_2_s_without_the_state(self):
+    def test_the_player_starts_after_2_s_without_the_state(self):
         # So it is with a repair that waits for one before it, and with one that hangs.
         self.own_user()
         self.works()
@@ -318,7 +275,6 @@ class Shell:
         self.assertEqual(self.run_script(), 0)
         took = time.monotonic() - began
         self.assertTrue(1.5 < took < 4, 'waited %.1f s' % took)
-        self.assertEqual(len(self.launched()), 1)
         self.assertEqual((self.state(), len(self.alive())), ([], 1))
 
     def test_the_repair_of_the_music_holds_no_output_of_the_start(self):
@@ -352,7 +308,7 @@ class Shell:
         self.assertTrue(self.alive(), NO_MUSIC)
         self.assertEqual(self.run_script(action='stop'), 0)
         start.communicate(timeout=3)
-        self.assertEqual(self.launched(), [])
+        self.assertEqual(start.returncode, 3)
         self.wait(lambda: not self.alive(), 1)
 
     def test_a_stop_just_before_the_music_leaves_no_repair(self):
@@ -360,10 +316,9 @@ class Shell:
         self.own_user()
         self.works()
         self.repair('rm -f run/y2/player/starting')
-        text = self.scripts['S90'].read_text()
-        self.write('S90', text.replace('wanted || { kill -KILL', 'true || { kill -KILL'))
-        self.assertEqual(self.run_script(), 0)
-        self.assertEqual(self.launched(), [])
+        text = self.scripts['ready'].read_text()
+        self.write('ready', text.replace('wanted || { kill -KILL', 'true || { kill -KILL'))
+        self.assertEqual(self.run_script(), 3)
         self.wait(lambda: not list((self.root / 'run/y2/player').glob('music.*')), 3)
         self.assertEqual(self.alive(), [])
 
@@ -392,57 +347,11 @@ class Shell:
         self.assertEqual(self.state(), [], 'the old state is still there')
         self.assertEqual(len(self.alive()), 1)
 
-    # ---- S90reborn: the old player --------------------------------------------------------------------
-
-    def test_the_start_waits_for_an_old_player_to_be_gone(self):
-        old = self.player()
-        start = self.begin()
-        time.sleep(1)
-        self.assertIsNone(start.poll(), 'the start does not wait for the old player')
-        self.assertEqual(self.lines(), ['mountpoint -q /data'])
-        old.communicate()
-        start.communicate(timeout=5)
-        self.assertEqual(start.returncode, 0)
-        self.assertEqual((len(self.repaired()), len(self.launched())), (1, 1))
-        self.assertEqual(self.lines('dev/kmsg'), [])
-
-    def test_an_old_player_that_stays_counts_as_a_failed_repair(self):
-        self.player()
-        for own in (False, True):
-            with self.subTest(own=own):
-                self.put('dev/kmsg', '')
-                self.put('log', '')
-                if own:
-                    self.own_user()
-                    self.write('S90', self.scripts['S90'].read_text().replace('up + 10', 'up + 1'))
-                began = time.monotonic()
-                self.assertEqual(self.run_script(), 0)
-                took = time.monotonic() - began
-                self.assertTrue((0 if own else 8.5) < took < 12, 'waited %.1f s' % took)
-                self.assertEqual(self.repaired(), [])
-                self.assertEqual(len(self.lines('dev/kmsg')), 1)
-                self.assertEqual(len(self.launched()), 1)
-                self.assertEqual(self.refused(), own)
-
-    def test_only_the_player_itself_is_waited_for(self):
-        self.put('usr/libexec/reborn-supervise', 'read line\n')
-        self.put('usr/bin/reborn-editor', '')
-        shutil.copy(os.path.realpath('/bin/sh'), self.root / 'usr/bin/reborn-editor')
-        self.process('/bin/sh', self.root / 'usr/libexec/reborn-supervise')
-        self.process('/bin/sh', '-c', 'read line', self.root / 'usr/bin/reborn')
-        self.process(self.root / 'usr/bin/reborn-editor', '-c', 'read line', self.root / 'usr/bin/reborn')
-        began = time.monotonic()
-        self.assertEqual(self.run_script(), 0)
-        self.assertLess(time.monotonic() - began, 3)
-        self.assertEqual(len(self.repaired()), 1, NOT_CALLED)
-        self.assertEqual(self.lines('dev/kmsg'), [])
-
-    # ---- S90reborn: folders ---------------------------------------------------------------------------
+    # ---- player-ready: folders ---------------------------------------------------------------------------
 
     def test_the_run_folder_belongs_to_the_player(self):
         self.assertEqual(self.run_script(), 0)
         self.assertIn('chown 991:991 /run/reborn', self.lines(), NOT_CALLED)
-        self.assertLess(self.place('chown 991:991 /run/reborn'), self.place('start-stop-daemon -S'))
         self.assertEqual((self.root / 'run/reborn').stat().st_mode & 0o7777, 0o700)
 
     def test_the_folders_are_not_made_through_a_link(self):
@@ -459,7 +368,7 @@ class Shell:
                 self.assertEqual(self.run_script(), 1)
                 self.assertEqual(os.listdir(target), [])
                 self.assertEqual(target.stat().st_mode & 0o7777, 0o755)
-                self.assertEqual([line for line in self.lines() if not line.startswith('mountpoint')], [])
+                self.assertEqual(self.lines(), [])
                 path.unlink()
                 target.rmdir()
 
@@ -467,7 +376,7 @@ class Shell:
         """A start with and without a user of its own when `breaks` has spoilt the folder `name`."""
         for own in (False, True):
             with self.subTest(name, own=own):
-                for old in ('data/reborn', 'run/reborn', 'etc/y2linux/player-user', 'run/y2/player/start-refused'):
+                for old in ('data/reborn', 'run/reborn', 'etc/y2linux/player-user'):
                     if (self.root / old).is_dir() and not (self.root / old).is_symlink():
                         shutil.rmtree(self.root / old)
                     (self.root / old).unlink(missing_ok=True)
@@ -477,9 +386,7 @@ class Shell:
                 self.put('log', '')
                 if own:
                     self.own_user()
-                self.assertEqual(self.run_script(), 0 if own else 1)
-                self.assertEqual(len(self.launched()), int(own), 'the supervisor')
-                self.assertEqual(self.refused(), own)
+                self.assertEqual(self.run_script(), 1)
                 self.assertEqual(self.repaired(), [])
                 self.assertEqual(len(self.lines('dev/kmsg')), int(own))
                 if own:
@@ -498,7 +405,7 @@ class Shell:
             self.broken_folder(name, lambda path: path.write_text('kept'))
 
     def test_a_folder_that_cannot_be_made_shows_the_failure(self):
-        self.write('S90', rooted(S90.read_text(), self.root, PROGRAMS + ('mkdir',)))
+        self.write('ready', rooted(READY.read_text(), self.root, PROGRAMS + ('mkdir',)))
         for name in FOLDERS + ['run/reborn']:
             self.tool('stand/mkdir', 'case "$2" in %s|%s/*) exit 1;; esac\nexec %s "$@"\n'
                       % (self.root / name, self.root / name, shutil.which('mkdir')))
@@ -513,14 +420,14 @@ class Shell:
         for name, body in (('mkdir', real['mkdir'] + ' "$@"\n' + swap), ('chmod', swap + real['chmod'] + ' "$@"\n')):
             with self.subTest(name):
                 shutil.rmtree(self.root / 'data/reborn', ignore_errors=True)
-                self.write('S90', rooted(S90.read_text(), self.root, PROGRAMS + (name,)))
+                self.write('ready', rooted(READY.read_text(), self.root, PROGRAMS + (name,)))
                 self.tool('stand/' + name, body)
                 self.run_script()
                 self.assertTrue(state.is_symlink(), 'no swap')
                 self.assertEqual(target.stat().st_mode & 0o7777, 0o755)
 
     @unittest.skipUnless(NAMESPACE, 'no user namespace to mount in (unshare -rm)')
-    def test_a_full_or_read_only_data_still_reaches_the_supervisor(self):
+    def test_a_full_or_read_only_data_holds_nothing_up(self):
         data = self.root / 'data'
         make = 'mount -t tmpfs -o size=64k t %s; cd %s; echo 1 > .y2data-schema; mkdir -p logs/player %s; ' % (
             data, data, ' '.join(name[5:] for name in FOLDERS))
@@ -531,7 +438,6 @@ class Shell:
                 before = ['unshare', '-rm', 'sh', '-ec', make + then + '\nexec "$@"', 'sh']
                 self.assertEqual(self.run_script(before=before), 0)
                 self.assertEqual(len(self.repaired()), 1, NOT_CALLED)
-                self.assertEqual(len(self.launched()), 1)
 
     # ---- S02y2-data -----------------------------------------------------------------------------------
 
@@ -614,14 +520,58 @@ class Shell:
                 if kmsg:
                     self.assertEqual(len(self.lines('dev/kmsg')), 4)
                     self.put('dev/kmsg', '')
-        # In S90reborn: no owner for the run folder, no trace, no line and no place for the mark.
+        # In player-ready: no owner for the run folder, no trace, no line and no place for the mark.
         self.own_user()
         self.repair('exit 1')
         (root / 'run/y2/boot-trace.jsonl').mkdir()
-        (root / 'run/y2/player/start-refused/x').mkdir(parents=True)
-        self.assertEqual(self.run_script(), 0)
+        self.assertEqual(self.run_script(), 1)
         self.assertEqual(len(self.repaired()), 1, NOT_CALLED)
-        self.assertEqual(len(self.launched()), 1)
+
+    # ---- player-ready: root's files that the player may read --------------------------------------------
+
+    def copied(self):
+        return sorted(path.name for path in (self.root / 'run/y2').iterdir() if path.is_file())
+
+    def test_the_two_files_are_copied_for_the_players_group(self):
+        (self.root / 'usr/share/reborn').mkdir(parents=True)
+        (self.root / 'data/bluetooth').mkdir()
+        self.put('usr/share/reborn/lastfm-api.json', KEY)
+        self.put('data/bluetooth/enabled', '1')
+        self.assertEqual(self.run_script(action='copies'), 0)
+        self.assertEqual(self.copied(), ['bluetooth-enabled', 'lastfm-api.json'])
+        self.assertEqual(self.lines('run/y2/lastfm-api.json'), [KEY])
+        for name in self.copied():
+            self.assertEqual((self.root / 'run/y2' / name).stat().st_mode & 0o7777, 0o640)
+        self.assertEqual(self.lines(), ['chgrp 991 /run/y2/.lastfm-api.json.tmp', 'chgrp 991 /run/y2/.bluetooth-enabled.tmp'])
+        (self.root / 'usr/share/reborn/lastfm-api.json').unlink()
+        self.assertEqual(self.run_script(action='copies'), 0)
+        self.assertEqual(self.copied(), ['bluetooth-enabled'], 'an old copy stays')
+
+    def test_a_copy_that_fails_leaves_none_and_holds_nothing_up(self):
+        (self.root / 'data/bluetooth').mkdir()
+        self.put('data/bluetooth/enabled', '1')
+        self.tool('stand/chgrp', 'exit 1\n')
+        self.assertEqual(self.run_script(action='copies'), 0)
+        self.assertEqual(self.copied(), [])
+        self.tool('stand/chgrp', '')
+        target = self.root / 'elsewhere'
+        target.write_text('kept')
+        (self.root / 'run/y2/bluetooth-enabled').symlink_to(target)
+        (self.root / 'run/y2/.bluetooth-enabled.tmp').symlink_to(target)
+        self.assertEqual(self.run_script(action='copies'), 0)
+        self.assertEqual((target.read_text(), self.copied()), ('kept', ['bluetooth-enabled']))
+        self.assertFalse((self.root / 'run/y2/bluetooth-enabled').is_symlink())
+
+    def test_a_term_while_a_key_is_copied_leaves_no_part_and_says_nothing(self):
+        (self.root / 'usr/share/reborn').mkdir(parents=True)
+        self.put('usr/share/reborn/lastfm-api.json', KEY)
+        self.tool('stand/chgrp', 'echo here >> %s\nsleep 0.5\n' % (self.root / 'log'))
+        start = self.begin(action='copies')
+        self.wait(self.lines)
+        start.terminate()
+        said = start.communicate(timeout=3)
+        self.assertEqual((said, self.copied()), (('', ''), []))
+
 
 
 class BusyBox(Shell, unittest.TestCase):

@@ -81,7 +81,7 @@ is named, holds up its folders below the top, and is `Ready`.
 `media own` walks an ext4 card the same way, at `/run/y2/card`: only root's entries without rights for group or others
 change, and the card's top folder; `lost+found` and other users' entries stay.
 
-**The music beside the player.** Where the player has its own user, S90reborn starts `data-owner repair music --wait`
+**The music beside the player.** Where the player has its own user, the session starts `data-owner repair music --wait`
 in the background and does not wait for its end. It holds `/run/y2/music-owner.lock`; without `--wait` a second one
 ends at once, with it after the first, 15 minutes at most. `/run/y2-live/music-owner.json` has `state` (`Running`,
 `Ready`, `Incomplete`), `boottime_s` (when this repair began) and `changed`, the total of all repairs since the state
@@ -95,7 +95,7 @@ takes a `Running` that began more than 15 minutes ago for an end too, and scans 
 nothing else happens. With anything of that name, a dangling link too, the player is user and group 991 with groups 28,
 29, 992 and 993, no capability in any set, no new privileges, real-time priority 1 at most and an environment of its
 own. The first step that fails ends the start with 125 and one fatal record on stderr whose `details` name the step;
-`reborn-supervise` does not try again then.
+the session does not try again then.
 
 **Subprocesses.** `common.command(argv, timeout=1.0, limit=65536)`: no shell, `stdin` and `stderr` to
 `/dev/null`, own session, `env` exactly `PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C`; on overrun the whole tree is

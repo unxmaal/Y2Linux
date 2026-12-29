@@ -156,11 +156,10 @@ pub(super) const FILES: [&str; 73] = [
     "/data/network/power-save.json",
     STARTUP_MEMORY,
     STARTUP_LOG,
+    "/data/logs/session/*",
     "/data/reborn/logs/*.jsonl",
     "/data/reborn/logs/panic-last.json",
     "/data/reborn/diagnostics/*.tar.gz",
-    // (padding entries keep the array length explicit; never matched)
-    "",
 ];
 
 /// Names looked at in one of the player's folders, and paths taken (as `Root::glob`).

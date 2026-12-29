@@ -75,6 +75,7 @@ def main():
     p.add_argument('--output',default='out/y2linux-platform-v1-build')
     p.add_argument('--resume',choices=['kernel','buildroot','artifacts'])
     p.add_argument('--public',action='store_true',help='RELEASE-49 public image: no aptX/aptX HD (owner decision 2026-10-16)')
+    p.add_argument('--without-reborn',action='store_true',help='the platform alone: no Y2Reborn checkout needed, the launcher (y2-home) is the home')
     p.add_argument('--reuse-userspace',type=Path,help='verified production package whose root/data and rescue binaries are retained')
     p.add_argument('--owner-firmware',type=Path,help='ignored since RELEASE-49 (images carry no radio firmware)')
     a=p.parse_args();out=(PROJECT/a.output).resolve()
@@ -84,11 +85,10 @@ def main():
     out.mkdir(parents=True,exist_ok=True)
     commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=PROJECT,text=True).strip()
     if dirty_source(PROJECT):p.error('commit the reviewed source before building a release candidate')
-    if not REBORN.is_dir() or dirty_source(REBORN):p.error('commit the reviewed Y2Reborn source before building a release candidate')
-    reborn_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=REBORN,text=True).strip()
-    reborn_version=reborn_source_version((REBORN/'Cargo.toml').read_text())
+    if a.without_reborn and a.reuse_userspace:p.error('a reused root has its own home')
+    application={} if a.without_reborn else reborn_identity(p)
     localversion=re.search(r'^CONFIG_LOCALVERSION="([^"]+)"$',(PROJECT/'kernel/config/production.config').read_text(),re.M).group(1)
-    versions={**json.loads((PROJECT/'tools/production/release.json').read_text()),'layout_version':1,'kernel_version':kernel_release_base(PROJECT)+localversion,'data_schema_version':1,'reborn_version':reborn_version,'build_git_commit':commit,'reborn_source_commit':reborn_commit}
+    versions={**json.loads((PROJECT/'tools/production/release.json').read_text()),'layout_version':1,'kernel_version':kernel_release_base(PROJECT)+localversion,'data_schema_version':1,'build_git_commit':commit,**application}
     # RELEASE-49: the MediaTek radio firmware never enters an image; each
     # player takes it from its owner's copy (y2_platform.radiofw).
     if a.owner_firmware:
@@ -150,12 +150,27 @@ def main():
             from tools.production.rescue_tools import rebuild
             rebuild(PROJECT, out, run)
         else:
-            build_userspace(PROJECT,out,source,run,a.public)
+            build_userspace(PROJECT,out,source,run,a.public,not a.without_reborn)
     if stage<=2:
         run(builder+['sh','-c','cd /project && python3 -m tools.build.dev_initramfs --production && Y2_DTS=innioasis-y2-production.dts sh tools/build/dtb.sh && Y2_DTS=innioasis-y2-production.dts Y2_DTB_OUT=/build/y2-recovery.dtb Y2_DTS_DEFINES=-DY2_RECOVERY sh tools/build/dtb.sh && python3 -m tools.validation.dev_artifacts /build --package --production'],'artifact-validation.log')
     print('Built production candidate:',out,flush=True)
 
-def build_userspace(PROJECT,out,source,run,public=False):
+def reborn_identity(p):
+    """The version and commit of the Y2Reborn checkout beside this one."""
+    if not REBORN.is_dir() or dirty_source(REBORN):p.error('commit the reviewed Y2Reborn source before building a release candidate')
+    commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=REBORN,text=True).strip()
+    return {'reborn_version':reborn_source_version((REBORN/'Cargo.toml').read_text()),'reborn_source_commit':commit}
+
+def leave_out_reborn(out,source,run,br):
+    """The launcher (package y2-home) is the image's home; its default was settled with Reborn on."""
+    config=out/'buildroot/.config'
+    run([str(source/'utils/config'),'--file',str(config),'--disable','BR2_PACKAGE_REBORN','--enable','BR2_PACKAGE_Y2_HOME'],'buildroot-home.log')
+    run(br+['olddefconfig'],'buildroot-home.log')
+    text=config.read_text()
+    if 'BR2_PACKAGE_REBORN=y' in text or 'BR2_PACKAGE_Y2_HOME=y' not in text:
+        raise SystemExit('build without Reborn: the launcher is not the configured home')
+
+def build_userspace(PROJECT,out,source,run,public=False,reborn=True):
     br=['make','-C',str(source),'O='+str(out/'buildroot'),'BR2_EXTERNAL='+str(PROJECT/'buildroot')]
     run(br+['y2_production_defconfig'],'buildroot-configure.log')
     if public:
@@ -167,6 +182,7 @@ def build_userspace(PROJECT,out,source,run,public=False):
         config=(out/'buildroot/.config').read_text()
         if 'BR2_PACKAGE_LIBFREEAPTX=y' in config or 'BR2_PACKAGE_Y2_CODEC_APTX=y' in config:
             raise SystemExit('public build: aptX still configured')
+    if not reborn:leave_out_reborn(out,source,run,br)
     (out/'codec-variant').write_text(('public' if public else 'private')+'\n')
     # Buildroot never removes files of dropped or replaced packages from its
     # target directory (a reused workspace kept libfreeaptx and the full FDK
@@ -185,13 +201,13 @@ def build_userspace(PROJECT,out,source,run,public=False):
     # three expensive ones (Reborn ≈13 s, bluez-alsa ≈7 s, fdk-aac ≈4 s) are
     # rebuilt only when their recorded inputs changed; the codec packages
     # follow the public/private variant and the AAC source.
-    inputs=expensive_package_inputs(PROJECT,out,public)
+    inputs=expensive_package_inputs(PROJECT,out,public,reborn)
     stamp=out/'buildroot/.y2-package-inputs.json'
     try: previous=json.loads(stamp.read_text())
     except (OSError,ValueError): previous={}
     stale=[name for name,key in inputs.items() if previous.get(name)!=key or not any((out/'buildroot/build').glob(name+'-*'))]
     stamp.unlink(missing_ok=True) # A failed build below must not look current.
-    rebuild=['y2-connectivity','y2-gpu-check','y2-update','y2-mtp',*stale]
+    rebuild=['y2-session','y2-connectivity','y2-gpu-check','y2-update','y2-mtp',*stale]
     if ppd and (out/'buildroot/build').is_dir():
         # Each package's view holds copies of its dependencies: a rebuilt
         # package must also rebuild everything that depends on it.
@@ -213,11 +229,11 @@ def build_userspace(PROJECT,out,source,run,public=False):
     run([cc,'-Os','-Wall','-Wextra','-Werror','tools/production/offline-charge.c','-o',str(out/'y2-offline-charge')],'offline-charge-build.log')
     run(['python3','tools/development/audio-fixtures.py',str(out/'audio')],'audio-fixtures.log')
     run(br+['-j'+JOBS,'all'],'buildroot-build.log')
-    run(['python3','tools/production/verify-ffmpeg.py','--buildroot-output',str(out/'buildroot')],
-        'ffmpeg-verify.log')
+    run(['python3','tools/production/verify-ffmpeg.py','--buildroot-output',str(out/'buildroot'),
+         *([] if reborn else ['--without-reborn'])],'ffmpeg-verify.log')
     stamp.write_text(json.dumps(inputs,indent=2,sort_keys=True)+'\n')
 
-def expensive_package_inputs(PROJECT,out,public):
+def expensive_package_inputs(PROJECT,out,public,reborn=True):
     """Identity of everything the expensive packages are built from."""
     def git(repo,spec):
         return subprocess.check_output(['git','rev-parse',spec],cwd=repo,text=True).strip()
@@ -231,11 +247,11 @@ def expensive_package_inputs(PROJECT,out,public):
     variant='public' if public else 'private'
     def key(*parts):
         return hashlib.sha256('\n'.join([*common,*parts]).encode()).hexdigest()
+    # REBORN_BUILD_ID is the Reborn commit; the package's install files
+    # live in this repository.
+    player={'reborn':key(git(REBORN,'HEAD'),git(PROJECT,'HEAD:buildroot/package/reborn'))} if reborn else {}
     return {
-        # REBORN_BUILD_ID is the Reborn commit; reborn-splash.c and the
-        # package's install files live in this repository.
-        'reborn':key(git(REBORN,'HEAD'),git(PROJECT,'HEAD:buildroot/package/reborn'),
-                     git(PROJECT,'HEAD:tools/graphics/reborn-splash.c')),
+        **player,
         'fdk-aac':key(variant),
         'bluez-alsa':key(variant,git(PROJECT,'HEAD:buildroot/patches/bluez-alsa')),
         # Buildroot's stamps do not see a changed component list (the

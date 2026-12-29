@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""Make apps for Y2Linux (docs/developer/APP-GUIDE.md). Needs Python 3.9, a C compiler and, for the player, an ARM one:
+
+  Debian, Ubuntu:  sudo apt install gcc libsdl2-dev pkg-config gcc-arm-linux-gnueabihf
+
+  y2app new "My App"        a folder with a small app that works
+  y2app sim [APP]           run it here, in a window
+  y2app build [APP]         build it for the player: APP/build/<id>/
+  y2app check [APP]         would the player and the store take it?
+  y2app pack [APP]          build and check it; a zip to share, a tar.gz for the store
+  y2app install [APP] --to STORAGE     build it and copy it into Apps on a mounted SD card or player
+"""
+import argparse
+import gzip
+import io
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unicodedata
+import zipfile
+import zlib
+from pathlib import Path
+
+SDK = Path(__file__).resolve().parent
+API = 2
+PERMISSIONS = {"sound": "play sound", "network": "use the internet", "files": "read Internal Storage and the SD card",
+               "vibration": "vibrate", "full_access": "change everything on the player"}
+FIELDS = {"schema": int, "id": str, "name": str, "version": str, "api": int, "role": str, "exec": str, "args": list,
+          "description": str, "permissions": list}
+LIBRARY = ("y2draw.c", "y2font.c", "y2picture.c", "y2system.c", "y2ui.c")
+WARN = ["-Wall", "-Wextra"]
+ARM = ["-mcpu=cortex-a7", "-mfpu=neon-vfpv4", "-mfloat-abi=hard", "-mthumb"]
+COMPILERS = ("arm-linux-gnueabihf-gcc", "arm-none-linux-gnueabihf-gcc", "armv7l-linux-gnueabihf-gcc",
+             str(SDK.parent / "out/build/buildroot/host/bin/arm-linux-gcc"))
+# What the player has for apps; anything else goes into the app itself.
+LIBRARIES = {"libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libresolv.so.2", "libgcc_s.so.1",
+             "ld-linux-armhf.so.3", "libasound.so.2", "libcurl.so.4", "libz.so.1"}
+GLIBC = (2, 44)
+ICON_MAX = 256 * 1024
+FILES_MAX, BYTES_MAX = 500, 24 << 20
+SCRIPT = "wait 700; shot 1-start; wheel 2; wait 300; shot 2-wheel; select; wait 700; shot 3-select; end"
+
+
+class Problem(Exception):
+    """What the maker has to change."""
+
+
+# ---- The manifest, as the player reads it (platform/crates/y2-platform/src/commands/session/catalog.rs) ----
+
+def fits(text, longest: int) -> bool:
+    return isinstance(text, str) and 1 <= len(text) <= longest and not any(unicodedata.category(c) == "Cc" for c in text)
+
+
+def manifest_problems(manifest) -> list[str]:
+    if not isinstance(manifest, dict):
+        return ["manifest.json is not one { … }"]
+    said = [f'manifest.json has an unknown field "{name}"' for name in manifest if name not in FIELDS]
+    for name in ("schema", "id", "name", "version", "api", "role", "exec"):
+        if name not in manifest:
+            said.append(f'manifest.json has no "{name}"')
+    for name, kind in FIELDS.items():
+        if name in manifest and (not isinstance(manifest[name], kind) or isinstance(manifest[name], bool)):
+            said.append(f'"{name}" in manifest.json is not {"a number" if kind is int else "a list" if kind is list else "a text"}')
+    if said:
+        return said
+    named = manifest.get("permissions", [])
+    path = manifest["exec"].split("/")
+    rules = [
+        (manifest["schema"] == 1, '"schema" has to be 1'),
+        (1 <= manifest["api"] <= API, f'"api" has to be {API}'),
+        (re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,47}", manifest["id"]),
+         '"id" may have small letters, digits, - and . and starts with a letter or digit'),
+        (fits(manifest["name"], 40), '"name" has to have 1 to 40 characters'),
+        (fits(manifest["version"], 32), '"version" has to have 1 to 32 characters'),
+        ("description" not in manifest or fits(manifest["description"], 200), '"description" has more than 200 characters'),
+        (manifest["role"] in ("app", "home"), '"role" has to be "app" or "home"'),
+        (fits(manifest["exec"], 200) and not any(part in ("", ".", "..") for part in path),
+         '"exec" has to be a file in the app\'s folder'),
+        (len(manifest.get("args", [])) <= 16 and all(fits(a, 256) for a in manifest.get("args", [])),
+         '"args" may have 16 texts of 256 characters'),
+        (all(isinstance(p, str) and p in PERMISSIONS for p in named), f'"permissions" may have {", ".join(PERMISSIONS)}'),
+        (len(set(map(str, named))) == len(named), '"permissions" names one twice'),
+        (manifest["api"] > 1 or not named, '"permissions" need "api": 2'),
+        (manifest["role"] != "home" or manifest["api"] == 1 or "full_access" in named,
+         'a "home" needs the permission "full_access"')]
+    return [text for good, text in rules if not good]
+
+
+def read_manifest(folder: Path) -> dict:
+    path = folder / "manifest.json"
+    if not path.is_file():
+        raise Problem(f"{folder} has no manifest.json")
+    if path.stat().st_size > 16384:
+        raise Problem("manifest.json is larger than 16 KB")
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise Problem(f"manifest.json can't be read: {error}") from None
+    if said := manifest_problems(manifest):
+        raise Problem("\n".join(said))
+    return manifest
+
+
+# ---- The program ----
+
+def elf_problems(data: bytes) -> list[str]:
+    """Whether a program can run on the player: ARM, hard float, its libraries and its C library's version."""
+    if data[:4] != b"\x7fELF":
+        return ["it is not a program"]
+    try:
+        if data[4:6] != b"\x01\x01" or struct.unpack_from("<H", data, 18)[0] != 40:
+            return ["it is not built for the player (32 bit ARM): use y2app build"]
+        head, flags, size, count = struct.unpack_from("<I4xI2xHH", data, 28)
+        said = [] if flags & 0x400 else ["it is not built for hard float (gnueabihf)"]
+        parts = [struct.unpack_from("<8I", data, head + i * size) for i in range(count)]
+        loads = [(p[2], p[1], p[4]) for p in parts if p[0] == 1]
+
+        def place(address: int) -> int:
+            return next(address - start + at for start, at, length in loads if start <= address < start + length)
+
+        dynamic = next(((p[1], p[4]) for p in parts if p[0] == 2), None)
+        if not dynamic:
+            return said
+        entries = [struct.unpack_from("<iI", data, at) for at in range(dynamic[0], sum(dynamic), 8)]
+        value = dict(entries)
+        strings = place(value[5])
+
+        def text(at: int) -> str:
+            return data[strings + at:data.index(b"\0", strings + at)].decode("ascii", "replace")
+
+        needed = [text(at) for tag, at in entries if tag == 1]
+        said += [f"it needs {name}, which the player has not got for apps: link it in" for name in needed
+                 if name not in LIBRARIES]
+        at, left = (place(value[0x6FFFFFFE]) if 0x6FFFFFFE in value else 0), value.get(0x6FFFFFFF, 0)
+        while left:
+            _, names, _, first, after = struct.unpack_from("<HHIII", data, at)
+            inner = at + first
+            for _ in range(names):
+                name, further = struct.unpack_from("<8xII", data, inner)
+                version = re.fullmatch(r"GLIBC_(\d+)\.(\d+)(\.\d+)?", text(name))
+                if version and (int(version[1]), int(version[2])) > GLIBC:
+                    said.append(f"it needs {text(name)}, the player has {GLIBC[0]}.{GLIBC[1]}: build with an older compiler package")
+                inner += further
+            at, left = at + after, left - 1
+        return sorted(set(said))
+    except (struct.error, ValueError, KeyError, StopIteration, IndexError):
+        return ["it is damaged"]
+
+
+def files_of(folder: Path) -> dict[str, bytes]:
+    """Every file of a built app; links and too much refuse it."""
+    found, total = {}, 0
+    for path in sorted(folder.rglob("*")):
+        name = path.relative_to(folder).as_posix()
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise Problem(f"{name} is not a plain file")
+        if path.is_file():
+            total += path.stat().st_size
+            if len(found) >= FILES_MAX or total > BYTES_MAX:
+                raise Problem(f"the app has more than {FILES_MAX} files or {BYTES_MAX >> 20} MB")
+            found[name] = path.read_bytes()
+    return found
+
+
+def icon_problems(data: bytes) -> list[str]:
+    """icon.png: a square picture the player opens as it is."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR" or len(data) < 24:
+        return ["icon.png is not a PNG picture"]
+    width, height = struct.unpack_from(">II", data, 16)
+    said = [] if width == height and 80 <= width <= 512 else ["icon.png has to be square, 80 to 512 pixels wide"]
+    return said + (["icon.png is larger than 256 KB"] if len(data) > ICON_MAX else [])
+
+
+def check_built(folder: Path) -> tuple[dict, dict[str, bytes]]:
+    manifest, files = read_manifest(folder), files_of(folder)
+    said = icon_problems(files["icon.png"]) if "icon.png" in files else []
+    for name in files:
+        if len(name) > 120 or name.count("/") > 4 or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9 ._-]*(/[A-Za-z0-9_][A-Za-z0-9 ._-]*)*", name) \
+                or any(part.endswith((" ", ".")) for part in name.split("/")):
+            said.append(f"the name {name!r} doesn't work on every card: use letters, digits, - and _")
+    if len({name.lower() for name in files}) != len(files):
+        said.append("two files differ only in capital letters, which are one file on a card")
+    if manifest["exec"] not in files:
+        said.append(f'there is no {manifest["exec"]}, which "exec" names')
+    said += [f"{name}: {text}" for name, data in files.items()
+             if name == manifest["exec"] or data[:4] == b"\x7fELF" for text in elf_problems(data)]
+    if said:
+        raise Problem("\n".join(said))
+    return manifest, files
+
+
+# ---- Building ----
+
+def sources(app: Path) -> list[Path]:
+    found = [path for path in sorted(app.rglob("*")) if path.suffix in (".c", ".cpp", ".cc") and path.is_file()
+             and not any(part in ("build", "assets") or part.startswith(".") for part in path.relative_to(app).parts[:-1])]
+    if not found:
+        raise Problem(f"{app} has no .c or .cpp file")
+    return found
+
+
+def arm_compiler() -> str:
+    if own := os.environ.get("Y2_CC"):
+        return own
+    for name in COMPILERS:
+        if found := shutil.which(name):
+            return found
+    raise Problem("There is no compiler for the player.\n  Debian, Ubuntu: sudo apt install gcc-arm-linux-gnueabihf\n"
+                  "  Others: an \"arm-none-linux-gnueabihf\" toolchain of Arm in the PATH, or Y2_CC=/path/to/gcc")
+
+
+def compile_app(app: Path, compiler: str, backend: str, flags: list[str], target: Path, last: list[str]) -> None:
+    """All sources of the app and the library, in one program."""
+    own, plus = sources(app), compiler
+    if any(path.suffix != ".c" for path in own):
+        plus = re.sub(r"gcc$", "g++", compiler)
+        last = ["-static-libstdc++", "-static-libgcc", *last]
+    with tempfile.TemporaryDirectory() as work:
+        jobs, objects = [], []
+        for index, path in enumerate([*own, *(SDK / "c" / name for name in (backend, *LIBRARY))]):
+            c = path.suffix == ".c"
+            objects.append(f"{work}/{index}.o")
+            command = [compiler if c else plus, "-std=gnu11" if c else "-std=gnu++17", *flags, *WARN, f"-I{SDK / 'c'}",
+                       f"-ffile-prefix-map={app}=.", f"-ffile-prefix-map={SDK}=sdk", "-c", str(path), "-o", objects[-1]]
+            jobs.append(subprocess.Popen(command))
+        failed = [job.wait() for job in jobs]
+        if any(failed) or subprocess.run([plus, *flags, *objects, *last, "-lm", "-ldl", "-o", str(target)]).returncode:
+            raise Problem("It doesn't compile; the compiler says why above.")
+
+
+def build(app: Path) -> Path:
+    manifest = read_manifest(app)
+    out = app / "build" / manifest["id"]
+    shutil.rmtree(out, ignore_errors=True)
+    program = out / manifest["exec"]
+    program.parent.mkdir(parents=True)
+    flags = [*ARM, "-Os", "-ffunction-sections", "-fdata-sections", "-fPIE", "-fstack-protector-strong"]
+    compile_app(app, arm_compiler(), "y2player.c", flags, program, ["-pie", "-Wl,--gc-sections,-z,relro,-z,now,--build-id=none", "-s"])
+    shutil.copyfile(app / "manifest.json", out / "manifest.json")
+    if (app / "assets").is_dir():
+        shutil.copytree(app / "assets", out / "assets", symlinks=True)
+    for path in (*app.glob("icon.png"), *app.glob("LICENSE*")):
+        shutil.copyfile(path, out / path.name)
+    check_built(out)
+    return out
+
+
+# ---- Packages ----
+
+def tar_gz(files: dict[str, bytes]) -> bytes:
+    """The store's package: plain files alone; the same files make the same bytes."""
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as packed, \
+            tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, data in sorted(files.items()):
+            entry = tarfile.TarInfo(name)
+            entry.size, entry.mode = len(data), 0o644
+            tar.addfile(entry, io.BytesIO(data))
+    return out.getvalue()
+
+
+def make_zip(app_id: str, files: dict[str, bytes]) -> bytes:
+    """For a computer: to unpack on a storage of the player."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as packed:
+        for name, data in sorted(files.items()):
+            packed.writestr(zipfile.ZipInfo(f"Apps/{app_id}/{name}", (2026, 1, 1, 0, 0, 0)), data, zipfile.ZIP_DEFLATED)
+    return out.getvalue()
+
+
+# ---- The simulator ----
+
+def png(ppm: bytes) -> bytes:
+    _, size, _, pixels = ppm.split(b"\n", 3)
+    width, height = map(int, size.split())
+    rows = b"".join(b"\0" + pixels[y * width * 3:(y + 1) * width * 3] for y in range(height))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) \
+        + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
+
+
+def sdl() -> tuple[list[str], list[str]]:
+    if not shutil.which("pkg-config"):
+        return [], []
+    asked = [subprocess.run(["pkg-config", what, "sdl2"], capture_output=True, text=True) for what in ("--cflags", "--libs")]
+    if any(a.returncode for a in asked):
+        return [], []
+    return ["-DY2_SIM_SDL", *asked[0].stdout.split()], asked[1].stdout.split()
+
+
+def simulate(app: Path, script: str | None = None, shots: Path | None = None, storages: Path | None = None) -> None:
+    """Build the app for this computer, with the checks of the compiler, and run it."""
+    manifest = read_manifest(app)
+    work = app / "build" / "sim"
+    data = work / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    flags, last = ([], []) if script else sdl()
+    if not flags and not script:
+        raise Problem("The window needs SDL 2.  Debian, Ubuntu: sudo apt install libsdl2-dev pkg-config")
+    program = work / "app"
+    compile_app(app, os.environ.get("CC", "gcc"), "y2sim.c",
+                ["-g", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", *flags], program, last)
+    if (app / "assets").is_dir():
+        shutil.rmtree(work / "assets", ignore_errors=True)
+        shutil.copytree(app / "assets", work / "assets")
+    environment = {**os.environ, "Y2_PROGRAM_ID": manifest["id"], "Y2_PROGRAM_DATA": str(data), "HOME": str(data),
+                   "Y2_SIM_PERMISSIONS": " ".join(manifest.get("permissions", [])), "ASAN_OPTIONS": "detect_leaks=0:hard_rss_limit_mb=1024"}
+    environment.pop("Y2_SIM_SCRIPT", None)
+    if storages:
+        environment["Y2_SIM_FILES"] = str(storages.resolve())
+    if script:
+        environment["Y2_SIM_SCRIPT"] = script
+    with tempfile.TemporaryDirectory() as taken:
+        environment["Y2_SIM_SHOTS"] = taken
+        try:
+            ended = subprocess.run([str(program), *manifest.get("args", [])], cwd=work, env=environment,
+                                   timeout=60 if script else None).returncode
+        except subprocess.TimeoutExpired:
+            raise Problem("It did not end within a minute: leave when y2_wait says Y2_END.") from None
+        if shots:
+            shots.mkdir(parents=True, exist_ok=True)
+            for path in sorted(Path(taken).glob("*.ppm")):
+                (shots / f"{path.stem}.png").write_bytes(png(path.read_bytes()))
+    if ended:
+        raise Problem(f"The app stopped with an error ({ended}).")
+
+
+# ---- Commands ----
+
+def new(name: str, parent: Path) -> Path:
+    app_id = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()).strip("-")[:40]
+    if not app_id or not fits(name, 40):
+        raise Problem("The name needs a letter or digit from A to Z and at most 40 characters.")
+    app = parent / app_id
+    if app.exists():
+        raise Problem(f"{app} is there already.")
+    app.mkdir(parents=True)
+    shutil.copyfile(SDK / "hello/hello.c", app / "main.c")
+    manifest = {"schema": 1, "id": app_id, "name": name, "version": "1", "api": API, "role": "app", "exec": app_id,
+                "description": "What it does, in a sentence.", "permissions": []}
+    (app / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+    (app / "screenshots.txt").write_text(SCRIPT.replace("; ", "\n") + "\n")
+    (app / ".gitignore").write_text("/build/\n")
+    return app
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="y2app", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("new").add_argument("name")
+    each = {name: commands.add_parser(name) for name in ("sim", "build", "check", "pack", "install")}
+    for command in each.values():
+        command.add_argument("app", nargs="?", type=Path, default=Path("."))
+    each["sim"].add_argument("--files", type=Path, metavar="DIR", help="DIR/internal and DIR/sd are the storages")
+    each["sim"].add_argument("--shots", type=Path, metavar="DIR", help="no window: run screenshots.txt, pictures into DIR")
+    each["sim"].add_argument("--script", help='with --shots: the steps, such as "wheel 2; select; shot list; end"')
+    each["install"].add_argument("--to", type=Path, required=True, metavar="STORAGE")
+    args = parser.parse_args()
+    try:
+        if args.command == "new":
+            app = new(args.name, Path("."))
+            print(f"{app}/ is ready: change main.c, then  y2app sim {app}")
+            return 0
+        app = args.app.resolve()
+        if args.command == "sim":
+            steps = app / "screenshots.txt"
+            script = args.script or (steps.read_text() if steps.is_file() else SCRIPT) if args.shots or args.script else None
+            simulate(app, script, args.shots, args.files)
+            return 0
+        out = build(app)
+        manifest, files = check_built(out)
+        print(f"{manifest['name']} {manifest['version']}: {len(files)} files, {sum(map(len, files.values())) // 1024} KB")
+        wants = [PERMISSIONS[p] for p in manifest.get("permissions", [])]
+        print("It may " + (", ".join(wants) if wants else "use the screen and the buttons only") + ".")
+        if args.command == "pack":
+            for ending, data in (("zip", make_zip(manifest["id"], files)), ("tar.gz", tar_gz(files))):
+                path = app / "build" / f"{manifest['id']}-{manifest['version']}.{ending}"
+                path.write_bytes(data)
+                print(path)
+        elif args.command == "install":
+            if not args.to.is_dir():
+                raise Problem(f"{args.to} is not there. Is it mounted?")
+            place = args.to / "Apps" / manifest["id"]
+            if place.exists():
+                if read_manifest(place)["id"] != manifest["id"]:
+                    raise Problem(f"{place} is another app.")
+                shutil.rmtree(place)
+            for name, data in files.items():
+                (place / name).parent.mkdir(parents=True, exist_ok=True)
+                (place / name).write_bytes(data)
+            print(f"Copied to {place}. On the player: Home, Apps, {manifest['name']}, Install.")
+        else:
+            print(out)
+    except Problem as problem:
+        print(problem, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

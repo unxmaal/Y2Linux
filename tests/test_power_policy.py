@@ -231,6 +231,16 @@ int main(void){
   assert(settle==md[n][0] && regs[SPM_CLK_SETTLE/4]==md[n][1]);
  }
  md_adds=0;
+ /* F87 follow-up: the PCM waits for MD1's sleep, except while MD1 has no power (both copies) and its
+  * request is still raised; CONN always counts. */
+ static const struct { unsigned status, status_s, request, md; } standby[]={
+  {0x314c,0x314c,0,1},{0x314c,0x314c,1,0},{0x314d,0x314d,1,1},{0x314d,0x314c,1,1},{0x314c,0x314d,1,1}};
+ for(unsigned n=0;n<sizeof standby/sizeof standby[0];n++){
+  reset();regs[SPM_PWR_STATUS/4]=standby[n].status;regs[SPM_PWR_STATUS_S/4]=standby[n].status_s;
+  if(standby[n].request)regs[SPM_PCM_REG13_DATA/4]|=R13_MD_SRCCLKENI;
+  assert(!y2_spm_suspend_arm(&io,0x81000000,0,Y2_SPM_TIMER,&settle) && armed==1);
+  assert(regs[SPM_AP_STANBY_CON/4]==((1U<<20)|(standby[n].md<<19)|(1U<<4)));
+ }
  /* Backoff (power plan 2026-11-24): the longest allowed period is armed exactly, watchdog +30 s. */
  reset();regs[SPM_PWR_STATUS/4]=regs[SPM_PWR_STATUS_S/4]=0x314c;
  assert(!y2_spm_suspend_arm(&io,0x81000000,0,Y2_SPM_TICKS(Y2_SPM_MAINTENANCE_MAX_S),&settle) && armed==1);

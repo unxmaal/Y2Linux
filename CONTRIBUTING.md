@@ -28,12 +28,15 @@ description to link an approved issue. Typo fixes and other changes of at most 2
 - **Skins:** new skins as skin folders, and fixes to existing ones ([how to make one](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/skins.md)).
 - **Documentation and tests** for what is already there.
 
+**A program of your own needs none of this.** Apps and start screens are installed beside Reborn and live in your own
+repository: [Make an app](docs/developer/APP-GUIDE.md), [submit it to the app store](https://schulzcode.github.io/Y2Reborn/apps/submit.html).
+
 ## What is not taken until 1.0
 
 - Changes to the **sound path**: wired output stays 16-bit, 44.1 kHz; no 24-bit, 48 kHz or bit-perfect modes,
   not even as an experimental setting. Some players fail with them (#52, #54), and nobody can test every player.
-- New features and integrations: media servers (Navidrome, Jellyfin, Subsonic, Plex), sync, SDKs and APIs for
-  other software, plugins, new video features, podcasts, prototype or hidden screens.
+- New features and integrations: media servers (Navidrome, Jellyfin, Subsonic, Plex), sync, interfaces into
+  Reborn for other software, plugins, new video features, podcasts, prototype or hidden screens.
 - New settings, new defaults, kernel, charging, sleep and update changes, unless the maintainer asked for them in
   an issue.
 

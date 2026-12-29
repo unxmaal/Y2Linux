@@ -1,5 +1,5 @@
 //! The ordered, bounded shutdown steps of an intent, with their pmsg trail (F39/F50 watchdog, F57
-//! long-press reset), the panel blanking and Reborn's kill.
+//! long-press reset), the panel blanking and the kill of the program in front.
 //!
 //! Below a fixture root nothing here signals a process or starts a power command: the steps' commands
 //! get the fixture answers (`y2p_core::command`) and the kill step runs only on the real root.
@@ -11,7 +11,7 @@ use std::{
 pub use y2p_contract::power::Step;
 use y2p_core::{
     command,
-    power_identity::{process_identity, ProcessIdentity},
+    front::{self, ProcessIdentity},
     Root,
 };
 
@@ -140,17 +140,19 @@ impl Coordinator {
         if !self.intent.as_ref().is_some_and(|i| i.ready()) {
             results.push(("backlight_early".into(), backlight_off(&self.root)));
         }
-        let reborn = self.step("S90reborn", Some(&["/etc/init.d/S90reborn", "stop"]), 3.0);
-        results.push(("S90reborn".into(), reborn));
+        // Read before the stop: a stopped session removes its record.
+        let running = [front::program(&self.root), front::session(&self.root)];
+        let session = self.step(
+            "S90y2-session",
+            Some(&["/etc/init.d/S90y2-session", "stop"]),
+            3.0,
+        );
+        results.push(("S90y2-session".into(), session));
         // Stop/reap failure cannot extend the battery grace indefinitely.
         self.begin("kill");
-        for (name, executable) in [
-            ("process", "/usr/bin/reborn"),
-            ("supervisor", "/usr/libexec/reborn-supervise"),
-        ] {
-            let identity = process_identity(&self.root, name, executable);
-            if let Some(identity) = identity.filter(|_| self.root.is_real()) {
-                kill(&self.root, name, executable, &identity);
+        if self.root.is_real() {
+            for identity in running.into_iter().flatten() {
+                kill(&self.root, &identity);
             }
         }
         // Reborn presents its shutdown transition, ends on a black frame and
@@ -330,7 +332,7 @@ impl Coordinator {
 }
 
 /// SIGKILL through a pidfd, after checking the identity once more (only on the real root).
-fn kill(root: &Root, name: &str, executable: &str, identity: &ProcessIdentity) {
+fn kill(root: &Root, identity: &ProcessIdentity) {
     let Ok(pidfd) = libc::pid_t::try_from(identity.pid)
         .map_err(drop)
         .and_then(|pid| y2p_core::sys::pidfd_open(pid).map_err(drop))
@@ -338,7 +340,31 @@ fn kill(root: &Root, name: &str, executable: &str, identity: &ProcessIdentity) {
         return;
     };
     // The pidfd pins the process: a pid reused after the identity check is never signalled.
-    if process_identity(root, name, executable).as_ref() == Some(identity) {
+    if front::live(root, identity.pid).as_ref() == Some(identity) {
         let _ = y2p_core::sys::pidfd_send_signal(std::os::fd::AsFd::as_fd(&pidfd), libc::SIGKILL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_process_that_was_recorded_is_killed() {
+        let root = Root::new("/");
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let program = front::live(&root, child.id().into()).unwrap();
+        let before = ProcessIdentity {
+            start_ticks: program.start_ticks - 1,
+            ..program
+        };
+        kill(&root, &before);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(child.try_wait().unwrap().is_none());
+        kill(&root, &program);
+        assert!(!child.wait().unwrap().success());
     }
 }

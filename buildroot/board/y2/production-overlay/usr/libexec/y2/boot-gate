@@ -1,8 +1,8 @@
 #!/bin/sh
-# Wait, bounded, for the platform services and the system bus Reborn needs. The
-# radios come up behind its first screen: their clients keep looking for them.
+# Wait, bounded, for the platform services and the system bus the program in front
+# needs. The radios come up behind its first screen: their clients keep looking for them.
 # Each real step is reported to the early splash as a boot milestone.
-# The wait never blocks boot for good: after the limit Reborn starts anyway.
+# The wait never blocks boot for good: after the limit it starts anyway.
 limit=${1:-45}
 phase=/run/reborn-splash/phase
 milestone() { [ ! -d /run/reborn-splash ] || printf '%s\n' "$1" > "$phase"; }

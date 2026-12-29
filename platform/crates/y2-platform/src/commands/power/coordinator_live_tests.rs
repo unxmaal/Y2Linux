@@ -8,18 +8,11 @@ const STATE: &str = "/run/y2-live/shutdown.json";
 
 fn player() -> Fixture {
     let fixture = Fixture::new();
-    fixture
-        .put("/proc/sys/kernel/random/boot_id", "one")
-        .put("/run/y2/player/process.pid", "123")
-        .put(
-            "/proc/123/stat",
-            &format!("123 (reborn) S {} 900", ["0"; 18].join(" ")),
-        );
-    std::os::unix::fs::symlink(
-        fixture.path("/usr/bin/reborn"),
-        fixture.path("/proc/123/exe"),
-    )
-    .unwrap();
+    fixture.put("/proc/sys/kernel/random/boot_id", "one").put(
+        "/proc/123/stat",
+        &format!("123 (reborn) S {} 900", ["0"; 18].join(" ")),
+    );
+    crate::testing::front(&fixture, 123, 900);
     fixture
 }
 

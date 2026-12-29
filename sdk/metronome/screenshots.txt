@@ -1,0 +1,7 @@
+wait 200
+shot 1-start
+wheel 20
+select
+wait 300
+shot 2-ticking
+end

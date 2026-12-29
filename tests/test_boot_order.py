@@ -102,17 +102,15 @@ class BootOrder(unittest.TestCase):
 
     # ---- order ---------------------------------------------------------------------------------------
 
-    def test_reborn_is_installed_last_and_everything_else_runs_before_it(self):
-        package = ROOT / 'buildroot/package/reborn'
-        self.assertTrue((package / 'S90reborn').is_file())
-        self.assertFalse((package / 'S05reborn').exists())
-        recipe = (package / 'reborn.mk').read_text()
-        self.assertIn('/etc/init.d/S90reborn', recipe)
-        self.assertNotIn('install -D -m 0755 $(REBORN_PKGDIR)/S05reborn', recipe)
+    def test_the_session_is_installed_last_and_everything_else_runs_before_it(self):
+        package = ROOT / 'buildroot/package/y2-session'
+        self.assertIn('/etc/init.d/S90y2-session', (package / 'y2-session.mk').read_text())
+        # Reborn's package installs Reborn, no part of the boot.
+        self.assertNotRegex((ROOT / 'buildroot/package/reborn/reborn.mk').read_text(), 'init.d|libexec')
         numbers = [int(m.group(1)) for m in
                    (re.match(r'S(\d\d)', p.name) for p in (OVERLAY / 'etc/init.d').iterdir()) if m]
         self.assertLess(max(numbers), 90)
-        script = (package / 'S90reborn').read_text()
+        script = (package / 'S90y2-session').read_text()
         self.assertLess(script.index('boot-gate'), script.index('start-stop-daemon -S'))
         # The platform's power-off and maintenance service names: platform/crates/y2-platform/src/
         # commands/boot_tests.rs.
@@ -120,7 +118,7 @@ class BootOrder(unittest.TestCase):
     def test_rcs_runs_scripts_in_order_reports_milestones_and_keeps_a_trace(self):
         tree = self.tree
         order = tree.path('run/ran')
-        for name in ('S01syslogd', 'S02y2-data', 'S03seedrng', 'S40bluetoothd', 'S42y2-readiness', 'S90reborn'):
+        for name in ('S01syslogd', 'S02y2-data', 'S03seedrng', 'S40bluetoothd', 'S42y2-readiness', 'S90y2-session'):
             script = tree.path('etc/init.d') / name
             script.write_text(f'#!/bin/sh\necho "$0 $1" >> {order}\n')
             script.chmod(0o755)
@@ -129,7 +127,7 @@ class BootOrder(unittest.TestCase):
         result = subprocess.run([*SH, str(rcs)], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         ran = [line.split()[0].rsplit('/', 1)[1] for line in order.read_text().splitlines()]
-        self.assertEqual(ran, ['S01syslogd', 'S02y2-data', 'S03seedrng', 'S40bluetoothd', 'S42y2-readiness', 'S90reborn'])
+        self.assertEqual(ran, ['S01syslogd', 'S02y2-data', 'S03seedrng', 'S40bluetoothd', 'S42y2-readiness', 'S90y2-session'])
         trace = [json.loads(line) for line in tree.path('run/y2/boot-trace.jsonl').read_text().splitlines()]
         self.assertEqual([t['script'] for t in trace], ran)
         self.assertTrue(all(t['end_s'] >= t['start_s'] for t in trace))

@@ -40,6 +40,7 @@ pub struct Reborn {
 
 impl Reborn {
     pub fn serve(fixture: &Fixture, handler: Handler) -> Reborn {
+        crate::testing::front(fixture, 4242, 1);
         let path = fixture.path("/run/reborn/control.sock");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let listener = UnixListener::bind(&path).unwrap();
