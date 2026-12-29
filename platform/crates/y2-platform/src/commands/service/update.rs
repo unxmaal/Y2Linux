@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(fixture.read("/data/updates/download.json"), staging);
     }
 
-    /// A check has 100 s for Wi-Fi, the clock and the network, so it does not wait for a busy storage.
+    /// A check has 100 s for Wi-Fi, the clock and the network: it does not wait for busy storage.
     #[test]
     fn only_a_download_waits_for_a_busy_storage() {
         let _serial = test_serial();
