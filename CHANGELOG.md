@@ -8,6 +8,8 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- An update, an upload or an export no longer stops because the player's storage is slow to answer once, just after much was written to it. It is asked again with more time. A check for updates is not kept waiting. (#148)
+- When storage is changed or ejected, the service that is told of it is signalled so that no other program can get the signal. Before, one that had just taken over its process number could be ended by it. (#147)
 - The readme is rewritten: what the system is and what this fork adds, then installing, using, each feature, and development last. It says how an image of this fork is got and updated. (#146)
 - The power service is started again however often it fails, in the end once a minute. Before, five quick failures left the player without sleep and without its shutdown at a low battery until the next start. (#120)
 - The image carries the Tailscale program. Nothing starts it by itself. (#126)
@@ -31,6 +33,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - The image build has a step of its own for Tailscale and one for the fonts. A change of the updater or of the small tools builds neither again. (#142)
 - `tools/update/over_ssh.py` reports a finished update also when the player has no Internal Storage, and waits up to 40 minutes for a player that goes back. (#137)
 - The player no longer accepts updates signed with upstream's development key, which could also install older versions. (#139)
+- An update that hangs is tried three times. Then the player says so, and turns off if nobody presses Power or connects a computer. Before, it restarted until the battery was empty. (#144)
 - `tools/update/over_ssh.py` no longer lends the player the SSH keys of the computer it runs on, whatever the owner's ssh settings say. Host names, jump commands and ports from those settings go on working. (#143)
 - The readme says that this is a fork and shows in one picture what both have and what only one of them has. (#145)
 
