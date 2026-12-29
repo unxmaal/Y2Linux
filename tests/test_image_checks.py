@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 
 from tests.release_fixture import NO_UPDATES as UPDATES
 from tests.test_image_dockerfile import IMAGE, stages, text_of
@@ -78,7 +79,7 @@ class Stamps(unittest.TestCase):
         self.assertFalse(needs('early') & {'codecs', 'rust'})
         # With the few jobs of Reborn's check it took a quarter of an hour, and that check waited.
         self.assertIn('ffmpeg-host', needs('early'))
-        # The one other short step beside the three branches waits for one of them.
+        # The one other short step beside the branches waits for one of them.
         self.assertIn('small', needs('programs'))
 
     def test_the_package_takes_no_stamp(self):
@@ -98,11 +99,14 @@ class CargoTest(unittest.TestCase):
                 (Path(folder) / 'timeout').write_text('#!/bin/sh\n' + timeout)
                 (Path(folder) / 'timeout').chmod(0o755)
             program = Path(folder) / 'cargo'
-            program.write_text('#!/bin/sh\n' + cargo)
+            # --config, which gives cargo its runner, is told to a fake one as RUNNER.
+            program.write_text('#!/bin/sh\n[ "$2" != --config ] || { RUNNER=$3; shift 3; set -- '
+                               'test "$@"; }\n' + cargo)
             program.chmod(0o755)
             return subprocess.run(
                 ['sh', str(IMAGE / 'helpers/cargo_test.sh'), seconds, '--locked', '-j6'],
-                env={'PATH': f'{folder}:/usr/bin:/bin', 'TMPDIR': folder}, text=True,
+                env={'PATH': f'{folder}:/usr/bin:/bin', 'TMPDIR': folder,
+                     'BESIDE': os.environ.get('BESIDE', '')}, text=True,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def test_a_pass_is_a_pass(self):
@@ -129,6 +133,69 @@ exit 101
         said = done.stdout.split('cargo test failed (101):\n')[1]
         self.assertEqual(said, "test clock::utc ... FAILED\nthread 'clock::utc' (12) panicked at "
                          "src/clock.rs:383:9:\nwrong zone\n")
+
+    # What cargo does with the test programs a and b: says each and gives it to the runner.
+    PROGRAMS = """[ "$2" != --no-run ] || exit 0
+later=$(echo "$RUNNER" | tr -d "[]'" | cut -d, -f2,3 | tr , ' ')
+cd %(folder)s/sub
+for name in a b; do
+    echo "     Running unittests src/$name.rs ($name-1)"
+    env "ONE-$name=x  y'z" sh $later "%(folder)s/$name" --skip 'c d'
+done
+"""
+
+    def run_programs(self, a, b, beside='2', seconds='20', cargo=PROGRAMS):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'sub').mkdir()
+            for name, text in (('a', a), ('b', b)):
+                (Path(folder) / name).write_text('#!/bin/sh\n' + text)
+                (Path(folder) / name).chmod(0o755)
+            with unittest.mock.patch.dict(os.environ, {'BESIDE': beside}):
+                done = self.run_helper(cargo % {'folder': folder}, seconds)
+            return done, done.stdout.replace(folder, '')
+
+    def test_each_program_runs_as_cargo_would_have_started_it(self):
+        say = 'echo "$0|$(pwd)|$#|$2|$(tr "\\0" "\\n" < /proc/$$/environ | grep ^ONE-)"\n'
+        done, said = self.run_programs(say, say)
+        self.assertEqual(done.returncode, 0, said)
+        self.assertEqual(said.count("/a|/sub|2|c d|ONE-a=x  y'z\n"), 1, said)
+        self.assertEqual(said.count("/b|/sub|2|c d|ONE-b=x  y'z\n"), 1, said)
+
+    def test_programs_run_beside_each_other_and_their_lines_stay_together(self):
+        # Each waits for the other: one after the other they would never end.
+        wait = 'echo {0}1; : > {0}; until [ -e {1} ]; do sleep 0.05; done; echo {0}2\n'
+        done, said = self.run_programs(wait.format('a', 'b'), wait.format('b', 'a'))
+        self.assertEqual(done.returncode, 0, said)
+        self.assertIn('a1\na2\n', said)
+        self.assertIn('b1\nb2\n', said)
+
+    def test_one_that_fails_fails_the_step_and_the_other_still_runs(self):
+        bad = 'echo "test x::y ... FAILED"; exit 101\n'
+        good = 'echo "test z ... ok"\n'
+        for pair in ((bad, good), (good, bad)):
+            done, said = self.run_programs(*pair)
+            self.assertEqual(done.returncode, 1, said)
+            self.assertIn('test z ... ok', said)
+            self.assertIn('test x::y ... FAILED', said.split('cargo test failed (101):\n')[1])
+
+    def test_one_that_dies_without_a_word_fails_the_step(self):
+        done, said = self.run_programs('kill -SEGV $$\n', 'echo fine\n')
+        self.assertEqual(done.returncode, 1, said)
+        self.assertRegex(said.split('cargo test failed')[1], r'test program ended with \d+: /a')
+
+    def test_one_that_hangs_is_named(self):
+        done, said = self.run_programs('echo began; exec sleep 30\n', 'echo fine\n', seconds='2')
+        self.assertEqual(done.returncode, 1, said)
+        self.assertIn('began\n', said)
+        self.assertIn('fine\n', said)
+        self.assertIn('test program ended with never: /a', said)
+        self.assertIn('stopped after 2 seconds: a test hangs', said)
+
+    def test_a_program_cargo_named_and_did_not_hand_over_fails(self):
+        cargo = self.PROGRAMS + 'echo "     Running unittests src/c.rs (c-1)"\n'
+        done, said = self.run_programs('echo a\n', 'echo b\n', cargo=cargo)
+        self.assertEqual(done.returncode, 1, said)
+        self.assertIn('cargo named 3 test programs, 2 were run', said)
 
     def test_a_test_that_skips_itself_fails(self):
         done = self.run_helper('[ "$2" = --no-run ] || '
@@ -240,7 +307,7 @@ class Platform(unittest.TestCase):
         text = text_of('platform-test')
         self.assertIn('jobs=$(sh /usr/local/lib/check_jobs.sh platform-test)', text)
         self.assertEqual(set(re.findall(r'-j(\S+)', text)), {'$jobs'})
-        self.assertIn('RUST_TEST_THREADS=$jobs', text)
+        self.assertIn('export BESIDE=4 RUST_TEST_THREADS=4\n', text)
         self.assertIn('taskset -c 0-$((jobs - 1)) python3 tests/platform_recorded.py', text)
 
 
@@ -253,7 +320,6 @@ class Reborn(unittest.TestCase):
             self.assertIn(part, text)
         self.assertIn('jobs=$(sh /usr/local/lib/check_jobs.sh reborn-test)', text)
         self.assertEqual(set(re.findall(r'-j(\S+)', text)), {'$jobs'})
-        self.assertIn('RUST_TEST_THREADS=$jobs', text)
 
     def test_what_a_step_cannot_have_is_left_out_by_name(self):
         text = text_of('reborn-test')
@@ -267,9 +333,18 @@ class Reborn(unittest.TestCase):
                  'a_file_can_be_given_to_user_990']
         # The last is one cargo cannot start as it needs: run by itself, and must have run.
         self.assertEqual(re.findall(r'--skip (\w+)', text),
-                         card + users + ['no_signal_is_ignored_or_blocked'])
+                         ['playback', *card, *users, 'no_signal_is_ignored_or_blocked'])
         self.assertIn('--exact no_signal_is_ignored_or_blocked', text)
         self.assertIn("grep -q '1 passed'", text)
+
+    def test_the_sounds_tests_run_alone_and_all_others_after_them(self):
+        # The same words chosen and left out: a test is in one of the two, whatever it is called.
+        text = text_of('reborn-test')
+        self.assertEqual(re.findall(r'^((?:\w+=\S+ )*)tests (\S+ ?\S*)', text, re.M),
+                         [('RUST_TEST_THREADS=2 ', 'playback::'),
+                          ('BESIDE=4 RUST_TEST_THREADS=4 ', '--skip playback::')])
+        self.assertEqual(text.count('cargo_test.sh 1800 '), 1)
+        self.assertIn('--workspace --no-fail-fast -j$jobs -- "$@"; }\n', text)
 
     def test_what_the_launchers_tests_start_is_there(self):
         packages = text_of('test-base').split()

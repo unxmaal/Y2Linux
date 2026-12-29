@@ -3,7 +3,7 @@
 import argparse, hashlib, json, posixpath, re, struct, subprocess, sys, tarfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-from tools.production.layout import (TARGETS, CAPACITY, digest, require, scatter_rows,
+from tools.production.layout import (TARGETS, RECOVERY_TARGET, CAPACITY, digest, require, scatter_rows,
                                      sparse_identity, make_boot_scatter,
                                      addressing_contract, make_readback_plan)
 PROJECT=Path(__file__).resolve().parents[2]
@@ -315,6 +315,14 @@ def validate_player_user(tar, members, resolve):
         require(x and x.isdir() and x.mode & 0o001,
                 'user 991 cannot pass through /data; make it a folder with mode 755'+back)
 
+def validate_recovery(out, m):
+    from tools.validation.bootimg import RECOVERY_NAME
+    raw = (out/'RECOVERY.img').read_bytes()
+    require(raw[:8] == b'ANDROID!' and raw[48:64] == RECOVERY_NAME and len(raw) <= RECOVERY_TARGET['size'],
+            'Y2 recovery image')
+    require(hashlib.sha256(raw).hexdigest() == m['recovery_image']['sha256'], 'recovery image identity')
+
+
 def validate_rootfs(out,build,m):
     with tarfile.open(build/'buildroot/images/rootfs.tar') as tar:
         members={x.name.removeprefix('./').rstrip('/'):x for x in tar.getmembers()}
@@ -467,13 +475,13 @@ def validate_rootfs(out,build,m):
     if m.get('installation_profile')=='system-update':
         print('PASS new root contents; existing Y2DATA preserved without a data payload')
         return
+    validate_recovery(out,m)
     require(run('debugfs','-R','cat /.y2data-schema',str(out/'Y2DATA.img'))==b'1\n','data schema')
     key=run('debugfs','-R','cat /ssh/authorized_keys.d/authorized_keys',str(out/'Y2DATA.img'))
     if m['debug_access'].get('public'):
         # RELEASE-49 public package: no SSH authorization, no local paths.
         require(key==b'' and m['debug_access']['authorized_public_key_sha256'] is None,'public data image without SSH key')
         require(all('/' not in r['source'] for r in m['restoration_sources']),'no local paths in a public manifest')
-        require(digest(out/'RECOVERY.img')==m['recovery_image']['sha256'],'public recovery image')
     else:
         require(key.startswith(b'ssh-ed25519 ') and hashlib.sha256(key).hexdigest()==m['debug_access']['authorized_public_key_sha256'],'owner-specific data public key')
     for path in ('/ssh','/ssh/authorized_keys.d','/ssh/host-keys'):

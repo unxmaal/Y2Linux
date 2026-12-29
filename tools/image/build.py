@@ -7,6 +7,8 @@ platform's and Reborn's checks beside it. No more than 12 jobs run, the checks' 
 than there are processors (helpers/jobs.sh, check_jobs.sh); --jobs lowers that. The first check that
 fails ends the build, which names it last: no output exists without every check's stamp.
 --fresh-tests makes the checks run again although nothing changed, as a release does.
+The archives of the packages are looked for before anything is started (archives.py): a package's
+step has no network.
 Everything the build is given comes from the commits (contexts.py) or from host folders. The
 commits lock the files of downloads and buildroot-dl by hash, and the Rust archives, which are
 fetched here and checked again inside. The files of the locked environment are compared inside
@@ -33,14 +35,14 @@ import time
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.image import contexts, package  # noqa: E402
+from tools.image import archives, contexts, package  # noqa: E402
 from tools.image.helpers import key_files, rust  # noqa: E402
 from tools.production import source_notice  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
 JOBS = 12  # as helpers/jobs.sh, helpers/check_jobs.sh and the kernel's step
-FEWEST = 5  # steps side by side: two checks, three branches
+FEWEST = 6  # steps side by side: two checks, four branches
 # What is built, in this order, unless --target names one stage. output needs every check's stamp.
 TARGETS = ('quality-test', 'kernel-out', 'early', 'output')
 # The step BuildKit repeats after a failure: " > [rootfs 12/12] RUN ...:".
@@ -147,7 +149,7 @@ def job_number(value):
     """The number of --jobs."""
     if value.isascii() and value.isdigit() and FEWEST <= int(value) <= JOBS:
         return int(value)
-    raise argparse.ArgumentTypeError(f'{value} is not a number from {FEWEST} to {JOBS}: five steps run '
+    raise argparse.ArgumentTypeError(f'{value} is not a number from {FEWEST} to {JOBS}: six steps run '
                                      'side by side, each with one job at least')
 
 
@@ -355,6 +357,9 @@ def main(argv=None):
         named.update(folders)
         for folder in folders.values():
             contexts.check_folder(folder)
+        if a.target not in (*CHECKS, 'kernel-out'):
+            archives.check(a.contexts / 'proj', a.contexts / 'reborn', folders['downloads'], folders['dl'],
+                           a.contexts)
     except contexts.Refused as error:
         raise SystemExit(f'refused: {error}') from None
     def docker(target, out=None, tag=None):
