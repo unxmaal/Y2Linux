@@ -138,7 +138,7 @@ The build asks Buildroot which archives the commit needs (half a minute, with th
 
 The first build in a new place also makes the kernel and the third-party packages, which later ones take
 from BuildKit's cache: the packages alone take about 75 minutes on the reference machine described below.
-The folders given with `--work` and `--name` are part of what the cache goes by, so keep them the same.
+The folders inside the build are the same for every build, whatever `--out` is: the cache goes by them.
 
 The build makes four docker calls: the quality limits, before
 anything is compiled; the kernel; the short checks and the FFmpeg the tests use; then everything
@@ -157,6 +157,22 @@ of the shares, all in `tools/image`, builds or runs again:
 | The kernel steps' own count (`Dockerfile`) | The kernel and what uses it |
 
 None of them changes a byte of the image. The third-party packages are built again by none of them.
+
+They are made in five layers on each other. `LAYERS` in `helpers/layers.py` names packages for the first
+four, and what those depend on comes with them; the last takes all others, so also a new one. A
+changed package, its patches or its archive makes its layer and the ones above it again:
+
+| Layer | Packages |
+| --- | --- |
+| `layer-tools` | The toolchain, Python, Meson and other tools of the build |
+| `layer-slow` | Mesa, GLib, OpenSSL, util-linux, SQLite, curl |
+| `layer-media` | FFmpeg, ALSA, BlueZ and the codecs, wpa_supplicant |
+| `layer-system` | BusyBox, OpenSSH, Dropbear, the start scripts, strace and other tools |
+| `layer-rest` | Everything else |
+
+Buildroot sets a package's options by what else is configured, without a word when something is missing.
+So `layers.py` compares every variable of every recipe with what the whole configuration gives, and the
+build stops when one differs.
 
 The kernel is made in two layers. The lower one (`kernel-base`) holds every object that is not ours, the
 upper one compiles our drivers and links:
