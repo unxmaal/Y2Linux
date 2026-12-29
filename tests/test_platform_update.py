@@ -596,6 +596,24 @@ class UpdateTests(unittest.TestCase):
         (self.root/'external-power').write_text('1')
         self.assertEqual(self.run_core('recovery', recovery=True)['outcome'], 'installed')
 
+    def test_a_low_battery_keeps_the_way_back_and_asks_no_more_often(self):
+        # Each power-on comes back to the recovery, which turns off again until there is power.
+        self.run_core('queue')
+        self.run_core('prepare')
+        self.run_core('recovery', recovery=True)
+        for code in (10, 10, 20):
+            self.run_core('boot-check', expected=code)
+        new = (self.root/'root.img').read_bytes()
+        (self.root/'external-power').write_text('0')
+        for _ in range(5):
+            self.assertEqual(self.run_core('recovery', expected=1, recovery=True)['outcome'], 'needs_power')
+            self.assertEqual((self.journal()['state'], self.journal()['recovery_requests']), ('RollbackPending', 2))
+            self.assertEqual(self.misc()[0], b'boot-recovery')
+            self.assertEqual((self.root/'root.img').read_bytes(), new)
+        (self.root/'external-power').write_text('1')
+        self.assertEqual(self.run_core('recovery', recovery=True)['outcome'], 'rolled_back')
+        self.assertEqual((self.root/'root.img').read_bytes(), self.old)
+
     def test_key_revocation_journal_corruption_and_symlinks(self):
         trust = json.loads((self.root / 'etc/y2linux/update-trust.json').read_text())
         trust['keys'][0]['status'] = 'revoked'

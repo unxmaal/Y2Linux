@@ -469,6 +469,32 @@ fn shutdown_arms_the_watchdog_and_a_power_off_reset_powers_off() {
 }
 
 #[test]
+fn the_guard_of_a_new_systems_start_is_asked_for_the_watchdog() {
+    // Only one program can hold it: the first stage's guard gives it back at a line in its pipe.
+    let (fixture, clock) = player(false);
+    fixture
+        .put("/run/y2/trial-pause", "")
+        .put("/dev/watchdog", "");
+    let mut c = Coordinator::new(&fixture.root);
+    request(&mut c, "reboot", "user", 3);
+    execute(&mut c, &fixture);
+    assert_eq!(fixture.read("/run/y2/trial-pause"), "\n");
+    assert_eq!(stop_result(&c, "watchdog"), passed());
+    drop(c);
+    // One that never lets go is waited for two seconds, no longer.
+    fixture
+        .remove("/dev/watchdog")
+        .put("/run/y2/shutdown.json", "null");
+    let mut c = Coordinator::new(&fixture.root);
+    request(&mut c, "reboot", "user", 3);
+    let before = clock.monotonic();
+    execute(&mut c, &fixture);
+    assert_eq!(stop_result(&c, "watchdog"), refused("watchdog_unavailable"));
+    let waited = clock.monotonic() - before;
+    assert!((2.0..2.2).contains(&waited), "{waited}");
+}
+
+#[test]
 fn power_off_without_the_kernel_switch_still_arms_the_watchdog() {
     let (fixture, _) = player(false);
     fixture.put("/dev/watchdog", "");

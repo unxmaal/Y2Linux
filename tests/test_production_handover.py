@@ -73,6 +73,7 @@ y2-update-core)
   boot-check:update-recover*) exit 20;;
   boot-check:update-attention) exit 11;;
   boot-check:*) exit 10;;
+  recovery:recovery-low) echo '{"outcome":"needs_power","state":"RollbackPending"}'; exit 1;;
   recovery:recovery-stuck) echo '{"outcome":"rescue_required"}'; exit 1;;
   recovery:*) echo '{"outcome":"installed","state":"PendingHealth"}';;
   esac;;
@@ -170,7 +171,7 @@ y2_partition_problem() { echo 'named userdata'; }
         self.assertNotIn('mount -t ext4 -o rw /dev/mmcblk0p5',events)
         self.assertNotIn('poweroff',events)
 
-    def trial(self, during, seconds=300, health=True):
+    def trial(self, during, seconds=300, health=True, before=''):
         """What the guard of a new system's start writes to the watchdog; a 5 s wait takes 10 ms here."""
         init = (ROOT/'initramfs/production/init').read_text()
         guard = re.search(r'^trial_watchdog\(\) \{\n.*?^\}$', init, re.M | re.S).group()
@@ -183,9 +184,9 @@ y2_partition_problem() { echo 'named userdata'; }
             for old, new in (('/run/y2', directory), ('/dev/watchdog', directory + '/watchdog'),
                              ('/dev/kmsg', directory + '/kmsg'), ('-t 5 ', '-t 0.01 ')):
                 guard = guard.replace(old, new)
-            script = f'cd {directory}\n{guard}\ntrial_watchdog & guard=$!\n{during}\nkill $guard 2>/dev/null; :'
+            script = f'cd {directory}\n{before}\n{guard}\ntrial_watchdog & guard=$!\n{during}\nkill $guard 2>/dev/null; :'
             subprocess.run(['busybox', 'sh', '-c', script], check=True, timeout=60)
-            return (p/'watchdog').read_text(), (p/'kmsg').read_text()
+            return tuple((p/f).read_text() if (p/f).is_file() else None for f in ('watchdog', 'kmsg'))
 
     @unittest.skipUnless(shutil.which('busybox'), 'needs busybox')
     def test_a_new_system_is_watched_only_until_it_is_confirmed(self):
@@ -198,6 +199,20 @@ y2_partition_problem() { echo 'named userdata'; }
         fed, log = self.trial('sleep 2')
         self.assertEqual(fed, '.' * 60)
         self.assertIn('nothing new for 300 s after "rescue_update"', log)
+
+    @unittest.skipUnless(shutil.which('busybox'), 'needs busybox')
+    def test_a_restart_or_power_off_gets_the_watchdog_at_once(self):
+        # y2-platform arms it for the shutdown (F39); /dev/watchdog has one opener.
+        fed, log = self.trial('sleep 0.3; echo >trial-pause; wait $guard')
+        self.assertRegex(fed, r'^\.{2,}V$')
+        self.assertEqual(log, '')
+        self.assertEqual(self.trial('sleep 2; echo >trial-pause; wait $guard')[0], '.' * 60 + 'V')
+
+    @unittest.skipUnless(shutil.which('busybox'), 'needs busybox')
+    def test_a_guard_that_cannot_start_leaves_the_watchdog_alone(self):
+        # Closed without V it would reset the player 31 s later (test_watchdog_keepalive).
+        for broken in ('mkdir kmsg', 'mkdir trial-pause'):
+            self.assertIsNone(self.trial('wait $guard', before=broken)[0], broken)
 
     @unittest.skipUnless(shutil.which('busybox'), 'needs busybox')
     def test_only_a_new_stage_is_progress_not_the_same_one_again(self):
@@ -241,6 +256,11 @@ y2_partition_problem() { echo 'named userdata'; }
         # A low battery without charger always turns off: a restart would loop.
         script=(ROOT/'initramfs/production/recovery.sh').read_text()
         self.assertRegex(script, r"charger_online \|\| \{[^}]*recovery_restart=; recovery_off 10; \}")
+        result, events, log = self.exercise('recovery-low', cmdline='rdinit=/init y2.recovery=1')
+        self.assertEqual(events.count('y2-update-core recovery'), 1)
+        self.assertGreaterEqual(events.count('sleep 2\n'), 300)
+        self.assertIn('poweroff -f', events)
+        self.assertNotIn('reboot', events)
         # F34: the SoC watchdog is fed only while the installer runs and reports progress; a frozen
         # install restarts like a press of Power instead of staying on "Step 1 of 4" for hours.
         loop = script[script.index('while :; do\n    recovery_watchdog_start'):]

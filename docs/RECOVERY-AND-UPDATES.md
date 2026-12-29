@@ -117,8 +117,9 @@ the start of a new version until the version is acknowledged, a guard feeds the 
 while the start gets on. Five minutes without a new stage and the player restarts; that counts as a
 failed start, as a kernel panic does. The third start goes to the recovery at once, which restores the
 previous version (with the owner's `restart.json` the player turns off instead). So nobody has to press
-Power, also when the start hangs, ends in the rescue screen, or never confirms itself. Afterwards the
-kernel feeds the watchdog again, as always. Not covered: a kernel or first stage that fails before it
+Power, also when the start hangs, ends in the rescue screen, or never confirms itself. With a low
+battery and no charger the recovery waits ten minutes for one and turns off; Power goes on from there.
+A restart or power-off by the owner takes the watchdog over from the guard. Afterwards the kernel feeds the watchdog again, as always. Not covered: a kernel or first stage that fails before it
 has read the update's record. Such a start is not counted, and the loader opens the recovery only when
 asked to.
 

@@ -58,7 +58,8 @@ y2_keep_previous_boot() {
 # switch_root, so: shell builtins and open files only, and /run/y2 as its folder.
 trial_watchdog() {
     cd /run/y2 && mknod trial-pause p || return
-    exec 3>/dev/watchdog 4<>trial-pause 5>/dev/kmsg || return
+    # The watchdog last: closed without V it resets the player within 31 s.
+    exec 4<>trial-pause 5>/dev/kmsg 3>/dev/watchdog || return
     still=0 last=
     while [ -e health-debug.json ]; do
         now=
@@ -70,10 +71,12 @@ trial_watchdog() {
         last=$now
         if [ "$still" -ge 300 ]; then
             echo "<3>Y2TRIAL: nothing new for 300 s after $now; watchdog restart" >&5
-            while :; do read -r -t 5 line <&4; done
+            until read -r -t 5 line <&4; do :; done
+            break
         fi
         printf . >&3
-        read -r -t 5 line <&4
+        # A line: y2-platform turns off or restarts, and arms the watchdog itself.
+        if read -r -t 5 line <&4; then break; fi
     done
     printf V >&3
 }
