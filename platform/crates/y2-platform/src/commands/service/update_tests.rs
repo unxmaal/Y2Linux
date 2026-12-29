@@ -128,6 +128,7 @@ fn policy() -> Fixture {
     .unwrap();
     fixture.put("/proc/sys/kernel/random/boot_id", "boot-a\n");
     fixture.put("/data/.y2data-schema", "1");
+    fixture.put_json(DAILY_CHECK, &json!({"on": true, "agreed": true}));
     fixture.put_json(
         CHANNEL,
         &json!({"schema": 1, "name": "stable", "manifest_url": URL,
@@ -1671,12 +1672,10 @@ fn updates_come_from_the_first_source_until_another_is_chosen() {
 fn a_source_without_a_key_is_no_channel() {
     let fixture = policy();
     two_sources(&fixture);
-    let mut shipped = fixture.json(CHANNEL);
-    shipped["sources"][1]
-        .as_object_mut()
-        .unwrap()
-        .remove("key_id");
-    fixture.put_json(CHANNEL, &shipped);
+    let shipped = fixture.read(CHANNEL).replace("upstream-key", "");
+    let without = shipped.replace("\"key_id\":\"\"", "\"key\":\"\"");
+    assert_ne!(shipped, without);
+    fixture.put(CHANNEL, &without);
     assert!(!channel(&fixture.root).manifest_url.set());
 }
 
@@ -1770,4 +1769,55 @@ fn an_image_with_one_channel_shows_no_choice() {
     assert!(shown.get("sources").is_none());
     let reply = run(&fixture.root, "source", None, None, None, Some("stable")).unwrap();
     assert!(reply.stdout.contains("update_source_unknown"));
+}
+
+/// Nobody is asked for releases day by day until the owner said yes to it; by hand it always works.
+#[test]
+fn the_daily_check_is_off_until_the_owner_says_yes() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    let fixture = policy();
+    indexed(&fixture);
+    volume(&fixture);
+    fixture.remove(DAILY_CHECK);
+    let package = package(&fixture, "test-v1", 4096);
+    let urls = serving(&mut io, &package, false);
+    let root = &fixture.root;
+    let shown = || serde_json::to_value(status(root)).unwrap()["daily_check"].clone();
+    let set = |action: &str| run(root, action, None, None, None, None).unwrap();
+    let asks = |by_hand: bool| {
+        fixture.remove("/data/updates/last-check.json");
+        urls.borrow_mut().clear();
+        let answers = vec![blkid(), package.check()];
+        let (result, _) = answering(&fixture, answers, |root| {
+            if by_hand {
+                stage(root, &io, None, Some(URL), true, None)
+            } else {
+                automatic_check(root, &io)
+            }
+        });
+        let off = result.unwrap()["reason"] == json!("off");
+        assert_eq!(off, urls.borrow().is_empty());
+        !off
+    };
+    // As shipped, and with a record that does not read or names no yes.
+    for record in ["", "{", r#"{"on": true}"#, r#"{"on": 1, "agreed": true}"#] {
+        fixture.put(DAILY_CHECK, record);
+        assert!(!asks(false), "{record}");
+        assert!(shown().is_null());
+    }
+    let refused = set("daily-on");
+    assert!(refused.code == 1 && refused.stdout.contains("update_daily_needs_yes"));
+    assert_eq!(set("daily-off").code, 0);
+    assert!(shown().is_null() && !asks(false) && asks(true));
+    assert_eq!(set("daily-yes").code, 0);
+    assert_eq!(shown(), json!({"on": true, "agreed": true}));
+    assert!(asks(false));
+    // The yes is kept: off and on again asks nothing more.
+    assert_eq!(set("daily-off").code, 0);
+    assert_eq!(shown(), json!({"on": false, "agreed": true}));
+    assert!(!asks(false) && asks(true));
+    assert_eq!(set("daily-on").code, 0);
+    assert!(asks(false));
 }

@@ -98,9 +98,11 @@ def last_check(result='checked', age=0.0):
     return lambda: json.dumps({'schema': 1, 'time': time.time() - age, 'attempt': time.time() - age, 'result': result})
 
 
+DAILY = {'/data/updates/daily-check.json': '{"on": true, "agreed": true}'}
 SOURCES = {'/data/.y2data-schema': '1', '/etc/y2linux/update-channel.json': json.dumps({'schema': 1, 'sources': [
-    {'id': 'own', 'title': 'Own', 'manifest_url': 'https://github.com/own/r/manifest.json'},
-    {'id': 'upstream', 'title': 'Upstream', 'manifest_url': 'https://github.com/up/r/manifest.json', 'one_way': True}]})}
+    {'id': 'own', 'title': 'Own', 'key_id': 'own-key', 'manifest_url': 'https://github.com/own/r/manifest.json'},
+    {'id': 'upstream', 'title': 'Upstream', 'key_id': 'up-key', 'one_way': True,
+     'manifest_url': 'https://github.com/up/r/manifest.json'}]})}
 
 ONLINE = {'/run/y2/network.json': '{"state":"Online"}'}
 
@@ -257,23 +259,27 @@ CASES = [
         'volatile': ['deadline_monotonic_s'],
         'commands': [*HEALTHY_BLKID, answer(REBORNCTL, '{"graphics": {"available": true}, "uptime_seconds": 9}')],
         'files': {**PENDING, **READY, **HEALTHY, '/proc/1234/stat': stat_line(777)}}),
-    # update auto-check (the service's daily check)
-    ('update-auto-check-not-due', ['update', 'auto-check'], {'volatile': ['attempt'], 'files': {
+    # update auto-check (the service's daily check), off until the owner agreed once
+    ('update-auto-check-off', ['update', 'auto-check'], {'files': {**CHANNEL, **ONLINE}}),
+    ('update-daily-on-needs-yes', ['update', 'daily-on'], {}),
+    ('update-daily-yes', ['update', 'daily-yes'], {}),
+    ('update-daily-off', ['update', 'daily-off'], {'files': DAILY}),
+    ('update-auto-check-not-due', ['update', 'auto-check'], {'volatile': ['attempt'], 'files': {**DAILY, 
         '/data/updates/last-check.json': last_check()}}),
-    ('update-auto-check-no-channel', ['update', 'auto-check'], {'volatile': ['attempt'], 'files': {
+    ('update-auto-check-no-channel', ['update', 'auto-check'], {'volatile': ['attempt'], 'files': {**DAILY, 
         '/data/updates/last-check.json': last_check('failed')}}),
-    ('update-auto-check-offline', ['update', 'auto-check'], {'volatile': ['attempt'], 'files': {
+    ('update-auto-check-offline', ['update', 'auto-check'], {'volatile': ['attempt'], 'files': {**DAILY, 
         **CHANNEL, '/data/updates/last-check.json': last_check(age=90000)}}),
-    ('update-auto-check-clock', ['update', 'auto-check'], {'volatile': ['attempt'], 'files': {**CHANNEL, **ONLINE}}),
+    ('update-auto-check-clock', ['update', 'auto-check'], {'volatile': ['attempt'], 'files': {**DAILY, **CHANNEL, **ONLINE}}),
     ('update-auto-check-fails', ['update', 'auto-check'], {'volatile': ['attempt'], 
-        'env': FIXED, 'commands': [BLKID], 'files': {
+        'env': FIXED, 'commands': [BLKID], 'files': {**DAILY, 
             **CHANNEL, **ONLINE, **VOLUME, '/run/y2/time.json': anchor(),
             '/data/updates/download.json': '{"schema": 1, "state": "Staging", "id": "y"}',
             '/data/updates/last-check.json': last_check('failed', age=4000)}}),
     ('update-auto-check-fails-keeps-offer', ['update', 'auto-check'], {'volatile': ['attempt'], 
-        'env': FIXED, 'files': {**CHANNEL, **ONLINE, '/run/y2/time.json': anchor(),
+        'env': FIXED, 'files': {**DAILY, **CHANNEL, **ONLINE, '/run/y2/time.json': anchor(),
                                                 '/data/updates/download.json': CHECKED}}),
-    ('update-auto-check-odd-url', ['update', 'auto-check'], {'volatile': ['attempt'], 'files': {
+    ('update-auto-check-odd-url', ['update', 'auto-check'], {'volatile': ['attempt'], 'files': {**DAILY, 
         '/etc/y2linux/update-channel.json': '{"manifest_url": 5}'}}),
 ]
 
@@ -524,19 +530,19 @@ CASES += [
         **WLAN, '/run/y2/network.json': '{"boot_id": "boot-z", "status_query_failures": 4}'}}),
     ('service-daemon-wifi-query-failures-odd', ['service-daemon'], {**DAEMON, 'env': ticks(1), 'files': {
         **WLAN, '/run/y2/network.json': '{"boot_id": "boot-a", "status_query_failures": -3}'}}),
-    ('service-daemon-wifi-online', ['service-daemon'], {**DAEMON, 'env': ticks(2), 'files': {**WLAN, **REPORTS_ON},
+    ('service-daemon-wifi-online', ['service-daemon'], {**DAEMON, 'env': ticks(2), 'files': {**DAILY, **WLAN, **REPORTS_ON},
                                                         'commands': wifi_online()}),
     ('service-daemon-wifi-dns-fails', ['service-daemon'], {**DAEMON, 'env': ticks(2), 'files': WLAN,
                                                            'commands': wifi_online(dns='0')}),
     ('service-daemon-wifi-bad-probe-host', ['service-daemon'], {**DAEMON, 'env': ticks(1), 'files': {
         **WLAN, '/etc/y2linux/network-policy.json': '{"dns_probe_host": "not a host"}'}, 'commands': wifi_online()}),
-    ('service-daemon-wifi-online-checked', ['service-daemon'], {**DAEMON, 'env': ticks(1), 'files': {
+    ('service-daemon-wifi-online-checked', ['service-daemon'], {**DAEMON, 'env': ticks(1), 'files': {**DAILY, 
         **WLAN, **REPORTS_ON, '/data/updates/last-check.json': last_check(),
         '/data/system/platform/reports.json': json.dumps({'schema': 1, 'enabled': True, 'uploads': {
             '20261020T100000Z-x.tar.gz': {'next': 4102444800}}})}, 'commands': wifi_online()}),
-    ('service-daemon-wifi-online-failed-check', ['service-daemon'], {**DAEMON, 'env': ticks(1), 'files': {
+    ('service-daemon-wifi-online-failed-check', ['service-daemon'], {**DAEMON, 'env': ticks(1), 'files': {**DAILY, 
         **WLAN, '/data/updates/last-check.json': last_check('failed', age=7200)}, 'commands': wifi_online()}),
-    ('service-daemon-wifi-reports-off', ['service-daemon'], {**DAEMON, 'env': ticks(1), 'files': {
+    ('service-daemon-wifi-reports-off', ['service-daemon'], {**DAEMON, 'env': ticks(1), 'files': {**DAILY, 
         **WLAN, **REPORTS_ON, '/data/system/platform/reports.json': '{"enabled": false}'},
         'commands': wifi_online()}),
     # Maintenance: the time floor, application_ready, firmware already there, a lit display.

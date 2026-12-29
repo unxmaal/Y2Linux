@@ -257,7 +257,7 @@ pub const COMMANDS: &[Command] = &[
     command("update", &[
         positional("action").choices(&[
             "status", "check", "stage", "apply", "rollback", "cancel", "health-ack", "auto-check", "probe-recovery",
-            "recovery-status", "source",
+            "recovery-status", "source", "daily-on", "daily-yes", "daily-off",
         ]),
         option("--url").help("HTTPS manifest.json URL (default: the release channel)"),
         option("--package").help("owner-supplied local signed package directory"),

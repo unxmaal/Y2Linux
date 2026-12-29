@@ -15,7 +15,7 @@ mod wifi;
 use super::Command;
 use y2p_core::Root;
 
-const UPDATE_ACTIONS: [&str; 11] = [
+const UPDATE_ACTIONS: [&str; 14] = [
     "status",
     "check",
     "stage",
@@ -27,6 +27,9 @@ const UPDATE_ACTIONS: [&str; 11] = [
     "probe-recovery",
     "recovery-status",
     "source",
+    "daily-on",
+    "daily-yes",
+    "daily-off",
 ];
 
 /// The `time` command's record (clock and TLS readiness), as its fields.

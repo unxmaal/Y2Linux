@@ -166,6 +166,30 @@ fn list() -> Vec<(Request, Value, Option<&'static str>, u64)> {
             10,
         ),
         (
+            UpdateDaily {
+                set: crate::request::UpdateDaily::On,
+            },
+            json!({"op": "update_daily", "set": "on"}),
+            Some("update daily-on"),
+            10,
+        ),
+        (
+            UpdateDaily {
+                set: crate::request::UpdateDaily::Yes,
+            },
+            json!({"op": "update_daily", "set": "yes"}),
+            Some("update daily-yes"),
+            10,
+        ),
+        (
+            UpdateDaily {
+                set: crate::request::UpdateDaily::Off,
+            },
+            json!({"op": "update_daily", "set": "off"}),
+            Some("update daily-off"),
+            10,
+        ),
+        (
             ExportState,
             json!({"op": "export_state"}),
             Some("export-state --include-database"),
@@ -468,7 +492,8 @@ fn no_text_reaches_a_command_line() {
         standard high --aac-quality --sbc-abr --aac-abr --ldac-abr on off sleep request \
         internal-media setup --confirm-shown media repair write --holder reborn --seconds \
         --release usb-sd-disk bench-storage --volume /data --size-mib --operations bench-library \
-        --tracks time-set source --source fork upstream tailnet --minutes login logout";
+        --tracks time-set source --source fork upstream tailnet --minutes login logout \
+        daily-on daily-yes daily-off";
     for (request, _, _, _) in list() {
         for word in request.command().unwrap_or_default() {
             let known = WORDS.split_whitespace().any(|w| w == word);
@@ -504,6 +529,8 @@ fn no_text_reaches_a_command_line() {
         json!({"op": "update_source", "from": "fork --url"}),
         json!({"op": "update_source", "from": {"fork": null}}),
         json!({"op": "update_source"}),
+        json!({"op": "update_daily"}),
+        json!({"op": "update_daily", "set": true}),
         json!({"op": "report_save", "to": "/data"}),
         json!({"op": "report_save", "to": "sd --topic"}),
         json!({"op": "usb_sd_disk", "on": "on"}),

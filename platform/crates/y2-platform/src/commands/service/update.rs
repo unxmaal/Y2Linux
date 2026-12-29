@@ -43,7 +43,7 @@ pub(crate) use journal::{state as journal_state, status as journal_status, Journ
 mod source;
 mod staging;
 
-pub(super) use self::check::{read_last_check, within};
+pub(super) use self::check::{daily_on, read_last_check, within};
 pub(crate) use self::health::{radios_starting, ApplicationReady};
 use self::{apply::*, check::*, health::*, journal::*, source::*, staging::*};
 
@@ -80,6 +80,8 @@ pub(super) const CHECK_INTERVAL: f64 = 24.0 * 3600.0;
 /// or no Wi-Fi does not start one every pass).
 pub(super) const ATTEMPT_INTERVAL: f64 = 3600.0;
 const LAST_CHECK: &str = "/data/updates/last-check.json";
+/// The switch of the daily check, off without a record.
+const DAILY_CHECK: &str = "/data/updates/daily-check.json";
 /// Wi-Fi needs 15-20 s to reconnect after the player wakes; a Check for Updates pressed meanwhile
 /// failed at once ("name resolution") and hid Update Now.
 const NETWORK_WAIT_S: f64 = 30.0;
@@ -198,6 +200,7 @@ pub fn run(
             "cancel" => cancel_update(root),
             "health-ack" => health_ack(root),
             "source" => choose(root, source),
+            "daily-on" | "daily-yes" | "daily-off" => set_daily(root, action),
             _ => Ok(json!(status(root))),
         }
     })();
@@ -286,6 +289,7 @@ mod tests {
         let _serial = test_serial();
         let fixture = Fixture::new();
         let now = Player.now();
+        fixture.put_json(DAILY_CHECK, &json!({"on": true, "agreed": true}));
         fixture.put_json(
             "/data/updates/last-check.json",
             &json!({"schema": 1, "result": "checked", "time": now - 60.0}),

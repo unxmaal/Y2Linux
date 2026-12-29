@@ -561,7 +561,10 @@
      "auto-check",
      "probe-recovery",
      "recovery-status",
-     "source"
+     "source",
+     "daily-on",
+     "daily-yes",
+     "daily-off"
     ],
     "default": null,
     "required": true,
@@ -14298,7 +14301,7 @@
    "exit_codes": [
     {
      "code": 0,
-     "when": "{schema: 1, result: 'skipped', reason: not_due|update_pending|no_channel|offline|clock_not_ready} (fixed after the port (2026-10-29): it printed null), or the last-check record"
+     "when": "{schema: 1, result: 'skipped', reason: off|not_due|update_pending|no_channel|offline|clock_not_ready} (fixed after the port (2026-10-29): it printed null), or the last-check record"
     },
     {
      "code": 1,
@@ -14615,6 +14618,174 @@
    "f_numbers": [],
    "env": [],
    "notes": []
+  },
+  {
+   "group": "D",
+   "command": "update",
+   "action": "daily-on",
+   "handler": "update/check.rs set_daily",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "stored: prints update status"
+    },
+    {
+     "code": 1,
+     "when": "{'state':'Failed','failure':'update_daily_needs_yes'|OSError}"
+    },
+    {
+     "code": 2,
+     "when": "argument error"
+    }
+   ],
+   "stdout": {
+    "format": "JSON object sort_keys",
+    "sort_keys": true,
+    "schema_id": null,
+    "top_level_keys": [
+     "(update status)"
+    ],
+    "important_fields": {
+     "daily_check": "{on, agreed}; absent before the first yes"
+    },
+    "failure_shapes": [
+     "{state:'Failed', failure:str}"
+    ]
+   },
+   "reads": [
+    "/data/updates/daily-check.json",
+    "(update status)"
+   ],
+   "writes": [
+    {
+     "path": "/data/updates/daily-check.json",
+     "how": "atomic_json durable; nothing before the first yes",
+     "shape": "{schema:1, on:bool, agreed:true}"
+    }
+   ],
+   "locks": [],
+   "timeouts": [],
+   "subprocesses": [],
+   "trail_lines": [],
+   "signals": [],
+   "f_numbers": [],
+   "env": [],
+   "notes": [
+    "on again: {'state':'Failed','failure':'update_daily_needs_yes'} until daily-yes was sent once"
+   ]
+  },
+  {
+   "group": "D",
+   "command": "update",
+   "action": "daily-yes",
+   "handler": "update/check.rs set_daily",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "stored: prints update status"
+    },
+    {
+     "code": 1,
+     "when": "{'state':'Failed','failure':'update_daily_needs_yes'|OSError}"
+    },
+    {
+     "code": 2,
+     "when": "argument error"
+    }
+   ],
+   "stdout": {
+    "format": "JSON object sort_keys",
+    "sort_keys": true,
+    "schema_id": null,
+    "top_level_keys": [
+     "(update status)"
+    ],
+    "important_fields": {
+     "daily_check": "{on, agreed}; absent before the first yes"
+    },
+    "failure_shapes": [
+     "{state:'Failed', failure:str}"
+    ]
+   },
+   "reads": [
+    "/data/updates/daily-check.json",
+    "(update status)"
+   ],
+   "writes": [
+    {
+     "path": "/data/updates/daily-check.json",
+     "how": "atomic_json durable; nothing before the first yes",
+     "shape": "{schema:1, on:bool, agreed:true}"
+    }
+   ],
+   "locks": [],
+   "timeouts": [],
+   "subprocesses": [],
+   "trail_lines": [],
+   "signals": [],
+   "f_numbers": [],
+   "env": [],
+   "notes": [
+    "the owner agreed: on"
+   ]
+  },
+  {
+   "group": "D",
+   "command": "update",
+   "action": "daily-off",
+   "handler": "update/check.rs set_daily",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "stored: prints update status"
+    },
+    {
+     "code": 1,
+     "when": "{'state':'Failed','failure':'update_daily_needs_yes'|OSError}"
+    },
+    {
+     "code": 2,
+     "when": "argument error"
+    }
+   ],
+   "stdout": {
+    "format": "JSON object sort_keys",
+    "sort_keys": true,
+    "schema_id": null,
+    "top_level_keys": [
+     "(update status)"
+    ],
+    "important_fields": {
+     "daily_check": "{on, agreed}; absent before the first yes"
+    },
+    "failure_shapes": [
+     "{state:'Failed', failure:str}"
+    ]
+   },
+   "reads": [
+    "/data/updates/daily-check.json",
+    "(update status)"
+   ],
+   "writes": [
+    {
+     "path": "/data/updates/daily-check.json",
+     "how": "atomic_json durable; nothing before the first yes",
+     "shape": "{schema:1, on:bool, agreed:true}"
+    }
+   ],
+   "locks": [],
+   "timeouts": [],
+   "subprocesses": [],
+   "trail_lines": [],
+   "signals": [],
+   "f_numbers": [],
+   "env": [],
+   "notes": [
+    "off; the yes is kept"
+   ]
   },
   {
    "group": "D",

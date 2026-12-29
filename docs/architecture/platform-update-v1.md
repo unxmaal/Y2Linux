@@ -93,11 +93,16 @@ release key by `tools/production/release.py sign` (`tools/update/package.py rele
 
 - **Check** fetches the index from `releases/latest/download/`, the core verifies it (`check-index`: an
   active trust-store key, this product, a safe tag, the sequence within the key's range, the offer not
-  withdrawn) and keeps the highest `serial` it accepted in `release-index.json`: an older index is
-  refused, so a withdrawal cannot be hidden by replaying one. The manifest is then fetched from that
+  withdrawn) and keeps the highest `serial` it accepted from that key: an older index is refused, so a
+  withdrawal cannot be hidden by replaying one. The record is `release-index.json` for upstream's key,
+  the only one older images know, and `release-index-<key id>.json` for any other. The manifest is then fetched from that
   release's **tag** (`releases/download/<tag>/`), and the core's `_manifest_sha256` must equal the
   index's (`update_release_index_mismatch` otherwise). download.json records the offer's `tag` and
   `manifest_sha256`.
+- **Sources**: `update-channel.json` may name several (`sources`), each with the `key_id` its index and
+  manifests must name (`update_source_other_key` otherwise), although the core trusts every active key.
+- **Daily check**: off until the owner agreed to it once (`update daily-yes`; then `daily-on` and
+  `daily-off`, kept in `daily-check.json`). Check for Updates by hand always works.
 - **Update Now** (`stage --sequence N`) downloads the release it showed, from its tag, even when a newer
   one came out since (the next check offers that one). If the index lists N as withdrawn, nothing is
   downloaded: download.json offers the index's current release and the stage fails with

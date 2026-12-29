@@ -57,7 +57,8 @@ ADDED = {
     'media': [',own'],
     'update': ['[--sequence SEQUENCE]', '--sequence SEQUENCE stage only: download only the release with this '
                'sequence (the approved one)', ',source', '[--source SOURCE]',
-               "--source SOURCE source only: an id of update status's sources"],
+               "--source SOURCE source only: an id of update status's sources",
+               ',daily-on,daily-yes,daily-off'],
 }
 
 

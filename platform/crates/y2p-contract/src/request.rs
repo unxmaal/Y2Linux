@@ -29,6 +29,15 @@ impl UpdateFrom {
     }
 }
 
+/// The switch of the daily check: `on` is refused until `yes` (on, and agreed to) was sent once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateDaily {
+    On,
+    Yes,
+    Off,
+}
+
 /// Where a report is saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -187,6 +196,10 @@ pub enum Request {
         #[serde(deserialize_with = "word")]
         from: UpdateFrom,
     },
+    UpdateDaily {
+        #[serde(deserialize_with = "word")]
+        set: UpdateDaily,
+    },
     #[serde(deserialize_with = "no_fields")]
     ExportState,
     #[serde(deserialize_with = "no_fields")]
@@ -300,6 +313,11 @@ impl Request {
             Request::UpdateCancel => &["update", "cancel"],
             Request::UpdateRollback => &["update", "rollback"],
             Request::UpdateSource { from } => &["update", "source", "--source", from.as_str()],
+            Request::UpdateDaily { set } => match set {
+                UpdateDaily::On => &["update", "daily-on"],
+                UpdateDaily::Yes => &["update", "daily-yes"],
+                UpdateDaily::Off => &["update", "daily-off"],
+            },
             Request::ExportState => &["export-state", "--include-database"],
             Request::ExportDiagnostics => &["export-diagnostics"],
             Request::Codec { setting } => {
@@ -363,6 +381,7 @@ impl Request {
             | Request::Codec { .. }
             | Request::UsbSdDisk { .. }
             | Request::UpdateSource { .. }
+            | Request::UpdateDaily { .. }
             | Request::TailnetStatus
             | Request::TimeSet { .. } => 10,
             Request::MediaWrite { .. } => 15,

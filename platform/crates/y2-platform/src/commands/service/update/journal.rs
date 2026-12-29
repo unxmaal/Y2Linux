@@ -2,7 +2,8 @@
 //! (`status`, `core`) and download.json as the Software Update page sees it.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
-    channel, command, fs, sorted, sources, string, truthy, Map, Path, Raise, Result, Root, Value,
+    channel, command, daily, fs, sorted, sources, string, truthy, Map, Path, Raise, Result, Root,
+    Value,
 };
 use super::{load_last_check, read_download};
 use serde::Deserialize;
@@ -73,6 +74,7 @@ pub fn status(root: &Root) -> Status {
             last_check: load_last_check(root),
             channel: channel(root).name,
             sources: sources(root),
+            daily_check: daily(root),
             full_system: true,
             physical_qualification: false,
         }),

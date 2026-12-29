@@ -42,8 +42,23 @@ pub struct Records {
         deserialize_with = "lenient::or_default"
     )]
     pub sources: Vec<Source>,
+    /// Absent until the owner said yes to it once: off, and turning it on asks.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient::or_none"
+    )]
+    pub daily_check: Option<DailyCheck>,
     pub full_system: bool,
     pub physical_qualification: bool,
+}
+
+/// daily-check.json: whether the player looks for a release by itself once a day.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct DailyCheck {
+    pub on: bool,
+    /// The owner said yes to it once; turning it on again does not ask.
+    pub agreed: bool,
 }
 
 /// One place updates can come from.
