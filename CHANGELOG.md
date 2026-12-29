@@ -30,6 +30,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - The image build has a step of its own for Tailscale and one for the fonts. A change of the updater or of the small tools builds neither again. (#142)
 - `tools/update/over_ssh.py` reports a finished update also when the player has no Internal Storage, and waits up to 40 minutes for a player that goes back. (#137)
 - The player no longer accepts updates signed with upstream's development key, which could also install older versions. (#139)
+- `tools/update/over_ssh.py` no longer lends the player the SSH keys of the computer it runs on, whatever the owner's ssh settings say. Host names, jump commands and ports from those settings go on working. (#143)
 
 ## Image T, 28 December 2026
 
