@@ -15,13 +15,14 @@ import tempfile
 import unittest
 from unittest import mock
 
+from tests.ext4_fixture import ext4
 from tools.production import release, toolchain_sources
 from tools.update import package
 
 LINUX, REBORN = 'a' * 40, 'b' * 40
 VERSIONS = {'release_version': '1.0.0-beta.5', 'rootfs_version': '2026.08-platform-v1.7', 'build_id': 'B',
             'update_sequence': 700, 'kernel_version': '6.18.56-y2linux-1.0.0-beta.5', 'reborn_version': '1.0.0',
-            'build_git_commit': LINUX, 'reborn_source_commit': REBORN, 'edition': 'public'}
+            'build_git_commit': LINUX, 'reborn_source_commit': REBORN, 'edition': 'public', 'carries': []}
 KEY_ID = 'made-up'
 # What an image that offers no updates says about them.
 NO_UPDATES = {
@@ -53,7 +54,8 @@ def names(folder):
 
 
 BOOTIMG, RECOVERY = boot(b'Y2Linux-M1', b'ROOTFS'), boot(b'Y2Recovery-1', b'RECOVERY')
-ROOT = b''.join(struct.pack('<I', n) + bytes(65532) for n in range(130)) + b'end of the root'.ljust(4096, b'.')
+ROOT = bytes(ext4(bytearray(b''.join(struct.pack('<I', n) + bytes(65532) for n in range(130))
+                            + b'end of the root'.ljust(4096, b'.'))))
 
 
 class ReleaseCase(unittest.TestCase):

@@ -59,7 +59,7 @@ ADDED = {
                'sequence (the approved one)', ',source', '[--source SOURCE]',
                "--source SOURCE source only: an id of update status's sources",
                ',daily-on,daily-yes,daily-off', '[--accept-loss]',
-               '--accept-loss stage only: take a public release although this private image has more'],
+               '--accept-loss stage only: take a release that lacks private parts of this image'],
 }
 
 

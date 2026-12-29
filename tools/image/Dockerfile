@@ -687,7 +687,7 @@ SH
 # The finished root: FFmpeg's components, no MediaTek radio file, libfreeaptx by variant, no key in the
 # public one. Its stamp is the list of what is in the root.
 FROM base AS root-test
-COPY --parents --from=proj tools/production/verify-ffmpeg.py tools/connectivity/provision.py \
+COPY --parents --from=proj tools/production/verify-ffmpeg.py tools/connectivity/provision.py tools/update/parts.py \
     docs/knowledge/evidence/m5-firmware-inventory.json /project/
 COPY helpers/check_root.py helpers/key_files.py /usr/local/lib/
 COPY helpers/templates /usr/local/lib/templates
@@ -776,7 +776,7 @@ COPY --chown=1000:1000 --parents --from=proj tools/production/package.py \
     tools/production/privacy.py tools/production/system_update.py tools/production/composition.py \
     tools/production/boot_update.py tools/production/application.py \
     tools/production/source_notice.py tools/validation \
-    tools/connectivity \
+    tools/connectivity tools/update/parts.py \
     tools/build/bootimage.py tools/build/check_config.py tools/build/dev_initramfs.py \
     tools/build/regulatory.py tools/build/inputs.lock.json docs/INSTALL.md docs/RECOVERY-AND-UPDATES.md docs/architecture \
     docs/knowledge/storage04-production-platform.md \

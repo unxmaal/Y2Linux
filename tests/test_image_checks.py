@@ -14,6 +14,7 @@ import unittest.mock
 from tests.release_fixture import NO_UPDATES as UPDATES
 from tests.test_image_dockerfile import IMAGE, stages, text_of
 from tools.image.helpers import check_root
+from tools.update import parts
 
 # Every stage that checks and the stamp it leaves; output and package keep them under these names.
 STAMPS = {
@@ -382,16 +383,17 @@ LINK = 'lib/firmware/mediatek/mt6582'
 APTX = 'usr/lib/libfreeaptx.so.0.2.2'
 
 
-def edition(variant):
-    return {check_root.VERSIONS: json.dumps({'edition': variant})}
+def edition(variant, carries=()):
+    return {check_root.VERSIONS: json.dumps({'edition': variant, 'carries': list(carries)})}
 
 
 class Root(unittest.TestCase):
     def failures(self, variant, files=(), link='/data/firmware/mt6582'):
+        carries = parts.carried(parts.search((name, None) for name in files))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'rootfs.tar'
             with tarfile.open(path, 'w') as tar:
-                for name, text in {**UPDATES, **edition(variant)}.items():
+                for name, text in {**UPDATES, **edition(variant, carries)}.items():
                     entry = tarfile.TarInfo('./' + name)
                     entry.size = len(text)
                     tar.addfile(entry, io.BytesIO(text.encode()))
@@ -445,7 +447,8 @@ class Root(unittest.TestCase):
             # Whatever is in it: the file has no business there.
             for text in ('', 'MADE-UP-VALUE'):
                 with self.subTest(name, text=text):
-                    self.assertEqual(check_root.failures(self.root({name: text}), 'public', NAMES),
+                    root = {name: text, **edition('public', ['lastfm' if 'lastfm' in name else 'reports'])}
+                    self.assertEqual(check_root.failures(self.root(root), 'public', NAMES),
                                      [f'key file in the public variant: {name}'])
 
     def test_a_key_under_another_name_is_found_by_its_form(self):
@@ -491,9 +494,17 @@ class Root(unittest.TestCase):
                 f'{channel}: the source fork names no active key of {trust}'] * wrong)
 
     def test_the_root_says_which_edition_it_is(self):
-        for said in ('{"edition": "private"}', '{}', '', None, '{"edition": true}'):
+        for said in ('{"edition": "private", "carries": []}', '{"carries": []}', '{"edition": true, "carries": []}'):
             found = check_root.failures(self.root({check_root.VERSIONS: said}), 'public', NAMES)
             self.assertEqual(found, [f'{check_root.VERSIONS} does not say that this is the public edition'])
+
+    def test_the_root_says_what_it_carries(self):
+        launcher = 'usr/sbin/mogrix-appd'
+        for carries, right in ((['launcher', 'aptx'], True), (['aptx'], False), ([], False), (None, False),
+                               (['launcher', 'aptx', 'lastfm'], False)):
+            root = {check_root.VERSIONS: json.dumps({'edition': 'private', 'carries': carries}), APTX: '', launcher: ''}
+            self.assertEqual(check_root.failures(self.root(root), 'private', NAMES), [
+                f"{check_root.VERSIONS} does not say that this root carries ['launcher', 'aptx']"] * (not right))
 
     def test_the_app_launcher_and_apps_are_not_for_the_public(self):
         no = 'app launcher or app in the public variant: '

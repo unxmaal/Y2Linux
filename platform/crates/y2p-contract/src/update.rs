@@ -226,8 +226,8 @@ pub struct Download {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PrivatePart {
-    /// The app launcher: installed apps stay on the player but cannot be opened.
-    Apps,
+    /// Without it installed apps stay on the player but cannot be opened.
+    Launcher,
     /// The aptX and aptX HD codecs.
     Aptx,
     Lastfm,

@@ -619,7 +619,7 @@
     "default": false,
     "required": false,
     "nargs": 0,
-    "help": "stage only: take a public release although this private image has more"
+    "help": "stage only: take a release that lacks private parts of this image"
    }
   ],
   "time-bootstrap": [],
@@ -13720,7 +13720,7 @@
      "name": "--accept-loss",
      "type/choices": "flag",
      "default": false,
-     "notes": "take a release whose manifest does not say private; without it 'update_loses_private_parts' and download.json's loses names what is lost"
+     "notes": "take a release whose signed carries lacks a private part of this image; without it 'update_loses_private_parts' and download.json's loses names what is lost"
     }
    ],
    "exit_codes": [

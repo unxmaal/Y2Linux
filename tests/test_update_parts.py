@@ -1,0 +1,76 @@
+"""tools/update/parts.py: one search for a root as a folder, a tar and an ext4 image."""
+# SPDX-License-Identifier: GPL-2.0-only
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+from tests.ext4_fixture import ext4
+from tools.update import parts
+
+FILES = {'etc/passwd': b'root:x:0:0\nmogrix:x:990:990\n', 'usr/bin/player': b'\0MOGRIX_FB_FD\0',
+         'usr/bin/freeaptxdec': b'x', 'usr/lib/libfreeaptx.so.0.2.2': b'x', 'usr/sbin/y2-platform': b'S89mogrix-appd',
+         'usr/share/reborn/lastfm-api.json': b'{}', 'etc/y2linux/versions.json': b'{"a": 1}'}
+FOUND = {'launcher': ['etc/passwd', 'usr/bin/player'], 'aptx': ['usr/bin/freeaptxdec', 'usr/lib/libfreeaptx.so.0.2.2'],
+         'lastfm': ['usr/share/reborn/lastfm-api.json'], 'reports': []}
+
+
+class Parts(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root, self.tree = Path(temp.name), Path(temp.name) / 'tree'
+        for name, body in FILES.items():
+            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.tree / name).write_bytes(body)
+        self.tree.joinpath('usr/lib/libz.so').symlink_to('/nowhere')
+
+    def test_a_folder_a_tar_and_an_image_give_the_same(self):
+        with tarfile.open(self.root / 'r.tar', 'w') as tar:
+            tar.add(self.tree, '.')
+        (self.root / 'r.img').write_bytes(ext4(bytearray(1 << 20), FILES))
+        with tarfile.open(self.root / 'r.tar') as tar:
+            for files in (parts.folder(self.tree), parts.tar(tar), parts.ext4(self.root / 'r.img')):
+                self.assertEqual(parts.search(files), FOUND)
+        # The launcher's code in the player is a trace; the launcher itself is not there.
+        self.assertEqual(parts.carried(FOUND), ['aptx', 'lastfm'])
+
+    @unittest.skipUnless(shutil.which('mkfs.ext4'), 'needs e2fsprogs')
+    def test_an_image_of_mkfs_reads_as_the_folder(self):
+        big = os.urandom(3 << 20) + b'mogrix-app host'
+        (self.tree / 'usr/bin/big').write_bytes(big)
+        with (self.tree / 'usr/bin/holes').open('wb') as holes:
+            for n in range(1, 40):  # more pieces than an inode has room for
+                holes.seek(n * 65536)
+                holes.write(b'x')
+        for n in range(700):  # a folder of many blocks, with an index
+            (self.tree / 'etc' / f'a-file-with-a-long-name-{n:04}').write_bytes(b'')
+        for more in ('', '64bit', '^64bit'):
+            image = self.root / 'r.img'
+            image.unlink(missing_ok=True)
+            subprocess.run(['mkfs.ext4', '-q', '-d', str(self.tree), *(['-O', more] if more else []), str(image), '64M'],
+                           check=True)
+            read = {name: body and body() for name, body in parts.ext4(image) if name != 'lost+found'}
+            self.assertEqual(read, {name: body and body() for name, body in parts.folder(self.tree)})
+
+    def test_what_is_no_filesystem_is_refused(self):
+        whole = bytes(ext4(bytearray(1 << 20), FILES))
+        for name, raw in (('empty', b''), ('zeros', bytes(1 << 20)), ('cut', whole[:3 * 4096])):
+            (self.root / name).write_bytes(raw)
+            with self.subTest(name), self.assertRaises(ValueError):
+                parts.search(parts.ext4(self.root / name))
+
+    def test_both_versions_files_say_what_the_root_carries(self):
+        beside = self.root / 'versions.json'
+        beside.write_text('{"a": 1}')
+        parts.main(self.tree, beside)
+        self.assertEqual(json.loads(beside.read_text()), {'a': 1, 'carries': ['aptx', 'lastfm']})
+        self.assertEqual(beside.read_text(), (self.tree / parts.VERSIONS).read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()

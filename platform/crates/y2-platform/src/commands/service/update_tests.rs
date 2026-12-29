@@ -1822,37 +1822,44 @@ fn the_daily_check_is_off_until_the_owner_says_yes() {
     assert!(asks(false));
 }
 
-/// A private image takes a release that is not private only once the owner accepted what is lost, and
-/// it says what that is.
+/// What a release lacks of this image's private parts is lost only with the owner's word, and named;
+/// what counts is the signed list, not the edition.
 #[test]
-fn a_public_release_costs_a_private_image_its_parts_only_with_the_owners_word() {
+fn private_parts_are_given_up_only_with_the_owners_word() {
     let _serial = serial();
     let io = Fake::default();
     let every = [
-        "/usr/sbin/mogrix-appd",
-        "/usr/lib/libfreeaptx.so.0",
-        "/usr/share/reborn/lastfm-api.json",
-        "/usr/share/y2linux/report-upload.json",
+        ("launcher", "/usr/sbin/mogrix-appd"),
+        ("aptx", "/usr/lib/libfreeaptx.so.0"),
+        ("lastfm", "/usr/share/reborn/lastfm-api.json"),
+        ("reports", "/usr/share/y2linux/report-upload.json"),
     ];
-    let all = json!(["apps", "aptx", "lastfm", "reports"]);
-    for (parts, edition, loses) in [
-        (&every[..], Some("public"), Some(all.clone())),
-        (&every[..], None, Some(all)),
-        (&every[1..2], Some("other"), Some(json!(["aptx"]))),
-        (&every[..], Some("private"), None),
-        (&[], Some("public"), None),
+    let all = json!(["launcher", "aptx", "lastfm", "reports"]);
+    let but_launcher = json!(["aptx", "lastfm", "reports"]);
+    let private = json!("private");
+    for (has, edition, carries, loses) in [
+        // Private without the launcher over one with it.
+        (4, &private, &but_launcher, json!(["launcher"])),
+        (4, &private, &all, json!(null)),
+        (3, &private, &but_launcher, json!(["launcher"])),
+        // Without a list, or with one that is none: nothing is carried.
+        (4, &private, &json!(null), all.clone()),
+        (4, &json!(null), &json!("launcher"), all.clone()),
+        (4, &json!("public"), &json!([]), all.clone()),
+        (0, &json!("public"), &json!([]), json!(null)),
+        (0, &json!(null), &json!(null), json!(null)),
     ] {
         for accept_loss in [false, true] {
             let fixture = policy();
             volume(&fixture);
-            for part in parts {
-                fixture.put(part, "x");
+            for (_, path) in &every[..has] {
+                fixture.put(path, "x");
             }
             let mut package = package(&fixture, "test-v1", 4096);
-            if let Some(edition) = edition {
-                let named = format!("{{\"edition\": \"{edition}\", ");
-                package.manifest = package.manifest.replacen('{', &named, 1);
-            }
+            let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
+            manifest["edition"] = edition.clone();
+            manifest["carries"] = carries.clone();
+            package.manifest = manifest.to_string();
             let approval = Approval {
                 sequence: None,
                 accept_loss,
@@ -1862,22 +1869,42 @@ fn a_public_release_costs_a_private_image_its_parts_only_with_the_owners_word() 
             let (result, calls) = answering(&fixture, answers, |root| {
                 stage_with(root, &io, Some(&directory), None, false, approval)
             });
-            let refused = loses.is_some() && !accept_loss;
+            let refused = !loses.is_null() && !accept_loss;
             let why = result.err().map(|e| e.text());
-            assert_eq!(
-                why.as_deref(),
-                refused.then_some(LOSES_PARTS),
-                "{edition:?}"
-            );
+            assert_eq!(why.as_deref(), refused.then_some(LOSES_PARTS), "{carries}");
             assert_eq!(asked(&calls, "queue"), !refused);
             let record = fixture.json("/data/updates/download.json");
             if refused {
-                assert_eq!(
-                    (&record["state"], Some(&record["loses"])),
-                    (&json!("Checked"), loses.as_ref())
-                );
+                assert_eq!(record["state"], json!("Checked"));
+                assert_eq!(record["loses"], loses);
                 assert!(!fixture.exists(&incoming()) && !fixture.exists("/data/updates/pending"));
             }
         }
     }
+}
+
+/// The kept previous system comes back whatever it lacks: the question belongs to `stage` alone.
+#[test]
+fn going_back_never_asks_about_private_parts() {
+    let _serial = serial();
+    let fixture = policy();
+    for path in ["/usr/sbin/mogrix-appd", "/usr/lib/libfreeaptx.so.0"] {
+        fixture.put(path, "x");
+    }
+    fixture.put_json(
+        "/run/y2/power.json",
+        &json!({"boot_id": "boot-a", "battery": {"percent": 90}}),
+    );
+    fixture.put_json(
+        "/data/updates/current/manifest.json",
+        &json!({"carries": []}),
+    );
+    let answers = vec![
+        core_answer("rollback", None, true, r#"{"state": "RollbackPending"}"#),
+        core_answer("prepare", None, true, "{}"),
+    ];
+    let (result, calls) = answering(&fixture, answers, |root| apply(root, true));
+    assert!(asked(&calls, "rollback") && asked(&calls, "prepare"));
+    // Only the restart is left, and no power daemon runs here.
+    assert_ne!(result.unwrap_err().text(), LOSES_PARTS);
 }

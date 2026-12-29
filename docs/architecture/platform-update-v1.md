@@ -101,10 +101,12 @@ release key by `tools/production/release.py sign` (`tools/update/package.py rele
   `manifest_sha256`.
 - **Sources**: `update-channel.json` may name several (`sources`), each with the `key_id` its index and
   manifests must name (`update_source_other_key` otherwise), although the core trusts every active key.
-- **Editions**: `versions.json` and the signed manifest say `public` or `private` (nothing counts as
-  public). An image with private parts (app launcher, aptX, Last.fm key, report key) offers a release that
-  is not private with `loses` in download.json, and downloads it only with `stage --accept-loss`
-  (`update_loses_private_parts` otherwise). `check_root.py` keeps those parts out of a public root.
+- **Editions**: `versions.json` and the signed manifest say `public` or `private`, and in `carries` which
+  private parts the root holds (`launcher`, `aptx`, `lastfm`, `reports`). `tools/update/parts.py` reads the
+  list from the finished root; a package whose root differs from its list is not signed. An image offers a
+  release without parts it has with `loses` in download.json, and downloads it only with
+  `stage --accept-loss` (`update_loses_private_parts` otherwise); a manifest without the list carries
+  nothing. Going back to the kept system never asks. `check_root.py` keeps the parts out of a public root.
 - **Daily check**: off until the owner agreed to it once (`update daily-yes`; then `daily-on` and
   `daily-off`, kept in `daily-check.json`). Check for Updates by hand always works.
 - **Update Now** (`stage --sequence N`) downloads the release it showed, from its tag, even when a newer

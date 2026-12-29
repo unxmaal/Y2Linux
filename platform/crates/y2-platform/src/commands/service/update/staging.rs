@@ -19,10 +19,10 @@ use y2p_contract::update::{Download, DownloadPhase, PrivatePart};
 
 /// 8.7 KB/s: a release of 57 MiB takes two hours at most.
 const PAYLOAD_LIMIT: Limit = Limit::Progress(120.0, 1024 * 1024);
-/// What tells that an image has a private part: tools/image/helpers/check_root.py keeps them out of a
-/// public one.
+/// The file without which a private part does not work, as tools/update/parts.py has it: that search
+/// writes a package's `carries`, and check_root.py keeps the parts out of a public root.
 const PARTS: [(PrivatePart, &str); 4] = [
-    (PrivatePart::Apps, "/usr/sbin/mogrix-appd"),
+    (PrivatePart::Launcher, "/usr/sbin/mogrix-appd"),
     (PrivatePart::Aptx, "/usr/lib/libfreeaptx.so*"),
     (PrivatePart::Lastfm, "/usr/share/reborn/lastfm-api.json"),
     (
@@ -357,15 +357,18 @@ impl Manifest {
         self.answer.get("notes").cloned().unwrap_or(json!(""))
     }
 
-    /// The private parts of this image that the release has not: every one it has, unless the signed
-    /// manifest says private. Upstream's manifests and older ones say nothing, which counts as public.
+    /// The private parts this image has and the signed manifest does not name in `carries`, whatever
+    /// its edition. Upstream's manifests and our older ones have no such list: they carry nothing.
     fn loses(&self, root: &Root) -> Vec<PrivatePart> {
-        if self.answer.get("edition").and_then(Value::as_str) == Some("private") {
-            return Vec::new();
-        }
+        let carries = match self.answer.get("carries") {
+            Some(Value::Array(names)) => &names[..],
+            _ => &[],
+        };
         PARTS
             .into_iter()
-            .filter(|(_, pattern)| !root.glob(pattern).is_empty())
+            .filter(|(part, pattern)| {
+                !root.glob(pattern).is_empty() && !carries.contains(&json!(part))
+            })
             .map(|(part, _)| part)
             .collect()
     }

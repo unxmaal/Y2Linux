@@ -31,10 +31,6 @@ CAPABILITIES, CHANNEL, TRUST = (f'etc/y2linux/{name}.json' for name in
 FORK_KEY = 'unxmaal-'
 
 VERSIONS = 'etc/y2linux/versions.json'
-# What only the launcher, a player built with it and its apps hold. The platform names the service
-# mogrix-appd in its reset plan and supervisor: that is no launcher.
-LAUNCHER = re.compile(rb'MOGRIX_[A-Z]|mogrix-app(?!d)|/(?:run|usr/share)/mogrix|^mogrix:', re.MULTILINE)
-
 KEY_FILES = tuple(target for _, target, _, _ in key_files.FILES)
 
 
@@ -61,19 +57,13 @@ def keys(stream, members):
     return found
 
 
-def edition(stream, members):
-    """What the root says it is: 'public', 'private' or None."""
+def said(stream, members):
+    """What the root says about itself: its edition and what it carries, each None if it does not."""
     try:
-        return json.loads(stream.extractfile(members[VERSIONS]).read())['edition']
+        versions = json.loads(stream.extractfile(members[VERSIONS]).read())
+        return versions.get('edition'), versions.get('carries')
     except (KeyError, TypeError, AttributeError, ValueError):
-        return None
-
-
-def launcher(stream, members):
-    """The app launcher and apps, by their path and by what is in them."""
-    return [f'app launcher or app in the public variant: {name}' for name, member in sorted(members.items())
-            if 'mogrix' in name.lower()
-            or member.isreg() and LAUNCHER.search(stream.extractfile(member).read())]
+        return None, None
 
 
 def updates(stream, members):
@@ -115,11 +105,18 @@ def failures(rootfs, variant, names):
     """What is wrong with the root in the tar, one line each."""
     if variant not in ('public', 'private'):
         raise ValueError(f'unknown variant {variant!r}')
+    from tools.update import parts  # in the image build only main() knows where the project is
     with tarfile.open(rootfs) as stream:
         members = {m.name.removeprefix('./'): m for m in stream}
-        found = keys(stream, members) + launcher(stream, members) if variant == 'public' else []
-        if edition(stream, members) != variant:
+        carried = parts.search(parts.tar(stream))
+        found = keys(stream, members) if variant == 'public' else []
+        if variant == 'public':
+            found += [f'app launcher or app in the public variant: {name}' for name in carried['launcher']]
+        edition, carries = said(stream, members)
+        if edition != variant:
             found.append(f'{VERSIONS} does not say that this is the {variant} edition')
+        if carries != parts.carried(carried):
+            found.append(f'{VERSIONS} does not say that this root carries {parts.carried(carried)}')
         found += updates(stream, members)
     for name in sorted(members):
         base = name.rsplit('/', 1)[-1]
@@ -128,11 +125,10 @@ def failures(rootfs, variant, names):
     link = members.get(LINK[0])
     if link is None or not link.issym() or link.linkname != LINK[1]:
         found.append(f'{LINK[0]} is not the link to {LINK[1]}')
-    aptx = sorted(n for n in members if 'freeaptx' in n.rsplit('/', 1)[-1])
+    aptx = carried['aptx']
     if variant == 'public' and aptx:
         found += [f'libfreeaptx in the public variant: {name}' for name in aptx]
-    elif variant == 'private' and not any(fnmatch.fnmatch(n, 'usr/lib/libfreeaptx.so*')
-                                          for n in aptx):
+    elif variant == 'private' and 'aptx' not in parts.carried(carried):
         found.append('the private variant has no usr/lib/libfreeaptx.so*')
     return found
 

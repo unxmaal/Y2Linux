@@ -656,7 +656,7 @@ def sign(args):
     previous = read_index(args.previous_index) if args.previous_index else None
     package = package_tools()
     versions = read_facts(source / 'update/metadata/versions.json', update_sequence=int)
-    if versions.get('edition') != 'public':
+    if versions.get('edition') != 'public' or versions.get('carries') != []:
         raise SystemExit(f'{source}: not built as the public edition')
     check_sequence(check_key(args), versions['update_sequence'], args, previous)
     part = release / 'assets.part'
@@ -664,7 +664,10 @@ def sign(args):
         shutil.rmtree(stale, ignore_errors=True)
     logs = release / 'receipts'
     logs.mkdir(parents=True, exist_ok=True)
-    manifest = package.candidate(source / 'update', ota, args.key, args.key_id, args.notes, rollback_allowed=True)
+    try:
+        manifest = package.candidate(source / 'update', ota, args.key, args.key_id, args.notes, rollback_allowed=True)
+    except ValueError as error:
+        raise SystemExit(f'{source}: {error}') from None
     (logs / 'ota-release.json').write_text(json.dumps(manifest, indent=2) + '\n')
     for path in [*ota.iterdir(), *(source / 'assets').iterdir()]:
         link(path, part / path.name)

@@ -68,7 +68,7 @@ const RELEASE_CHANGED: &str = "update_release_changed";
 const RELEASE_WITHDRAWN: &str = "update_release_withdrawn";
 /// The manifest a release's tag serves is not the one the signed index pins for it.
 const INDEX_MISMATCH: &str = "update_release_index_mismatch";
-/// `update stage` of a public release while this image has private parts, without `--accept-loss`:
+/// `update stage` of a release that lacks private parts this image has, without `--accept-loss`:
 /// nothing is downloaded, and download.json names them (`loses`).
 const LOSES_PARTS: &str = "update_loses_private_parts";
 /// A source served an index or a manifest that names another key than the source's own.

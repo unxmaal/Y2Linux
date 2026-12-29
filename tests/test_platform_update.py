@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.ext4_fixture import ext4
 from tools.build.bootimage import pack
 from tools.update.package import build, canonical, index_entry, keygen, release_index, sign
 
@@ -26,7 +27,7 @@ BOOTIMG, RECOVERY, MISC = 60416*512, 93184*512, 138240*512
 SPAN = 16*1024**2
 
 
-def root_image(marker, size=8*1024**2):
+def root_image(marker, size=8*1024**2, files=()):
     # A raw-file image fixture with the real ext4 identity and extent fields;
     # tests the stream boundary, not e2fsck or a simulated electrical device.
     raw = bytearray(size)
@@ -35,6 +36,7 @@ def root_image(marker, size=8*1024**2):
     struct.pack_into('<H', raw, 1024+56, 0xef53)
     raw[1024+104:1024+120] = bytes.fromhex('79324c696e7548018000000000000101')
     raw[1024+120:1024+127] = b'Y2ROOT\0'
+    ext4(raw, files)
     raw[1024*1024:1024*1024+len(marker)] = marker
     return bytes(raw)
 
@@ -471,6 +473,21 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.root/'root.img').read_bytes(), self.new)
         self.assertTrue(self.span(BOOTIMG, self.new_boot))
         self.assertEqual(sorted(self.journal()['timings']), ['restore', 'restore_boot', 'restore_check'])
+
+    def test_going_back_asks_nothing_about_what_the_kept_system_lacks(self):
+        self.next_release()
+        self.resign(dict(json.loads((self.base/'pending/manifest.json').read_text()), edition='private',
+                         carries=['launcher', 'aptx', 'lastfm', 'reports']))
+        self.assertEqual(json.loads((self.base/'current/manifest.json').read_text())['carries'], [])
+        self.run_core('queue')
+        self.run_core('prepare')
+        self.boot('recovery-2')
+        self.assertEqual(self.run_core('recovery', recovery=True)['outcome'], 'installed')
+        self.assertEqual(self.run_core('rollback')['state'], 'RollbackPending')
+        self.run_core('prepare')
+        self.boot('recovery-3')
+        self.assertEqual(self.run_core('recovery', recovery=True)['outcome'], 'rolled_back')
+        self.assertEqual((self.root/'root.img').read_bytes(), self.new)
 
     def test_a_kept_package_of_another_release_is_dropped(self):
         # Another running build (e.g. flashed by computer): dropped at queue.

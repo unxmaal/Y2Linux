@@ -265,7 +265,7 @@ pub const COMMANDS: &[Command] = &[
             .help("stage only: download only the release with this sequence (the approved one)"),
         option("--source").help("source only: an id of update status's sources"),
         flag("--accept-loss")
-            .help("stage only: take a public release although this private image has more"),
+            .help("stage only: take a release that lacks private parts of this image"),
     ]),
     command("time-bootstrap", &[]),
     command("time", &[]),

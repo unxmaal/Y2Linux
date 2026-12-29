@@ -9,7 +9,7 @@ import unittest
 
 from tests.release_fixture import KEY_ID, LINUX, REBORN, VERSIONS, ReleaseCase, digest, names, write
 from tools.production import release
-from tools.update import package
+from tools.update import package, parts
 
 INDEX = {'schema': package.INDEX_SCHEMA, 'product': 'Y2', 'key_id': 'k', 'serial': 5,
          'latest': {'tag': 'baseline-6', 'release_version': '1', 'sequence': 600, 'manifest_sha256': '0' * 64},
@@ -170,10 +170,14 @@ class Sign(ReleaseCase):
 
     def test_only_the_public_edition_is_signed_as_a_release(self):
         read = release.read_facts
-        for edition in ('private', None):
-            with self.subTest(edition), mock.patch.object(
-                    release, 'read_facts', side_effect=lambda path, **kinds: {**read(path, **kinds), 'edition': edition}):
+        for wrong in ({'edition': 'private'}, {'edition': None}, {'carries': ['aptx']}, {'carries': None}):
+            with self.subTest(wrong), mock.patch.object(
+                    release, 'read_facts', side_effect=lambda path, **kinds: {**read(path, **kinds), **wrong}):
                 self.refused(['public edition'])
+
+    def test_a_root_that_carries_what_its_list_does_not_name_is_not_signed(self):
+        with mock.patch.object(parts, 'carried', lambda found: ['launcher']):
+            self.refused(["carries ['launcher']", 'says []'])
 
     def test_a_key_that_cannot_sign_leaves_no_assets(self):
         self.key.chmod(0o644)
