@@ -37,7 +37,8 @@ The picture compares the two as of 29 December 2026.
   the buttons. Instructions are in the [Reborn readme](https://github.com/unxmaal/Y2Reborn#using-each-feature).
 - **In the system:** Reborn runs without root rights, the player can be reached over Tailscale, and an image can be
   installed over SSH.
-- **In the build:** the image can be built in containers, with every check run beside it.
+- **In the build:** the image is put together in layers with Docker's buildx on the building computer. A new build repeats
+  only the layers that changed. Docker is not part of the image and does not run on the player.
 
 The [changelog](CHANGELOG.md) lists every change, the pull request it came from, and which changes have run on a Y2.
 Those under "Not in an image yet" have been tested on a computer only.
@@ -201,7 +202,8 @@ python3 tools/build/prepare.py
 python3 tools/production/build.py --output out/y2-build
 ```
 
-The same image can be built in containers with BuildKit. This needs a rootless docker under the context name `rootless`:
+The same image can be built in layers with Docker's buildx, which repeats only what changed since the last build. It runs
+on the building computer only and needs a rootless docker under the context name `rootless`:
 
 ```sh
 python3 tools/image/fetch.py
@@ -248,12 +250,12 @@ Read [CONTRIBUTING](CONTRIBUTING.md) and the [coding standard](docs/CODING-STAND
 | `initramfs/` | Boot-time rescue and handover to the internal root filesystem |
 | `platform/` | `y2-platform`, the on-device platform service and CLI ([CONTRACT.md](platform/CONTRACT.md)) |
 | `tools/build/` | Locked, network-isolated kernel build environment (bubblewrap) |
-| `tools/image/` | The build in containers |
+| `tools/image/` | The layered build with Docker's buildx |
 | `tools/production/` | Production build, packaging, validation and releases |
 | `tools/update/` | Signing and updates over SSH |
 | `tools/host/` | Tools for a computer connected to the player |
 | `tools/connectivity/` | Wi-Fi and Bluetooth services, stock firmware provisioning |
-| `tests/` | Host and container test suites |
+| `tests/` | Test suites that run on a computer |
 | `docs/` | Documentation |
 
 ## Licence
