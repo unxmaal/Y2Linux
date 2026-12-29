@@ -41,7 +41,7 @@ class SimilarIssues(unittest.TestCase):
         # Pairs that were closed as duplicates by hand (Y2Linux #77 and #79).
         found = similar('Possible to give font/display size customization regardless of skin?')
         self.assertEqual(found['titles'], ['Feature request - increase font size?'])
-        self.assertIn('NOT-PLANNED.md', found['comment'])
+        self.assertNotIn('SchulzCode', found['comment'])  # a link there would show up in upstream's issues
         self.assertIn('automatic hint', found['comment'])
         self.assertEqual(similar('Option to put link to EQ screen on home page? And re-ordering of home menu items?')['titles'],
                          ['Option to re-order home menu'])
