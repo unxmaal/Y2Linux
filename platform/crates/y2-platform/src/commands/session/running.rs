@@ -7,6 +7,7 @@ use super::{
     front,
     input::Buttons,
     install::KEEP_FREE,
+    player,
     policy::{Act, Policy},
     sandbox::{self, Identity},
     server::{Answer, Asked, Request, APP_SOCKET, SOCKET},
@@ -49,6 +50,8 @@ const LEAST_FREE: u64 = KEEP_FREE / 2;
 pub enum End {
     Exited(ExitStatus),
     NoFirstFrame,
+    /// The player's files are not its own: it was not started.
+    Refused,
     /// It filled the player's storage.
     NoSpace,
     /// The session itself was asked to stop.
@@ -127,11 +130,34 @@ fn command_of(root: &Root, entry: &Entry, identity: Option<&Identity>) -> Comman
     program
 }
 
+/// The player, which leaves root behind itself. Its folders are `player-ready`'s.
+fn spawn_player(
+    session: &mut Session,
+    entry: &Entry,
+) -> Result<(Child, Option<Identity>), Failure> {
+    let root = &session.root;
+    let (errors, log) = player::startup_log(root, &entry.logs());
+    let mut child = Command::new(root.path(player::START[0]));
+    child
+        .args(&player::START[1..])
+        .current_dir(root.path("/"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(errors);
+    command::new_session(&mut child);
+    session.log = log;
+    Ok((child.spawn()?, None))
+}
+
 fn spawn(
-    root: &Root,
+    session: &mut Session,
     entry: &Entry,
     left: Option<String>,
 ) -> Result<(Child, Option<Identity>), Failure> {
+    if entry.has_user() {
+        return spawn_player(session, entry);
+    }
+    let root = &session.root;
     let logs = entry.logs();
     let mut directories = entry.manifest.directories.clone();
     directories.push(logs.clone());
@@ -178,7 +204,7 @@ impl<'s> Running<'s> {
             front::end_boot_screen(&session.root);
         }
         let left = session.left.take().filter(|_| entry.is_home());
-        let (mut child, runs_as) = spawn(&session.root, entry, left)?;
+        let (mut child, runs_as) = spawn(session, entry, left)?;
         let watched = (|| {
             let pid = child.id();
             let identity = session.identity_of(pid.into())?;

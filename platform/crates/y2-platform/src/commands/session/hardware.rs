@@ -5,7 +5,7 @@
 use crate::reply::Failure;
 use std::{
     fs,
-    os::unix::fs::symlink,
+    os::unix::fs::{symlink, PermissionsExt},
     path::{Path, PathBuf},
 };
 use y2p_core::Root;
@@ -43,6 +43,8 @@ pub fn publish(root: &Root) -> Result<(), Failure> {
         fs::remove_dir_all(&links)?;
     }
     fs::create_dir_all(&links)?;
+    // The player is not root; the folder above lets only its group through.
+    fs::set_permissions(&links, fs::Permissions::from_mode(0o755))?;
     let link = |name: &str, target: &Path| symlink(target, links.join(name));
     for (name, driver) in INPUTS {
         if let Some(device) = input(root, driver) {

@@ -3,10 +3,11 @@
 //! when that one fails too. While a program that owns Power itself runs, nothing here wakes the CPU.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
-    catalog::{self, Entry, LAST_FAILURE},
+    catalog::{self, Entry, LAST_FAILURE, LOGS},
     curtain::Curtain,
-    failed::{self, Failed},
+    failed::{self, Failed, Report},
     front, input,
+    player::{self, Ready, Why},
     running::{self, End, Running},
     server::Server,
 };
@@ -24,6 +25,7 @@ use std::{
         fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
         unix::process::ExitStatusExt,
     },
+    path::PathBuf,
     process::ExitStatus,
     time::Duration,
 };
@@ -53,6 +55,13 @@ pub struct Session {
     pub(super) curtain: Option<Curtain>,
     /// The app the owner left with Back held: the home starts with its apps open.
     pub(super) left: Option<String>,
+    /// The player's files were put right since the daemon started.
+    ready: bool,
+    /// Whether a card was in when the last start failed.
+    pub(super) card: bool,
+    /// Where the last start of a program with a user of its own wrote to.
+    pub(super) log: Option<PathBuf>,
+    pub(super) report: Report,
     /// Test clocks run faster.
     scale: f64,
 }
@@ -87,8 +96,6 @@ impl Session {
     pub(super) fn new(root: &Root, stop: OwnedFd, scale: f64) -> Result<Self, Failure> {
         let runtime = root.path("/run/y2");
         private_directory(&runtime)?;
-        let logs = root.path("/data/logs/session");
-        std::fs::create_dir_all(&logs).at(&logs)?;
         let mut session = Self {
             root: root.clone(),
             server: Server::listen(root)?,
@@ -100,6 +107,10 @@ impl Session {
             default_only: false,
             curtain: None,
             left: None,
+            ready: false,
+            card: failed::card(root),
+            log: None,
+            report: Report::new(root),
             scale,
         };
         session.identity = session.identity_of(std::process::id().into())?;
@@ -109,6 +120,9 @@ impl Session {
             std::thread::sleep(Duration::from_millis(500));
         }
         front::withdraw(root)?;
+        // Without it no record is kept, and the player still starts.
+        let logs = player::own_folder(&root.path(LOGS));
+        session.note(LOGS, logs.map_err(Failure::from));
         session.note("hardware", super::hardware::publish(root));
         Ok(session)
     }
@@ -171,6 +185,25 @@ impl Session {
         })
     }
 
+    /// Wait for `other` at most `seconds`; whether the daemon is to stop.
+    pub(super) fn wait_for(&self, other: BorrowedFd<'_>, seconds: f64) -> Result<bool, Failure> {
+        let until = self.now() + self.scaled(seconds);
+        loop {
+            let left = (until - self.now()).max(0.0);
+            let entry = |fd: BorrowedFd| libc::pollfd {
+                fd: fd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let mut fds = [entry(self.stop.as_fd()), entry(other)];
+            match sys::poll(&mut fds, Duration::from_secs_f64(left), sys::Rounding::Up) {
+                Ok(_) => return Ok(fds[0].revents != 0),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
     /// Wait `seconds`; whether the daemon is to stop.
     pub(super) fn pause(&self, seconds: f64) -> Result<bool, Failure> {
         let until = self.now() + self.scaled(seconds);
@@ -225,6 +258,19 @@ impl Session {
 
     /// One start of `entry` until it ends.
     fn once(&mut self, entry: &Entry) -> Result<(End, f64), Failure> {
+        if entry.has_user() {
+            if !self.ready {
+                // Before the repair, so that a change during it is not missed.
+                self.card = failed::card(&self.root);
+                match player::ready(self, &entry.exec())? {
+                    Ready::Yes => self.ready = true,
+                    Ready::Refused => return Ok((End::Refused, 0.0)),
+                    Ready::Stop => return Ok((End::Stopped, 0.0)),
+                }
+            }
+            let copied = player::copies(self);
+            self.note("copies", copied);
+        }
         let mut running = match Running::start(self, entry) {
             Ok(running) => running,
             Err(error) => {
@@ -277,11 +323,15 @@ impl Session {
     }
 
     /// Count a home's end.
-    fn after(&self, entry: &Entry, end: &End, seconds: f64, attempts: &mut u32) -> After {
+    fn after(&mut self, entry: &Entry, end: &End, seconds: f64, attempts: &mut u32) -> After {
         let clean = matches!(end, End::Exited(status) if status.success());
         if self.shutting_down() || (clean && !entry.managed()) {
             return After::Finished;
         }
+        if matches!(end, End::Refused) {
+            return After::GiveUp;
+        }
+        self.card = failed::card(&self.root);
         if seconds >= self.scaled(SHORT) {
             *attempts = 0;
         }
@@ -302,7 +352,8 @@ impl Session {
         } else {
             CHOSEN_HOME_STARTS
         };
-        if *attempts >= budget || matches!(end, End::NoFirstFrame) {
+        let wrong_rights = entry.has_user() && status == Some(player::WRONG_RIGHTS);
+        if *attempts >= budget || wrong_rights || matches!(end, End::NoFirstFrame) {
             After::GiveUp
         } else {
             After::Again
@@ -326,7 +377,7 @@ impl Session {
                     }
                     end
                 }
-                end @ (End::Exited(_) | End::NoFirstFrame) => {
+                end @ (End::Exited(_) | End::NoFirstFrame | End::Refused) => {
                     match self.after(&home, &end, seconds, &mut attempts) {
                         After::Finished => return Ok(()),
                         After::Again => {
@@ -339,7 +390,17 @@ impl Session {
                             if !self.is_default(&home) {
                                 self.failed(&home, &end, true);
                                 self.default_only = true;
-                            } else if failed::show(self)? == Failed::Stop {
+                                continue;
+                            }
+                            let why = Why {
+                                refused: matches!(end, End::Refused),
+                                status: match end {
+                                    End::Exited(status) => Some(status),
+                                    _ => None,
+                                },
+                                log: self.log.take(),
+                            };
+                            if failed::show(self, &why)? == Failed::Stop {
                                 return Ok(());
                             }
                         }

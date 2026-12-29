@@ -1,0 +1,124 @@
+#!/bin/sh
+# What root does for the player before it starts. The session daemon calls it.
+#   files   its folders and files are given back to it, the music beside it. With a user of its own the
+#           player does not start when that failed: exit 1. Exit 3: another start or a stop came between.
+#   copies  root's files that it may read, before each start
+#   stop    ends what `files` left working
+OWN=/run/y2/player
+MUSIC=/run/y2-live/music-owner.json
+umask 077
+job=
+# A copy for the player that is still being written.
+new=
+trap '[ -z "$job" ] || kill -KILL "$job" 2>/dev/null; [ -z "$new" ] || rm -f "$new"; exit 3' TERM INT
+note() { echo "Y2: reborn: $*" >>/dev/kmsg || :; } 2>/dev/null
+now() { read -r up _ </proc/uptime; up=${up%.*}; }
+# A stop takes the file away and a later start puts its own number in: then this one ends.
+wanted() {
+    [ -n "$starting" ] || return 0
+    owner=
+    { read -r owner <"$OWN/starting"; } 2>/dev/null
+    [ "$owner" = "$$" ]
+}
+# It ends itself after 20 s. One that does not is killed and never waited for.
+repair() {
+    /usr/sbin/y2-platform data-owner repair player >/dev/null 2>&1 &
+    job=$!
+    now; end=$((up + 25))
+    while kill -0 "$job" 2>/dev/null; do
+        wanted || { kill -KILL "$job" 2>/dev/null; exit 3; }
+        now
+        [ "$up" -lt "$end" ] || {
+            kill -KILL "$job" 2>/dev/null
+            note 'the repair of the files hangs'
+            return 1
+        }
+        sleep 0.05
+    done
+    wait "$job"; status=$?
+    job=
+    [ "$status" -eq 0 ] || { note "the repair of the files failed ($status)"; return 1; }
+}
+# The music goes on beside the player, and a stop ends it. When it ends without a result the
+# state says so, or the player would wait for it.
+repair_music() {
+    rm -f "$MUSIC"
+    (
+        /usr/sbin/y2-platform data-owner repair music --wait &
+        job=$!
+        echo "$job" >"$OWN/music.$$"
+        # A stop from before that line did not find it.
+        wanted || kill "$job"
+        wait "$job" || /usr/sbin/y2-platform data-owner give-up music
+        rm -f "$OWN/music.$$"
+    ) </dev/null >/dev/null 2>&1 &
+}
+# The player scans early: before the repair has begun it would note the songs as unreadable.
+wait_for_music() {
+    tries=20
+    while [ ! -e "$MUSIC" ] && [ "$tries" -gt 0 ]; do
+        wanted || exit 3
+        sleep 0.1
+        tries=$((tries - 1))
+    done
+}
+# From inside: neither a link nor one the old player puts there meanwhile is followed.
+folder() (
+    mkdir -p "$1" && cd -P "$1" && [ "$(pwd -P)" = "$1" ] || exit 1
+    chmod 700 . || :
+)
+# Copy file $1, which the player cannot open, to /run/y2/$2 for its group (991). Without $1, or
+# when a step fails, no copy stays: neither an old one nor a part of one. Nothing is printed.
+lend() {
+    new=/run/y2/.$2.tmp
+    rm -f "$new" "/run/y2/$2" && [ -f "$1" ] && [ ! -L "$1" ] &&
+        (umask 077; set -C; cat "$1" >"$new") &&
+        chgrp 991 "$new" && chmod 640 "$new" && mv "$new" "/run/y2/$2" || rm -f "$new"
+    new=
+} 2>/dev/null
+case "$1" in
+ files)
+    folder "$OWN" || exit 1
+    starting=
+    # In a subshell: a failed redirection must not end the script.
+    ( echo "$$" >"$OWN/starting" ) 2>/dev/null && starting=1
+    read -r began _ </proc/uptime
+    ready=1
+    broken=none
+    for dir in /data/reborn /data/reborn/state /data/reborn/cache /data/reborn/logs \
+            /data/reborn/diagnostics /run/reborn; do
+        case "$dir" in "$broken"/*) continue;; esac
+        folder "$dir" && continue
+        # As root the player would still write there: no start at all.
+        [ -e /etc/y2linux/player-user ] || exit 1
+        [ "$broken" != none ] || note "$dir is no folder of the player"
+        broken=$dir
+        ready=
+    done
+    # The player makes its control socket here.
+    [ "$broken" = /run/reborn ] || chown 991:991 /run/reborn ||
+        note 'the run folder stays with root'
+    [ -z "$ready" ] || repair || ready=
+    read -r ended _ </proc/uptime
+    ( printf '{"script":"data-owner","start_s":%s,"end_s":%s}\n' "$began" "$ended" \
+        >>/run/y2/boot-trace.jsonl ) 2>/dev/null
+    # As root the player can read everything all the same.
+    [ -e /etc/y2linux/player-user ] || exit 0
+    repair_music
+    wait_for_music
+    wanted || exit 3
+    [ -n "$ready" ]
+    ;;
+ copies)
+    lend /usr/share/reborn/lastfm-api.json lastfm-api.json
+    lend /data/bluetooth/enabled bluetooth-enabled
+    exit 0
+    ;;
+ stop)
+    rm -f "$OWN/starting"
+    for job in "$OWN/music."*; do
+        { read -r pid <"$job" && kill "$pid"; } 2>/dev/null || :
+    done
+    ;;
+ *) exit 2;;
+esac

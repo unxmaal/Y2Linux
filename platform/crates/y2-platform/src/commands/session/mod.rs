@@ -10,6 +10,7 @@ mod front;
 mod hardware;
 pub mod input;
 pub mod install;
+mod player;
 pub mod policy;
 mod running;
 mod sandbox;

@@ -747,3 +747,6 @@ fn a_home_that_was_given_up_starts_again_once_the_owner_chooses_it_again() {
     });
     player.stop().unwrap();
 }
+
+#[path = "player_tests.rs"]
+mod player_tests;

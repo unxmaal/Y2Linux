@@ -41,7 +41,7 @@ PYTHONPATH=/project/tests python3 -m unittest tests.test_power tests.test_charge
 # tests.test_reborn_splash additionally requires native libdrm and Pillow;
 # it is a required packaging-host check, listed in tests/README.md.
 python3 -m unittest tests.test_display_takeover -v
-python3 -m unittest tests.test_app_run tests.test_sdk tests.test_sdk_media -v
+python3 -m unittest tests.test_player_ready tests.test_app_run tests.test_sdk tests.test_sdk_media -v
 python3 -m unittest tests.test_audio_idle tests.test_pm_replay_trace tests.test_suspend_cpu_pm tests.test_dpm_stall_diagnostics tests.test_pmic_lowpower tests.test_haptics tests.test_speaker tests.test_sleep_relight tests.test_suspend_probe tests.test_usb_l1 tests.test_usb_role tests.test_infra_pdn tests.test_dev_wheel tests.test_vproc_sleep tests.test_usb_savecurrent tests.test_golden_diagnostic -v
 # POWER-FINAL-16: Defect B, DIS domain, stock DCM and golden sleep entry.
 python3 -m unittest tests.test_usb_dma_unmask tests.test_display_domain tests.test_dcm tests.test_golden_apply tests.test_md1_gate tests.test_pmic_sleep tests.test_pwrap_gate tests.test_display_quiet_power tests.test_power_final_27 tests.test_power_final_33 tests.test_exfat_readahead tests.test_sd_poweroff_notify tests.test_overlay_hashes -v

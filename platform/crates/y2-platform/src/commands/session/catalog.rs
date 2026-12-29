@@ -81,6 +81,11 @@ impl Entry {
         self.manifest.power == PowerOwner::Platform
     }
 
+    /// Whether it runs as the player's own user (`player-start`), not as root.
+    pub fn has_user(&self) -> bool {
+        self.manifest.user.is_some()
+    }
+
     pub fn may(&self, permission: Permission) -> bool {
         let granted = self.manifest.granted();
         granted.contains(&permission) || granted.contains(&Permission::FullAccess)
@@ -165,6 +170,7 @@ fn check(manifest: &Manifest, place: Place) -> Result<(), &'static str> {
         || manifest.power == PowerOwner::Program
         || manifest.control.is_some()
         || manifest.splash_handoff
+        || manifest.user.is_some()
         || !manifest.directories.is_empty()
         || manifest.logs.is_some();
     if own_only {

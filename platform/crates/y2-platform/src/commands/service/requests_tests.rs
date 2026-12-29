@@ -380,8 +380,7 @@ fn output_held_open_by_a_grandchild_is_given_up() {
 fn ready_is_taken_only_from_the_player_that_was_started() {
     let fixture = service("");
     let me = std::process::id();
-    fixture
-        .put("/proc/sys/kernel/random/boot_id", "one\n");
+    fixture.put("/proc/sys/kernel/random/boot_id", "one\n");
     let another = me + 1;
     for (pid, ticks) in [(me, 900), (another, 800)] {
         let stat = format!("{pid} (reborn) S {} {ticks}", ["0"; 18].join(" "));
