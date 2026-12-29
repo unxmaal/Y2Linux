@@ -2964,7 +2964,7 @@
    "f_numbers": [],
    "env": [],
    "notes": [
-    "S90reborn runs it when a repair of the music ended with an error or was killed."
+    "/usr/libexec/y2/player-ready runs it when a repair of the music ended with an error or was killed."
    ]
   },
   {
@@ -16637,7 +16637,9 @@
    ],
    "env": [],
    "subprocesses": [
-    "the program in front",
+    "/usr/libexec/y2/player-ready files|copies (for the image's program with \"user\": \"player\")",
+    "the program in front (that one through y2-platform player-start)",
+    "/usr/libexec/y2-recovery-ui",
     "/usr/libexec/reborn-splash --failed",
     "y2-platform sleep request",
     "y2-platform report save",
@@ -16651,10 +16653,16 @@
     {
      "what": "a chosen home's first frame",
      "seconds": 30
+    },
+    {
+     "what": "player-ready files / copies / an old player that still ends",
+     "seconds": "40 / 20 / 10"
     }
    ],
    "notes": [
     "Started by S90y2-session through platform-supervise.",
+    "The player does not start after a refused player-ready files; the failure screen says so, and a card change tries again.",
+    "Only the image's programs run here: app install and app open answer apps_off, and nothing of /data/apps or a storage is listed.",
     "Its socket /run/y2/session.sock is described in commands/session/server.rs and docs/developer/PROGRAMS.md."
    ]
   },
