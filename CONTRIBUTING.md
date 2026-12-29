@@ -5,6 +5,12 @@ at any time. It takes in upstream's changes regularly, and some of its own may b
 
 These rules apply to both repositories.
 
+## Report a fault or ask for a feature
+
+Open an [issue in Y2Linux](https://github.com/unxmaal/Y2Linux/issues) or in
+[Y2Reborn](https://github.com/unxmaal/Y2Reborn/issues). Either is fine. For a fault, the version shown under
+About on the player and an [error report](docs/ERROR-REPORTS.md) help most.
+
 ## Send a change
 
 Open a pull request against `main`. No issue, approval or prior discussion is needed. Open it as a draft to show
