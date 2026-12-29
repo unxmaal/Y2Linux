@@ -283,7 +283,7 @@ def check(work, out, inside, ours, where, last):
 
 def archives(out, downloads):
     """A layer sees no other's: a package and its host twin in two layers both have theirs."""
-    for folder in (p for p in out.iterdir() if p.name.isdigit()):
+    for folder in sorted(p for p in out.iterdir() if p.name.isdigit()):
         (folder / 'dl').mkdir()
         for name in (folder / 'archives').read_text().split():
             if not (downloads / name).is_dir():
