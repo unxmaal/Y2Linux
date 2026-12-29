@@ -12,7 +12,7 @@ from tools.image import build
 from tests.test_image_dockerfile import IMAGE, stages, text_of
 
 HELPERS = IMAGE / 'helpers'
-BRANCHES = ('small', 'platform', 'reborn')
+BRANCHES = ('small', 'tailscale', 'platform', 'reborn')
 CHECKS = ('platform-test', 'reborn-test')
 
 
@@ -42,15 +42,17 @@ class Shares(unittest.TestCase):
 
     def test_twelve_in_all_on_a_large_machine(self):
         self.assertEqual([self.share(name, 64) for name in ('kernel-base', 'kernel')], [12, 12])
-        self.assertEqual([self.share(name, 64) for name in BRANCHES], [1, 2, 3])
-        self.assertEqual([self.share(name, 64) for name in CHECKS], [4, 2])
+        self.assertEqual([self.share(name, 64) for name in BRANCHES], [1, 1, 2, 3])
+        # The fonts' step comes after Tailscale's and has its job.
+        self.assertEqual(self.share('fonts', 64), 1)
+        self.assertEqual([self.share(name, 64) for name in CHECKS], [3, 2])
         self.assertEqual(self.share('root', 64), 3)
 
     def test_a_lower_number_lowers_the_checks_too(self):
         self.assertEqual([self.share(name, 64, '6') for name in ('kernel-base', 'kernel')], [6, 6])
-        self.assertEqual([self.share(name, 64, '6') for name in BRANCHES], [1, 1, 1])
-        self.assertEqual([self.share(name, 64, '6') for name in CHECKS], [2, 1])
-        self.assertEqual(self.share('root', 64, '6'), 1)
+        self.assertEqual([self.share(name, 64, '6') for name in BRANCHES], [1, 1, 1, 1])
+        self.assertEqual([self.share(name, 64, '6') for name in CHECKS], [1, 1])
+        self.assertEqual(self.share('root', 64, '6'), 2)
 
     def test_a_check_alone_in_its_docker_has_every_processor(self):
         for name in CHECKS:
@@ -65,7 +67,7 @@ class Shares(unittest.TestCase):
         self.assertEqual(self.share('ffmpeg-host', 4, alone='1'), 4)
 
     def test_no_more_than_there_are_processors(self):
-        for processors in range(5, 13):
+        for processors in range(6, 13):
             with self.subTest(processors):
                 self.assertEqual(self.share('kernel', processors), processors)
                 checks = sum(self.share(name, processors) for name in CHECKS)
@@ -74,8 +76,8 @@ class Shares(unittest.TestCase):
                 self.assertLessEqual(2 * self.share('root', processors) + checks, processors)
 
     def test_with_few_processors_every_step_still_runs(self):
-        for processors in (1, 2, 3, 4):
-            for name in ('root', *BRANCHES, *CHECKS):
+        for processors in (1, 2, 3, 4, 5):
+            for name in ('root', 'fonts', *BRANCHES, *CHECKS):
                 with self.subTest(name, processors=processors):
                     self.assertEqual(self.share(name, processors), 1)
             self.assertEqual(self.share('kernel', processors), processors)
@@ -124,7 +126,7 @@ class Stages(unittest.TestCase):
             self.assertIn('nice -n 10 cargo clippy ', text, name)
 
     def test_the_lower_number_reaches_every_stage_that_shares(self):
-        for name in ('kernel-base', 'kernel', 'small', 'platform', 'reborn-build', 'rootfs', 'ffmpeg-host', *CHECKS):
+        for name in ('kernel-base', 'kernel', 'small', 'tailscale', 'fonts', 'platform', 'reborn-build', 'rootfs', 'ffmpeg-host', *CHECKS):
             declared = [rest for word, rest in stages()[name][1] if word == 'ARG']
             self.assertTrue(any('JOBS=' in rest.split() for rest in declared), name)
 
@@ -149,13 +151,13 @@ class Option(unittest.TestCase):
         self.assertEqual(build.jobs(self.parsed('--jobs', '6')), {'JOBS': '6'})
 
     def test_more_than_twelve_or_less_than_one_for_each_step_is_refused(self):
-        # Five steps run side by side, and each has at least one.
-        for value in ('0', '4', '13', '-1', 'x'):
+        # Six steps run side by side, and each has at least one.
+        for value in ('0', '5', '13', '-1', 'x'):
             said = io.StringIO()
             with self.subTest(value), self.assertRaises(SystemExit), \
                     contextlib.redirect_stderr(said):
                 self.parsed('--jobs', value)
-            self.assertIn('from 5 to 12: five steps run side by side, each with one job at least',
+            self.assertIn('from 6 to 12: six steps run side by side, each with one job at least',
                           ' '.join(said.getvalue().split()))
 
 
