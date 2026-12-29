@@ -1588,6 +1588,7 @@ fn an_update_short_of_space_keeps_the_players_log_folder() {
 fn two_sources(fixture: &Fixture) {
     let place = |id: &str, one_way: bool| {
         json!({"id": id, "title": id.to_uppercase(), "one_way": one_way,
+               "key_id": format!("{id}-key"),
                "manifest_url": format!("https://github.com/{id}/r/releases/latest/download/manifest.json"),
                "index_url": format!("https://github.com/{id}/r/releases/latest/download/releases.json"),
                "release_url": format!("https://github.com/{id}/r/releases/download/{{tag}}/manifest.json")})
@@ -1660,9 +1661,81 @@ fn updates_come_from_the_first_source_until_another_is_chosen() {
         fixture.put("/data/updates/source.json", choice);
         assert_eq!(chosen(root), at("own"), "{choice}");
     }
-    // The owner's own manifest still wins, without an index.
+    assert_eq!(channel(root).key_id.as_deref(), Some("own-key"));
+    // The owner's own manifest still wins, without an index and signed by any key the image trusts.
     fixture.put_json("/data/updates/channel.json", &json!({"manifest_url": URL}));
-    assert!(channel(root).index.is_none());
+    assert!(channel(root).index.is_none() && channel(root).key_id.is_none());
+}
+
+#[test]
+fn a_source_without_a_key_is_no_channel() {
+    let fixture = policy();
+    two_sources(&fixture);
+    let mut shipped = fixture.json(CHANNEL);
+    shipped["sources"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("key_id");
+    fixture.put_json(CHANNEL, &shipped);
+    assert!(!channel(&fixture.root).manifest_url.set());
+}
+
+/// Each source may only serve what its own key signed, although the image trusts both keys.
+#[test]
+fn what_another_sources_key_signed_is_refused() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    for (index_key, manifest_key, taken) in [
+        (Some("own-key"), "own-key", true),
+        (Some("own-key"), "upstream-key", false),
+        (Some("upstream-key"), "upstream-key", false),
+        (None, "upstream-key", false),
+        (None, "own-key", true),
+    ] {
+        let fixture = policy();
+        two_sources(&fixture);
+        fixture.put_json("/run/y2/network.json", &json!({"state": "Online"}));
+        volume(&fixture);
+        let package = package(&fixture, "test-v1", 4096);
+        let directory = package.directory.clone();
+        let index = index_key.map(|key| format!("{{\"key_id\": \"{key}\"}}"));
+        fs::write(
+            directory.join("releases.json"),
+            index.clone().unwrap_or_default(),
+        )
+        .unwrap();
+        let named =
+            package
+                .manifest
+                .replacen('{', &format!("{{\"key_id\": \"{manifest_key}\", "), 1);
+        fs::write(directory.join("manifest.json"), named).unwrap();
+        io.remote(move |url| {
+            let name = url.rsplit('/').next().unwrap();
+            if name.starts_with("releases.") && index.is_none() {
+                return Err(Raise::Net(Net::Http {
+                    code: 404,
+                    text: "HTTP Error 404: Not Found".into(),
+                }));
+            }
+            let name = name.replace("releases.sig", "manifest.sig");
+            Ok(Stream::File(File::open(directory.join(name)).unwrap()))
+        });
+        let answers = vec![
+            blkid(),
+            index_answer("baseline-2", 2, SHA_2, &[]),
+            check_as(&package, 2, SHA_2),
+        ];
+        let url = "https://github.com/own/r/releases/latest/download/manifest.json";
+        let (result, calls) = answering(&fixture, answers, |root| {
+            stage(root, &io, None, Some(url), true, None)
+        });
+        let why = result.err().map(|e| e.text());
+        assert_eq!(why.as_deref(), (!taken).then_some(OTHER_KEY));
+        // Refused before the core read it, so nothing of it is remembered either.
+        assert_eq!(asked(&calls, "check-index"), index_key == Some("own-key"));
+        assert_eq!(asked(&calls, "check-manifest"), taken);
+    }
 }
 
 #[test]

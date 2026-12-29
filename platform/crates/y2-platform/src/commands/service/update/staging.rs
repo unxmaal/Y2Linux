@@ -7,8 +7,9 @@ use super::{
     wait_for_clock, wait_online, Disposition, File, Handler, Io, Limit, ManifestUrl, Map, Net,
     OpenOptions, Ordering, Path, PathBuf, Progress, Raise, Result, Root, Source, Value, BACKUPS,
     CANCELLED, CHECK_PROGRESS, FILES, INDEX_MISMATCH, IN_PROGRESS, KEPT_LOGS, MANIFEST_ATTEMPTS,
-    RELEASE_CHANGED, RELEASE_WITHDRAWN, RESERVE,
+    OTHER_KEY, RELEASE_CHANGED, RELEASE_WITHDRAWN, RESERVE,
 };
+use serde::Deserialize;
 use std::ops::ControlFlow;
 use std::os::fd::AsFd;
 use std::os::unix::fs::DirBuilderExt;
@@ -381,6 +382,9 @@ impl Staging<'_> {
         if let ControlFlow::Break(up_to_date) = self.fetch_manifest(&source)? {
             return Ok(up_to_date);
         }
+        if url.is_some() {
+            self.signed_by(self.channel_key(url).as_deref(), "manifest.json")?;
+        }
         let manifest = match self.check_manifest()? {
             ControlFlow::Break(up_to_date) => return Ok(up_to_date),
             ControlFlow::Continue(manifest) => manifest,
@@ -456,6 +460,7 @@ impl Staging<'_> {
                 Err(error) => return Err(error),
             }
         }
+        self.signed_by(channel.key_id.as_deref(), "releases.json")?;
         let device = format!("/data/updates/{}", self.token);
         let answer = core(self.root, "check-index", Some(&device), 15.0)?;
         for name in ["releases.json", "releases.sig"] {
@@ -653,6 +658,32 @@ impl Staging<'_> {
             }
         }
         Err(Raise::value("update_fetch_attempts"))
+    }
+
+    /// The key of the shipped source at `url`; none for another place the owner named.
+    fn channel_key(&self, url: Option<&str>) -> Option<String> {
+        let channel = channel(self.root);
+        let shipped =
+            matches!(&channel.manifest_url, ManifestUrl::Text(u) if Some(u.as_str()) == url);
+        channel.key_id.filter(|_| shipped)
+    }
+
+    /// Whether a fetched file names the source's own key. The core trusts every key the image holds,
+    /// so without this one source could serve what another one signed; it then proves the signature.
+    fn signed_by(&self, key_id: Option<&str>, name: &str) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Signed {
+            key_id: String,
+        }
+        let Some(wanted) = key_id else {
+            return Ok(());
+        };
+        let path = self.incoming.join(name);
+        let raw = fs::read(&path).map_err(|e| Raise::os(e, &path))?;
+        match serde_json::from_slice::<Signed>(&raw) {
+            Ok(signed) if signed.key_id == wanted => Ok(()),
+            _ => Err(Raise::value(OTHER_KEY)),
+        }
     }
 
     /// The core's verdict on the signed manifest; to a check, a release no newer than this one is

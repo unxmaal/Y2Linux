@@ -192,7 +192,7 @@ static void setnum(json_object *j, const char *k, int64_t v) {
     json_object_object_add(j, k, json_object_new_int64(v));
 }
 static bool save(const char *name, json_object *j) {
-    char tmp[80];
+    char tmp[96];
     if (snprintf(tmp, sizeof(tmp), ".%s.tmp", name) >= (int)sizeof(tmp))
         return failure("record name");
     /* An interrupted temp file can only belong to this locked writer. */
@@ -1243,8 +1243,16 @@ static bool index_release(json_object *r, json_object *key) {
  * detached Ed25519 releases.sig), signed with an active key of the trust store
  * like a manifest. It names the release on offer (`latest`) and the releases
  * withdrawn since they were published. Nothing in it is read before the
- * signature holds. Its `serial` never goes back: the highest one accepted is
- * kept in release-index.json, so an old index cannot hide a withdrawal. */
+ * signature holds. Its `serial` never goes back, key by key: the highest one accepted is
+ * kept in the key's record, so an old index cannot hide a withdrawal. */
+#define FIRST_INDEX_KEY "platform-v1-release-20261015"
+/* The record of a key: release-index.json was the only one, for upstream's index, and older images
+ * still read and write it; every other key has release-index-ID.json, which they leave alone. */
+static bool index_record(const char *id, char *name, size_t size) {
+    int n = strcmp(id, FIRST_INDEX_KEY) ? snprintf(name, size, "release-index-%s.json", id)
+                                        : snprintf(name, size, "release-index.json");
+    return (safe_tag(id) && n > 0 && n < (int)size) || failure("index key name");
+}
 static json_object *verify_index(int dir) {
     if (!crypto_ready())
         return NULL;
@@ -1316,7 +1324,10 @@ static json_object *verify_index(int dir) {
             }
         }
     }
-    seen = load(basefd, "release-index.json");
+    char record_name[88];
+    if (!index_record(str(key, "id"), record_name, sizeof(record_name)))
+        goto done;
+    seen = load(basefd, record_name);
     if (!seen && errno != ENOENT) {
         failure("release index record unreadable");
         goto done;
@@ -1329,7 +1340,7 @@ static json_object *verify_index(int dir) {
         json_object *record = json_object_new_object();
         setnum(record, "schema", 1);
         setnum(record, "serial", num(x, "serial"));
-        bool saved = save("release-index.json", record);
+        bool saved = save(record_name, record);
         json_object_put(record);
         if (!saved)
             goto done;

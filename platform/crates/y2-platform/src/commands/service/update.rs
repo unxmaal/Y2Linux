@@ -68,6 +68,8 @@ const RELEASE_CHANGED: &str = "update_release_changed";
 const RELEASE_WITHDRAWN: &str = "update_release_withdrawn";
 /// The manifest a release's tag serves is not the one the signed index pins for it.
 const INDEX_MISMATCH: &str = "update_release_index_mismatch";
+/// A source served an index or a manifest that names another key than the source's own.
+const OTHER_KEY: &str = "update_source_other_key";
 const RESERVE: i128 = 96 * 1024 * 1024;
 const CHANNEL: &str = "/etc/y2linux/update-channel.json";
 /// Owner gate before the device turns off to install (decision 2026-10-15).

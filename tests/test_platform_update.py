@@ -631,12 +631,12 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.root / 'root.img').read_bytes(), self.old)
         self.assertTrue(self.span(BOOTIMG, self.old_boot))
 
-    def index(self, serial=5, tag='baseline-7', withdrawn=(), changes=None):
+    def index(self, serial=5, tag='baseline-7', withdrawn=(), changes=None, key='test'):
         """A signed release index in data/updates/idx naming the pending package's manifest."""
         folder = self.base / 'idx'
         folder.mkdir(mode=0o700, exist_ok=True)
         latest = index_entry(tag, (self.base / 'pending/manifest.json').read_bytes())
-        index = release_index(folder, latest, self.private, 'test', serial, withdrawn)
+        index = release_index(folder, latest, self.private, key, serial, withdrawn)
         if changes:
             index.update(changes)
             raw = canonical(index)
@@ -649,7 +649,7 @@ class UpdateTests(unittest.TestCase):
         answer = self.run_core('check-index', '/data/updates/idx')
         self.assertEqual(answer['latest'], index['latest'])
         self.assertEqual(answer['withdrawn'][0]['sequence'], 3)
-        self.assertEqual(json.loads((self.base / 'release-index.json').read_text())['serial'], 5)
+        self.assertEqual(json.loads((self.base / 'release-index-test.json').read_text())['serial'], 5)
         # The pinned manifest is the one the index names.
         checked = self.run_core('check-manifest', '/data/updates/pending')
         self.assertEqual(checked['_manifest_sha256'], index['latest']['manifest_sha256'])
@@ -660,7 +660,34 @@ class UpdateTests(unittest.TestCase):
         self.run_core('check-index', '/data/updates/idx')
         self.index(serial=9)
         self.run_core('check-index', '/data/updates/idx')
-        self.assertEqual(json.loads((self.base / 'release-index.json').read_text())['serial'], 9)
+        self.assertEqual(json.loads((self.base / 'release-index-test.json').read_text())['serial'], 9)
+
+    def test_each_key_has_its_own_index_serial(self):
+        """Another source's higher serial makes no replay of ours, nor ours of theirs."""
+        upstream = 'platform-v1-release-20261015'
+        shipped = json.loads((PROJECT / 'tools/update/trust.json').read_text())['keys']
+        self.assertIn(upstream, [key['id'] for key in shipped])
+        trust = json.loads((self.root / 'etc/y2linux/update-trust.json').read_text())
+        trust['keys'].append(dict(trust['keys'][0], id=upstream))
+        self.write('etc/y2linux/update-trust.json', trust)
+        # What a player has from an image before this one: one record, always upstream's.
+        old = self.base / 'release-index.json'
+        old.write_bytes(canonical(dict(schema=1, serial=1000)))
+        check = lambda expected=0: self.run_core('check-index', '/data/updates/idx', expected=expected)
+        self.index(serial=7)
+        check()
+        self.assertEqual(json.loads(old.read_text()), dict(schema=1, serial=1000))
+        self.index(serial=999, key=upstream)
+        check(expected=1)
+        self.index(serial=1001, key=upstream)
+        check()
+        # An older image reads and writes this file alone: it finds upstream's serial, as it left it.
+        self.assertEqual(json.loads(old.read_text()), dict(schema=1, serial=1001))
+        self.index(serial=6)
+        check(expected=1)
+        self.index(serial=8)
+        check()
+        self.assertEqual(json.loads((self.base / 'release-index-test.json').read_text())['serial'], 8)
 
     def test_a_forged_or_malformed_release_index_is_refused(self):
         self.index(serial=10)
@@ -687,7 +714,7 @@ class UpdateTests(unittest.TestCase):
         # Not in the recovery, and nothing was remembered from the refused ones.
         self.index(serial=10)
         self.run_core('check-index', '/data/updates/idx', expected=1, recovery=True)
-        self.assertFalse((self.base / 'release-index.json').exists())
+        self.assertEqual(list(self.base.glob('release-index*')), [])
 
 
 
