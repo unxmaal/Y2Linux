@@ -71,6 +71,7 @@ stage armv7 armv7
 no_warning armv7
 stage 'code quality: docs/CODING-STANDARD.md, an improvement is recorded with --update' \
     python3 "$project/tools/development/code-quality.py"
+stage couplings python3 "$project/tools/development/reborn-couplings.py"
 stage tests cargo test --offline --locked -q
 stage build cargo build --offline --locked -q
 if [ -z "$baseline" ]; then
@@ -93,6 +94,7 @@ if [ -z "$baseline" ]; then
     echo "GATE OK"
     exit 0
 fi
+cd "$project/platform" || exit 1
 now="$baseline.now"
 rm -rf "$now"
 python3 "$project/tools/development/platform-raw-goldens.py" target/debug/y2-platform "$now" >/dev/null 2>&1 || {

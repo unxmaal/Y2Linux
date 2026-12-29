@@ -1,6 +1,23 @@
 # Current Y2Linux platform state
 
-## Y2Linux 1.0 Beta 9.3.24, Baseline 235 — 2026-11-11 (latest, published)
+## Y2Linux 1.0 Beta 9.3.81, Baseline 344 — 2026-12-29 (latest, published)
+
+Release `1.0.0-beta.9.3.81`, tag `baseline-344`, sequence 24900, root v1.367. A start screen that was given up starts
+again when the owner chooses it (#207), checked on the developer's player; Home > Apps says why Reborn took over.
+Details: [Beta 9.3.81 report](validation/Y2-LINUX-1.0-BETA-9.3.81.md).
+
+## Y2Linux 1.0 Beta 9.3.80, Baseline 343 — 2026-12-29 (published)
+
+Release `1.0.0-beta.9.3.80`, tag `baseline-343`, sequence 24800, root v1.366. Apps run isolated (program interface 2:
+users of their own, permissions, seccomp), with an SDK, a store that opened empty, a drawer on holding Back and a curtain
+between two programs. On the developer's player: a hostile app was refused, twelve app switches in a row, deep sleep and
+RTC wake with the seccomp kernel. Not tried: audible sound, vibration, sleep with an app in front, a real submission.
+Details: [Beta 9.3.80 report](validation/Y2-LINUX-1.0-BETA-9.3.80.md).
+
+The releases from 9.3.25 to 9.3.79 have no entry here; each has its report, listed in the
+[catalog](DOCUMENTATION_CATALOG.md).
+
+## Y2Linux 1.0 Beta 9.3.24, Baseline 235 — 2026-11-11 (published)
 
 Release `1.0.0-beta.9.3.24`, tag `baseline-235`, Linux `e0a57350`, Reborn `0537b06`, sequence 16000, root v1.258.
 SBC XQ and XQ+ are gone (owner decision after Y2Reborn #123: stutter on XQ with Wi-Fi on; saved values read as

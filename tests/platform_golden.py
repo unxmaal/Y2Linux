@@ -264,6 +264,10 @@ def check(testcase, group, name, result):
     testcase.assertEqual(differences(golden, json.loads(encode(result))), [])
 
 
+# Waits out the updater's clock wait (45 s): started first, the other cases run beside it.
+SLOW = 'update-auto-check-fails'
+
+
 class CaseFailed(Exception):
     """A case raised; the text is its traceback (not every exception can be sent between processes)."""
 
@@ -283,6 +287,7 @@ def run_all(jobs, workers=None):
     CaseFailed is returned in place of a result, for the case's subTest. Processes, one for each processor this one
     may use: most of a case is Python's own work (copying, reading and comparing the tree). They are forked, so
     they have the jobs, which cannot be sent to them."""
+    jobs = sorted(jobs, key=lambda job: SLOW not in str(job[0]))
     usable = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 2
     with ProcessPoolExecutor(workers or usable, mp_context=multiprocessing.get_context('fork'),
                              initializer=JOBS.extend, initargs=(jobs,)) as pool:

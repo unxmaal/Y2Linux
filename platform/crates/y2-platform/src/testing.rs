@@ -29,6 +29,15 @@ pub fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
+/// Reborn in front (`front.json`) as process `pid` started at `ticks`.
+pub fn front(fixture: &Fixture, pid: i64, ticks: i64) {
+    let who = serde_json::json!({"pid": pid, "start_ticks": ticks});
+    let record = serde_json::json!({"schema": 1, "id": "reborn", "role": "home",
+        "exec": "/usr/bin/reborn", "program": who, "client": who,
+        "session": {"pid": 0, "start_ticks": 0}, "control": "/run/reborn/control.sock"});
+    fixture.put_json(y2p_core::front::RECORD, &record);
+}
+
 /// A fixture root: device paths below a temporary directory, removed on drop.
 pub struct Fixture {
     base: PathBuf,

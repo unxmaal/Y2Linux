@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "id": "y2-home",
+  "name": "Launcher",
+  "version": "2",
+  "api": 1,
+  "role": "home",
+  "exec": "/usr/bin/y2-home"
+}

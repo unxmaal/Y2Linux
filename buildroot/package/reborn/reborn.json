@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "reborn",
+  "name": "Reborn",
+  "version": "@VERSION@",
+  "api": 1,
+  "role": "home",
+  "exec": "/usr/bin/reborn",
+  "default": true,
+  "power": "program",
+  "control": "/run/reborn/control.sock",
+  "splash_handoff": true,
+  "directories": [
+    "/data/reborn",
+    "/data/reborn/state",
+    "/data/reborn/cache",
+    "/data/reborn/diagnostics",
+    "/run/reborn"
+  ],
+  "logs": "/data/reborn/logs"
+}

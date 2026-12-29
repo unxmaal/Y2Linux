@@ -12,6 +12,7 @@ OVERLAY = ROOT / 'buildroot/board/y2/production-overlay'
 SCRIPT = OVERLAY / 'usr/libexec/y2/device-access'
 INIT = OVERLAY / 'etc/init.d'
 PACKAGE = ROOT / 'buildroot/package/reborn'
+SESSION = ROOT / 'buildroot/package/y2-session'
 SH = shutil.which('busybox') and ['busybox', 'sh'] or ['sh']
 MISSING = 'the script is missing'
 
@@ -165,9 +166,9 @@ class DeviceAccess(unittest.TestCase):
     def test_it_runs_before_the_player(self):
         start = INIT / 'S02y2-access'
         self.assertTrue(start.is_file(), MISSING)
-        names = sorted(path.name for folder in (INIT, PACKAGE) for path in folder.iterdir())
+        names = sorted(path.name for folder in (INIT, PACKAGE, SESSION) for path in folder.iterdir())
         self.assertLess(names.index('S02y2-access'), names.index('S02y2-data'))
-        self.assertLess(names.index('S02y2-access'), names.index('S90reborn'))
+        self.assertLess(names.index('S02y2-access'), names.index('S90y2-session'))
         self.assertIn('/usr/libexec/y2/device-access', start.read_text().splitlines())
         for script in (start, SCRIPT):
             self.assertEqual(script.stat().st_mode & 0o111, 0o111, script.name)

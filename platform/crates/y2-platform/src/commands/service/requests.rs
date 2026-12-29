@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 use y2p_contract::request::{Answer, Request, MAX_REQUEST, SOCKET};
-use y2p_core::{power_identity::process_identity, sys, Root};
+use y2p_core::{front, sys, Root};
 
 const PLATFORM: &str = "/usr/sbin/y2-platform";
 /// Connections at once.
@@ -302,7 +302,7 @@ impl Service {
 
     /// The first frame of the player that was started, and of no other process.
     fn ready(&self, pid: i64) -> Result<(), &'static str> {
-        let player = process_identity(&self.root, "process", "/usr/bin/reborn")
+        let player = front::program(&self.root)
             .filter(|player| player.pid == pid)
             .ok_or("not_yet")?;
         let boot_id = self.root.boot_id().ok_or("not_written")?;

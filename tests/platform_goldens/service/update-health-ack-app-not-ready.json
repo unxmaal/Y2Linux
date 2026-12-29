@@ -55,9 +55,8 @@
   },
   {
    "argv": [
-    "/usr/bin/rebornctl",
-    "status",
-    "--json"
+    "front-program",
+    "status"
    ],
    "timeout": 2.0
   }

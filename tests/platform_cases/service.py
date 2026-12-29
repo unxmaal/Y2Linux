@@ -80,7 +80,7 @@ HEALTHY = {'/proc/self/mountinfo': '22 1 ../../devices/platform/11230000.mmc/mmc
            '/dev/snd/pcmC0D0p': '', '/dev/input/event0': ''}
 HEALTHY_BLKID = [answer(['blkid', '-p', '-s', 'UUID', '-o', 'value', '/dev/mmcblk0p2'],
                         '79324c69-6e75-4801-8000-000000000101'), BLKID]
-REBORNCTL = ['/usr/bin/rebornctl', 'status', '--json']
+REBORNCTL = ['front-program', 'status']
 
 
 def stat_line(ticks):

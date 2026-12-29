@@ -1035,6 +1035,46 @@
     "help": null
    }
   ],
+  "session-daemon": [],
+  "app": [
+   {
+    "name": "action",
+    "positional": true,
+    "type": "str",
+    "choices": [
+     "list",
+     "install",
+     "remove",
+     "open",
+     "close",
+     "home"
+    ],
+    "default": null,
+    "required": true,
+    "nargs": null,
+    "help": null
+   },
+   {
+    "name": "--id",
+    "positional": false,
+    "type": "str",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "nargs": null,
+    "help": "remove, open and home: the program"
+   },
+   {
+    "name": "--from",
+    "positional": false,
+    "type": "str",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "nargs": null,
+    "help": "install: the folder with the program's manifest.json"
+   }
+  ],
   "collect": [
    {
     "name": "--seconds",
@@ -1143,7 +1183,7 @@
      "name": "--reborn",
      "type/choices": "flag",
      "default": false,
-     "notes": "adds the live Reborn pid (from /run/y2/player/process.pid, exe checked) to --pid, deduplicated in order, truncated to 32; adds top-level reborn_metrics from `rebornctl metrics --json`"
+     "notes": "adds the live Reborn pid (from /run/y2/front.json, pid and start ticks checked) to --pid, deduplicated in order, truncated to 32; adds top-level reborn_metrics from `rebornctl metrics --json`"
     },
     {
      "name": "--interval",
@@ -1354,7 +1394,7 @@
     "/data/firmware/mt6582/{WIFI_RAM_CODE_MT6582,WMT_SOC.cfg,mt6572_82_patch_e1_0_hdr.bin,mt6572_82_patch_e1_1_hdr.bin,modem_1_2g_n.img,WIFI.defaults,BT.defaults} (lstat size/type)",
     "/run/y2/internal-media.json",
     "/run/y2/mtp-events.json",
-    "/data/logs/player/supervisor-last.json",
+    "/data/logs/session/supervisor-last.json",
     "/proc/asound/cards",
     "/proc/asound/pcm",
     "/etc/y2linux/audio-qualified.json",
@@ -1363,7 +1403,7 @@
     "glob /proc/asound/card*/pcm*/sub*/hw_params",
     "/proc/sys/kernel/osrelease",
     "/etc/y2linux/build-id",
-    "--reborn: /run/y2/player/process.pid, /proc/<pid>/exe (resolve) vs /usr/bin/reborn (resolve), /proc/<pid>/stat"
+    "--reborn: /run/y2/front.json, /proc/<pid>/stat"
    ],
    "writes": [],
    "locks": [],
@@ -1951,7 +1991,7 @@
    "timeouts": [],
    "subprocesses": [],
    "trail_lines": [
-    "(shell caller, not Python) 'Y2: previous boot evidence unavailable' -> /dev/kmsg on non-zero exit (buildroot/package/reborn/reborn-boot-services:13)"
+    "(shell caller, not Python) 'Y2: previous boot evidence unavailable' -> /dev/kmsg on non-zero exit (buildroot/package/y2-session/y2-boot-services:13)"
    ],
    "signals": "none",
    "f_numbers": [
@@ -1969,7 +2009,7 @@
    "env": [],
    "notes": [
     "Idempotent per boot: if previous-boot-evidence.json captured_on_boot_id == current boot, returns it without rewriting (boot.py:196-197).",
-    "Ordering constraint: must run before any `boot-stage` of this boot; boot.json already carrying this boot_id raises previous_boot_capture_missed_early_boundary (boot.py:199-200). reborn-boot-services runs it (after mounting pstore) before rcS, where S03y2-platform marks platform_start.",
+    "Ordering constraint: must run before any `boot-stage` of this boot; boot.json already carrying this boot_id raises previous_boot_capture_missed_early_boundary (boot.py:199-200). y2-boot-services runs it (after mounting pstore) before rcS, where S03y2-platform marks platform_start.",
     "pmic 'earlier' = previous record's pmic.lk_long_press_record (boot.py:211-212).",
     "Never deletes pstore entries; only its own boot-*.tar archives rotate.",
     "Size bound uses len(json.dumps(result)) with default separators (not compact), while the file is written compact by atomic_json.",
@@ -2132,7 +2172,7 @@
    "subprocesses": [],
    "trail_lines": [
     "'%.2f platform %s\\n' % (time.monotonic(), stage) -> /dev/pmsg0 (boot.py:164)",
-    "(shell) stdout/stderr of `boot-stage platform_start` forwarded line by line, each truncated to 900 chars, to /dev/kmsg (S03y2-platform:5-7); services_started stdout to /dev/null, stderr to /dev/kmsg (reborn-boot-services:19)"
+    "(shell) stdout/stderr of `boot-stage platform_start` forwarded line by line, each truncated to 900 chars, to /dev/kmsg (S03y2-platform:5-7); services_started stdout to /dev/null, stderr to /dev/kmsg (y2-boot-services:19)"
    ],
    "signals": "none",
    "f_numbers": [
@@ -2179,7 +2219,7 @@
     "power_features result is NOT part of stdout.",
     "failed_scripts is in the journal, and in a history row, only when a start script of that boot failed.",
     "boot.json previous record is accepted only if schema==1; otherwise treated as no previous record.",
-    "Callers: S03y2-platform (platform_start), reborn-boot-services (services_started), service.py (application_ready), update.py:688 in-process mark(application_ready), power.py (shutdown_pending/complete).",
+    "Callers: S03y2-platform (platform_start), y2-boot-services (services_started), service.py (application_ready), update.py:688 in-process mark(application_ready), power.py (shutdown_pending/complete).",
     "Paths are ctx.path-prefixed including /dev/pmsg0."
    ]
   },
@@ -2274,7 +2314,7 @@
    },
    "reads": [
     "everything status reads per sample (snapshot with interval 0, given pids/pss)",
-    "--reborn: /run/y2/player/process.pid, /proc/<pid>/exe, /usr/bin/reborn, /proc/<pid>/stat"
+    "--reborn: /run/y2/front.json, /proc/<pid>/stat"
    ],
    "writes": [],
    "locks": [],
@@ -3304,10 +3344,9 @@
     "/data/system/platform/battery-ui.json (once at start)",
     "/sys/class/power_supply/BAT0/{temp,voltage_now,present,status,capacity,current_now,charge_counter,charging_state,voltage_ocv} (every 1 s; present read twice)",
     "/sys/firmware/y2_boot/metadata (first sample only)",
-    "/run/y2/player/process.pid",
-    "/run/y2/player/supervisor.pid",
+    "/run/y2/front.json",
     "/proc/<pid>/exe (Path.resolve, via ctx.path)",
-    "/usr/bin/reborn, /usr/libexec/reborn-supervise (resolve, via ctx.path)",
+    "the program and session daemon named in /run/y2/front.json",
     "/proc/<pid>/stat (field 22 start_ticks)",
     "/run/y2/power.sock (exists/lstat)",
     "/sys/class/backlight/* (glob, bl_power exists)",
@@ -3405,7 +3444,7 @@
      "shape": "see trail_lines"
     },
     {
-     "path": "reborn + reborn-supervise processes",
+     "path": "the program in front and the session daemon",
      "how": "os.pidfd_open + identity recheck + signal.pidfd_send_signal SIGKILL (only when ctx.root == /)",
      "shape": "n/a"
     },
@@ -3480,7 +3519,7 @@
      "seconds": 3
     },
     {
-     "what": "/etc/init.d/S90reborn stop",
+     "what": "/etc/init.d/S90y2-session stop",
      "seconds": 3
     },
     {
@@ -3527,7 +3566,7 @@
     },
     {
      "argv": [
-      "/etc/init.d/S90reborn",
+      "/etc/init.d/S90y2-session",
       "stop"
      ],
      "timeout": 3
@@ -3594,7 +3633,7 @@
     "\"<t> shutdown watchdog ok|powers_off_unavailable|watchdog_unavailable\"",
     "\"<t> shutdown long_press_reset ok|kept_without_watchdog|long_press_reset_unavailable|long_press_reset_failed\"",
     "\"<t> shutdown begin journal_pending\" then \"<t> shutdown journal_pending ok|<command reason>\"",
-    "\"<t> shutdown begin S90reborn\" / \"<t> shutdown S90reborn ...\"",
+    "\"<t> shutdown begin S90y2-session\" / \"<t> shutdown S90y2-session ...\"",
     "\"<t> shutdown begin kill\" (no result line)",
     "\"<t> shutdown begin backlight\" (no result line; backlight_early writes no trail)",
     "\"<t> shutdown begin time_remember\" / \"<t> shutdown time_remember ...\"",
@@ -3678,10 +3717,10 @@
     "RPC protocol (/run/y2/power.sock, AF_UNIX stream): one request line JSON + \"\\n\", <=2048 bytes; the whole request within 0.4 s of the accept; peer uid must be 0 or 991 (SO_PEERCRED unpack \"3i\"), and for 991 the reason is always recorded as user; request {\"action\":\"poweroff|reboot\",\"reason\":\"user|low_battery|update|service\"} (reason default user) or {\"operation\":\"ack\",\"id\":<intent id>,\"outcome\":\"Ready|Failed\"}; response one line {\"ok\":true,\"result\":<intent>} or {\"ok\":false,\"error\":\"<str(exception)>\"}; KeyError message is the quoted key e.g. \"'id'\".",
     "Error strings: invalid_shutdown_request, invalid_grace, different_shutdown_already_pending, stale_shutdown_ack, ack_client_identity_changed, invalid_ack_outcome, owner_privilege_required, invalid_power_request, JSON decode messages.",
     "Idempotence: a second request with the same action returns the existing intent unchanged (even when state is Failed — no retry); a different action is refused.",
-    "Ack accepted only from the Reborn pid recorded at request time (/run/y2/player/process.pid + /proc exe == /usr/bin/reborn + start_ticks); Reborn absent at request -> client null -> every ack refused -> full 10 s grace.",
+    "Ack accepted only from the Reborn pid recorded at request time (/run/y2/front.json client pid + start_ticks); Reborn absent at request -> client null -> every ack refused -> full 10 s grace.",
     "due() when CLOCK_MONOTONIC >= deadline or ack outcome Ready (ack Failed still waits the deadline).",
     "Crash recovery: same-boot shutdown.json with state Executing is resumed as ShutdownPending with original deadline (re-executes all steps); other boots ignored; Failed intent is kept but never re-executed.",
-    "execute order (sensitive, F39/F50): Executing published -> trail execute -> arm watchdog (powers_off first) -> long_press_reset 0 -> boot-stage shutdown_pending -> backlight_early (no Ready ack) -> S90reborn stop -> SIGKILL reborn+supervisor -> backlight off -> time-remember -> sync -> S41 wifi, wlan0 gone, bluetooth, daemon -> boot-stage shutdown_complete (if sync ok) -> publish stop_results -> busybox poweroff|reboot -> on failure state Failed.",
+    "execute order (sensitive, F39/F50): Executing published -> trail execute -> arm watchdog (powers_off first) -> long_press_reset 0 -> boot-stage shutdown_pending -> backlight_early (no Ready ack) -> S90y2-session stop -> SIGKILL reborn+supervisor -> backlight off -> time-remember -> sync -> S41 wifi, wlan0 gone, bluetooth, daemon -> boot-stage shutdown_complete (if sync ok) -> publish stop_results -> busybox poweroff|reboot -> on failure state Failed.",
     "After execute the daemon keeps looping (sampling, journal) holding /dev/watchdog unfed; rcK stops it via SIGTERM; its exit closes the fd without \"V\" so the watchdog stays armed until reboot(2) (stop_on_reboot) or resets.",
     "process kill and power commands are guarded by ctx.root == \"/\"; fixture runner returns {ok:false, reason:fixture}.",
     "Nondeterminism: intent id = uuid4 (power.py:126); atomic tmp names use pid+monotonic_ns; journal rows carry wall time.",
@@ -3765,7 +3804,7 @@
       "timeout_s": 3
      },
      {
-      "other": "/etc/init.d/S90reborn stop 3 s; /bin/busybox sync 5 s; /etc/init.d/S41y2-connectivity stop-wifi|stop-bluetooth|stop-daemon 3 s each (+2 s wlan0 removal wait); /bin/busybox poweroff|reboot 2 s"
+      "other": "/etc/init.d/S90y2-session stop 3 s; /bin/busybox sync 5 s; /etc/init.d/S41y2-connectivity stop-wifi|stop-bluetooth|stop-daemon 3 s each (+2 s wlan0 removal wait); /bin/busybox poweroff|reboot 2 s"
      }
     ],
     "shutdown_timing": "request -> ShutdownPending (deadline = request + 10 s, or grace_seconds for low battery) -> execute when Reborn acks Ready or deadline passes; watchdog 31 s re-fed at every step begin; worst-case steps 29 s; then BusyBox init rcK (stops S04 -> SIGTERM daemon), unmount, reboot(2) (~5 s) with the watchdog still armed"
@@ -16148,7 +16187,7 @@
     ],
     "important_fields": {
      "state": "'Planned' | 'NeedsQuiescence' (then only state, scope, pids:[int], stop_services, restart, preserved)",
-     "stop_services": "['S90reborn','S42y2-readiness'] + ['S41y2-connectivity','S40bluetoothd'] for network/bluetooth-bonds/full-user (maintenance.py:70-74); informational only",
+     "stop_services": "['S90y2-session','S42y2-readiness'] + ['S41y2-connectivity','S40bluetoothd'] for network/bluetooth-bonds/full-user (maintenance.py:70-74); informational only",
      "restart": "'owner reboot after completion'",
      "preserved": "fixed 5-string list maintenance.py:142-143",
      "targets": "[{path: rel to /data, identity:{device,inode,mode (S_IFMT),size,mtime_ns}}] only existing",
@@ -16515,6 +16554,467 @@
    "f_numbers": [],
    "env": [],
    "notes": "Bounded: limit 256 removals per call, depth ≤16, scandir order (unsorted). Any st_dev change refuses. Caller loops until Complete."
+  },
+  {
+   "group": "H",
+   "command": "session-daemon",
+   "action": null,
+   "handler": "y2p_contract::programs; commands/session/daemon.rs serve",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "asked to stop, the player shuts down, or the default home ended cleanly"
+    },
+    {
+     "code": 1,
+     "when": "no home program, or the socket or lock is not usable"
+    }
+   ],
+   "stdout": {
+    "format": "none",
+    "sort_keys": false,
+    "schema_id": null,
+    "top_level_keys": [],
+    "important_fields": {},
+    "failure_shapes": []
+   },
+   "reads": [
+    "/usr/share/y2linux/programs/*.json",
+    "/data/apps/*/app/manifest.json",
+    "/data/system/platform/home.json",
+    "/data/updates/state.json",
+    "/run/y2/shutdown.json",
+    "/dev/input/event* (for programs whose Power it owns)"
+   ],
+   "writes": [
+    {
+     "path": "/run/y2/front.json",
+     "how": "atomic_json",
+     "shape": "y2p_contract::programs::Front"
+    },
+    {
+     "path": "/run/y2/hardware/",
+     "how": "symlinks",
+     "shape": "headphone-switch, headphone-state, dac-hold, vibration, fm, fm-firmware-*: this player's devices under stable names"
+    },
+    {
+     "path": "/run/y2/application-ready.json",
+     "how": "atomic_json",
+     "shape": "for programs that say ready on the socket"
+    },
+    {
+     "path": "/data/logs/session/supervisor-last.json",
+     "how": "atomic_json",
+     "shape": "event, program, status, attempts, action"
+    },
+    {
+     "path": "/data/system/platform/program-last.json",
+     "how": "atomic_json durable",
+     "shape": "y2p_contract::programs::LastFailure"
+    },
+    {
+     "path": "/sys/class/backlight/y2-backlight/bl_power",
+     "how": "write",
+     "shape": "0 or 4"
+    }
+   ],
+   "locks": [
+    {
+     "path": "/run/y2/session.lock",
+     "mode": "flock LOCK_EX|LOCK_NB",
+     "on_busy": "ends"
+    }
+   ],
+   "trail_lines": [],
+   "signals": "SIGTERM/SIGINT end it and its program",
+   "f_numbers": [
+    {
+     "id": "#49",
+     "where": "commands/session/failed.rs",
+     "summary": "a home that fails at every start shows Couldn't Start instead of a stale lit picture"
+    }
+   ],
+   "env": [],
+   "subprocesses": [
+    "the program in front",
+    "/usr/libexec/reborn-splash --failed",
+    "y2-platform sleep request",
+    "y2-platform report save",
+    "y2-platform shutdown poweroff"
+   ],
+   "timeouts": [
+    {
+     "what": "SIGTERM to SIGKILL: another program follows / shutdown",
+     "seconds": "5 / 2"
+    },
+    {
+     "what": "a chosen home's first frame",
+     "seconds": 30
+    }
+   ],
+   "notes": [
+    "Started by S90y2-session through platform-supervise.",
+    "Its socket /run/y2/session.sock is described in commands/session/server.rs and docs/developer/PROGRAMS.md."
+   ]
+  },
+  {
+   "group": "H",
+   "command": "app",
+   "action": "list",
+   "handler": "y2p_contract::programs; commands/session/catalog.rs list",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "always"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": true,
+    "schema_id": "org.y2linux.programs/v1",
+    "top_level_keys": [
+     "schema",
+     "home",
+     "default_home",
+     "front",
+     "programs",
+     "rejected",
+     "last_failure"
+    ],
+    "important_fields": {
+     "programs[].place": "image | installed | internal | sd",
+     "programs[].from": "the folder `app install --from` takes"
+    },
+    "failure_shapes": []
+   },
+   "reads": [
+    "/usr/share/y2linux/programs",
+    "/data/apps",
+    "/media/internal/music/Apps",
+    "/media/sd/Apps",
+    "/data/system/platform/home.json",
+    "/run/y2/front.json"
+   ],
+   "writes": [],
+   "locks": [],
+   "trail_lines": [],
+   "signals": null,
+   "f_numbers": [],
+   "env": [],
+   "subprocesses": [],
+   "timeouts": [],
+   "notes": []
+  },
+  {
+   "group": "H",
+   "command": "app",
+   "action": "install",
+   "handler": "y2p_contract::programs; commands/session/install.rs install",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "done"
+    },
+    {
+     "code": 1,
+     "when": "refused (ok false, with the reason)"
+    },
+    {
+     "code": 2,
+     "when": "argument error"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": true,
+    "schema_id": "org.y2linux.programs/v1",
+    "top_level_keys": [
+     "schema",
+     "ok",
+     "id",
+     "reason"
+    ],
+    "important_fields": {
+     "reason": "why not, a short code (not_installed, not_a_home, not_an_app, running, no_space, update_check, busy, manifest_*, …)"
+    },
+    "failure_shapes": [
+     {
+      "ok": false,
+      "id": null,
+      "reason": "not_installed"
+     }
+    ]
+   },
+   "reads": [
+    "<from>/**"
+   ],
+   "writes": [
+    {
+     "path": "/data/apps/<id>/app",
+     "how": "copied beside it, synced, renamed",
+     "shape": "the program's folder"
+    }
+   ],
+   "locks": [
+    {
+     "path": "/run/y2/apps.lock",
+     "mode": "flock LOCK_EX|LOCK_NB",
+     "on_busy": "reason busy"
+    }
+   ],
+   "trail_lines": [],
+   "signals": null,
+   "f_numbers": [],
+   "env": [],
+   "subprocesses": [],
+   "timeouts": [],
+   "notes": [
+    "128 MB and 2000 files at most; 64 MB stay free on /data; links and special files refuse it"
+   ]
+  },
+  {
+   "group": "H",
+   "command": "app",
+   "action": "remove",
+   "handler": "y2p_contract::programs; commands/session/install.rs remove",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "done"
+    },
+    {
+     "code": 1,
+     "when": "refused (ok false, with the reason)"
+    },
+    {
+     "code": 2,
+     "when": "argument error"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": true,
+    "schema_id": "org.y2linux.programs/v1",
+    "top_level_keys": [
+     "schema",
+     "ok",
+     "id",
+     "reason"
+    ],
+    "important_fields": {
+     "reason": "why not, a short code (not_installed, not_a_home, not_an_app, running, no_space, update_check, busy, manifest_*, …)"
+    },
+    "failure_shapes": [
+     {
+      "ok": false,
+      "id": null,
+      "reason": "not_installed"
+     }
+    ]
+   },
+   "reads": [],
+   "writes": [
+    {
+     "path": "/data/apps/<id>",
+     "how": "renamed away, then removed",
+     "shape": "the program and its data"
+    }
+   ],
+   "locks": [
+    {
+     "path": "/run/y2/apps.lock",
+     "mode": "flock LOCK_EX|LOCK_NB",
+     "on_busy": "reason busy"
+    }
+   ],
+   "trail_lines": [],
+   "signals": null,
+   "f_numbers": [],
+   "env": [],
+   "subprocesses": [],
+   "timeouts": [],
+   "notes": []
+  },
+  {
+   "group": "H",
+   "command": "app",
+   "action": "open",
+   "handler": "y2p_contract::programs; commands/session/client.rs ask",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "done"
+    },
+    {
+     "code": 1,
+     "when": "refused (ok false, with the reason)"
+    },
+    {
+     "code": 2,
+     "when": "argument error"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": true,
+    "schema_id": "org.y2linux.programs/v1",
+    "top_level_keys": [
+     "schema",
+     "ok",
+     "id",
+     "reason"
+    ],
+    "important_fields": {
+     "reason": "why not, a short code (not_installed, not_a_home, not_an_app, running, no_space, update_check, busy, manifest_*, …)"
+    },
+    "failure_shapes": [
+     {
+      "ok": false,
+      "id": null,
+      "reason": "not_installed"
+     }
+    ]
+   },
+   "reads": [],
+   "writes": [],
+   "locks": [],
+   "trail_lines": [],
+   "signals": null,
+   "f_numbers": [],
+   "env": [],
+   "subprocesses": [],
+   "timeouts": [
+    {
+     "what": "the session daemon's answer",
+     "seconds": 5
+    }
+   ],
+   "notes": []
+  },
+  {
+   "group": "H",
+   "command": "app",
+   "action": "close",
+   "handler": "y2p_contract::programs; commands/session/client.rs ask",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "done"
+    },
+    {
+     "code": 1,
+     "when": "refused (ok false, with the reason)"
+    },
+    {
+     "code": 2,
+     "when": "argument error"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": true,
+    "schema_id": "org.y2linux.programs/v1",
+    "top_level_keys": [
+     "schema",
+     "ok",
+     "id",
+     "reason"
+    ],
+    "important_fields": {
+     "reason": "why not, a short code (not_installed, not_a_home, not_an_app, running, no_space, update_check, busy, manifest_*, …)"
+    },
+    "failure_shapes": [
+     {
+      "ok": false,
+      "id": null,
+      "reason": "not_installed"
+     }
+    ]
+   },
+   "reads": [],
+   "writes": [],
+   "locks": [],
+   "trail_lines": [],
+   "signals": null,
+   "f_numbers": [],
+   "env": [],
+   "subprocesses": [],
+   "timeouts": [
+    {
+     "what": "the session daemon's answer",
+     "seconds": 5
+    }
+   ],
+   "notes": []
+  },
+  {
+   "group": "H",
+   "command": "app",
+   "action": "home",
+   "handler": "y2p_contract::programs; commands/session/mod.rs choose",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "done"
+    },
+    {
+     "code": 1,
+     "when": "refused (ok false, with the reason)"
+    },
+    {
+     "code": 2,
+     "when": "argument error"
+    }
+   ],
+   "stdout": {
+    "format": "json",
+    "sort_keys": true,
+    "schema_id": "org.y2linux.programs/v1",
+    "top_level_keys": [
+     "schema",
+     "ok",
+     "id",
+     "reason"
+    ],
+    "important_fields": {
+     "reason": "why not, a short code (not_installed, not_a_home, not_an_app, running, no_space, update_check, busy, manifest_*, …)"
+    },
+    "failure_shapes": [
+     {
+      "ok": false,
+      "id": null,
+      "reason": "not_installed"
+     }
+    ]
+   },
+   "reads": [],
+   "writes": [
+    {
+     "path": "/data/system/platform/home.json",
+     "how": "atomic_json durable",
+     "shape": "y2p_contract::programs::HomeChoice"
+    }
+   ],
+   "locks": [],
+   "trail_lines": [],
+   "signals": null,
+   "f_numbers": [],
+   "env": [],
+   "subprocesses": [],
+   "timeouts": [
+    {
+     "what": "the session daemon's answer",
+     "seconds": 5
+    }
+   ],
+   "notes": []
   }
  ]
 }

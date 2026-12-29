@@ -1,0 +1,7 @@
+config BR2_PACKAGE_Y2_SESSION
+	bool "Y2Linux session (boot screen and the program in front)"
+	select BR2_PACKAGE_LIBDRM
+	help
+	  Shows the boot screen and starts the program in front
+	  (docs/planning/PROGRAMS-PLAN.md). Knows no program by name.
+	  Runs y2-platform, which is built apart from it.

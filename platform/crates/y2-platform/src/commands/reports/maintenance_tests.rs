@@ -378,7 +378,7 @@ fn plan_full(root: &Root) -> Result<Value, Failure> {
 
 const LAUNCHER: &str = "/etc/init.d/S89mogrix-appd";
 const STOPPED: [&str; 4] = [
-    "S90reborn",
+    "S90y2-session",
     "S42y2-readiness",
     "S41y2-connectivity",
     "S40bluetoothd",

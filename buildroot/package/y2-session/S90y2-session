@@ -1,0 +1,19 @@
+#!/bin/sh
+# The program in front starts last. The platform, system bus and (when enabled) the radios are
+# up first, so its first frame is a complete system; the early splash shows each of those steps
+# as a boot milestone.
+case "$1" in
+ start)
+    [ ! -e /data/system/platform/maintenance-pending ] || exit 1
+    mountpoint -q /data || exit 1
+    [ "$(cat /data/.y2data-schema 2>/dev/null)" = 1 ] || exit 1
+    umask 077
+    [ ! -x /usr/libexec/y2/boot-gate ] || /usr/libexec/y2/boot-gate || :
+    start-stop-daemon -S -b -m -p /run/y2/session-supervisor.pid -x /usr/libexec/y2/platform-supervise -- session session-daemon
+    ;;
+ stop)
+    start-stop-daemon -K -p /run/y2/session-supervisor.pid 2>/dev/null || :
+    ;;
+ restart) "$0" stop; sleep 3; "$0" start;;
+ *) exit 2;;
+esac

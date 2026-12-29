@@ -126,7 +126,7 @@ class Stage(unittest.TestCase):
             for site in re.findall(r'^\w+_SITE = \$\(BR2_EXTERNAL_Y2LINUX_PATH\)/\.\./(\S+)$', make.read_text(), re.M):
                 sites += 1
                 self.assertIn(site, project, make.name)
-        self.assertEqual(sites, 4)
+        self.assertEqual(sites, 6)
         self.assertFalse([part for parts in copies for part in parts if part.startswith('--exclude')])
         self.assertTrue(any('--from=reborn' in parts and parts[-2:] == ['.', '$REBORN/'] for parts in copies))
         self.assertTrue(any('--from=dl' in parts and 'y2-*' in parts for parts in copies))

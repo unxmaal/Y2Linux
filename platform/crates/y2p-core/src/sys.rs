@@ -639,6 +639,72 @@ pub fn peer_credentials(fd: BorrowedFd<'_>) -> io::Result<(libc::pid_t, libc::ui
     Ok((credentials.pid, credentials.uid))
 }
 
+/// Open `name` below `directory` for reading: no link is followed, no `..` leaves it and no other
+/// mount is entered (`openat2`), whatever `name` says.
+pub fn open_beneath(directory: BorrowedFd<'_>, name: &CStr) -> io::Result<OwnedFd> {
+    // SAFETY: an all-zero open_how is valid (no flags, no mode, no resolution limits).
+    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+    // Not blocking: a pipe somebody left there must not stop the caller.
+    how.flags = (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK) as u64;
+    how.resolve = libc::RESOLVE_BENEATH
+        | libc::RESOLVE_NO_SYMLINKS
+        | libc::RESOLVE_NO_MAGICLINKS
+        | libc::RESOLVE_NO_XDEV;
+    // SAFETY: `name` is a C string and `how` an initialised open_how of the given size.
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            &how as *const libc::open_how,
+            std::mem::size_of::<libc::open_how>(),
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the descriptor was just created and is owned once.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd as libc::c_int) })
+}
+
+/// Send `bytes` with a descriptor (`SCM_RIGHTS`) over a stream socket, in one message or not at all.
+pub fn send_descriptor(
+    socket: BorrowedFd<'_>,
+    bytes: &[u8],
+    descriptor: BorrowedFd<'_>,
+) -> io::Result<()> {
+    const FD_BYTES: libc::c_uint = std::mem::size_of::<libc::c_int>() as libc::c_uint;
+    // Aligned as cmsghdr needs, and larger than CMSG_SPACE of one descriptor.
+    let mut control = [0u64; 8];
+    let mut part = libc::iovec {
+        iov_base: bytes.as_ptr().cast_mut().cast(),
+        iov_len: bytes.len(),
+    };
+    // SAFETY: an all-zero msghdr is valid; `part` and `control` outlive the call, the control
+    // message lies inside `control` (CMSG_SPACE(4) is at most 24 of its 64 bytes), and sendmsg
+    // only reads through these pointers.
+    let sent = unsafe {
+        let mut message: libc::msghdr = std::mem::zeroed();
+        message.msg_iov = &mut part;
+        message.msg_iovlen = 1;
+        message.msg_control = control.as_mut_ptr().cast();
+        message.msg_controllen = libc::CMSG_SPACE(FD_BYTES) as _;
+        let header = libc::CMSG_FIRSTHDR(&message);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(FD_BYTES) as _;
+        libc::CMSG_DATA(header)
+            .cast::<libc::c_int>()
+            .write_unaligned(descriptor.as_raw_fd());
+        libc::sendmsg(socket.as_raw_fd(), &message, libc::MSG_NOSIGNAL)
+    };
+    match usize::try_from(sent) {
+        Err(_) => Err(io::Error::last_os_error()),
+        Ok(sent) if sent == bytes.len() => Ok(()),
+        Ok(_) => Err(io::ErrorKind::WriteZero.into()),
+    }
+}
+
 /// One `nanosleep(2)` of `duration`: an interrupted sleep is the EINTR error (not slept on, unlike
 /// `std::thread::sleep`), so a signal can end the wait.
 pub fn nanosleep(duration: std::time::Duration) -> io::Result<()> {
@@ -797,6 +863,30 @@ pub fn poll(
         return Err(io::Error::last_os_error());
     }
     Ok(ready as usize)
+}
+
+/// This process's own user.
+pub fn own_uid() -> io::Result<libc::uid_t> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(std::fs::metadata("/proc/self")?.uid())
+}
+
+/// The session a process is in (its leader's pid), from its stat line; `None`: it is gone.
+pub fn session_of(pid: i64) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name in parentheses may hold anything; state, parent, group and session follow it.
+    let (_, fields) = stat.rsplit_once(')')?;
+    fields.split_ascii_whitespace().nth(3)?.parse().ok()
+}
+
+/// Whether key `code` is down now (EVIOCGKEY); `None`: not readable.
+pub fn evdev_key_down(fd: BorrowedFd<'_>, code: u16) -> Option<bool> {
+    // _IOR('E', 0x18, len); KEY_MAX 0x2ff fits in 96 bytes of key bits.
+    const KEY_BYTES: usize = 96;
+    const EVIOCGKEY: u32 = 0x8000_4518 | ((KEY_BYTES as u32) << 16);
+    let mut bits = [0u8; KEY_BYTES];
+    crate::hci::ioctl(&fd, EVIOCGKEY, &mut bits).ok()?;
+    Some(bits.get(usize::from(code / 8))? >> (code % 8) & 1 == 1)
 }
 
 /// `pidfd_open(pid, 0)`: a descriptor that stays this process even after its pid is reused.

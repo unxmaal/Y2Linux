@@ -20,7 +20,7 @@
      "product": {
       "boot_id": "boot-a",
       "kernel_completed": false,
-      "reason": "[Errno 2] No such file or directory",
+      "reason": "no program in front",
       "request_boot_id": "boot-a",
       "same_boot": true,
       "schema": "org.y2linux.sleep/v1",

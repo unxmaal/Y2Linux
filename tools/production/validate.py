@@ -411,6 +411,11 @@ def validate_rootfs(out,build,m):
                 content=read(name)
                 require(content[:6]==b'\x7fELF\x01\x01' and struct.unpack_from('<H',content,18)[0]==40,'platform ARM binary '+name)
                 require(run('debugfs','-R','cat /'+name,str(out/'Y2ROOT.img'))==content,'platform ext4/tar agreement '+name)
+            # What locks an app in (without it no app opens), and the picture between two programs.
+            for name in ('usr/libexec/y2/y2-app-run','usr/libexec/y2/y2-curtain'):
+                content=read(name)
+                require(content[:6]==b'\x7fELF\x01\x01' and struct.unpack_from('<H',content,18)[0]==40,'app isolation ARM binary '+name)
+                require(members[name].mode & 0o7777 == 0o755,'app isolation helper mode')
             # The platform is the Rust y2-platform; its other names are links to it and Python is gone.
             for name, link in [('usr/sbin/y2-status','y2-platform'),('usr/sbin/y2-health','y2-platform'),
                                ('usr/sbin/y2-suspend-record','y2-platform'),('usr/sbin/y2-power-audit','y2-platform'),
@@ -419,7 +424,8 @@ def validate_rootfs(out,build,m):
             require(not any(n=='usr/bin/python3' or n.startswith(('usr/lib/python3','usr/lib/libpython3','usr/lib/y2-platform'))
                             for n in members),'no Python in the root filesystem')
             for name in ('etc/y2linux/capabilities.json','etc/y2linux/update-trust.json','etc/y2linux/update-compat.json',
-                         'etc/y2linux/bluetooth-codecs.json','usr/libexec/reborn-boot-services'):
+                         'etc/y2linux/bluetooth-codecs.json','usr/libexec/y2-boot-services','etc/init.d/S90y2-session',
+                         'usr/share/y2linux/programs/reborn.json'):
                 require(run('debugfs','-R','cat /'+name,str(out/'Y2ROOT.img'))==read(name),'platform contract ext4/tar agreement '+name)
             codec_inventory = json.loads(read('etc/y2linux/bluetooth-codecs.json'))
             # Historical SBC-only fallback images predate explicit codec

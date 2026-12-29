@@ -1,0 +1,9 @@
+wait 500
+select
+wait 200
+shot 1-menu
+wheel 1
+select
+wait 200
+shot 2-address
+end

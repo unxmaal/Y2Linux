@@ -1,5 +1,54 @@
 # Roadmap gap audit
 
+## Apps for everyone: isolation, SDK and store — admission, 2026-12-29
+
+**Boundary.** Production scope: apps change from "root, install only what you trust" to isolated programs with
+permissions, an SDK and a store (owner's word, 2026-12-29). Kernel: two options, `CONFIG_SECCOMP` and
+`CONFIG_SECCOMP_FILTER`. No memory layout, partition or `/data` schema change. Plan:
+[APP-PLATFORM-PLAN.md](APP-PLATFORM-PLAN.md).
+
+**Evidence.** Owner's player, read over SSH on 2026-12-29: release 1.0.0-beta.9.3.79, kernel 6.18.56, one app installed
+(`hello`, root). Nodes of the eMMC, I2C, input, sound and display are root's, mode 0600; no setuid file; `/data` is
+`nosuid,nodev`. Open to any user today: the system bus socket, `/media/internal`, some folders of `/data`, the
+kernel log. The kernel has neither seccomp, namespaces, cgroups nor an LSM. Image is 11.1 of 12 MiB.
+
+| Area | Before | Plan |
+|---|---|---|
+| An app's rights | root | own user, no privileges, seccomp, limits |
+| Files, sound, network | everything | by permission, named before installing |
+| Developer's side | C library with libdrm, one page | SDK with simulator, tool, examples, guide |
+| Getting apps | by hand | by hand, and a signed store built from public source |
+
+**Gate decision.** Source work, offline qualification and an image build are admitted. Milestones stay as they are.
+Flashing, pushing, publishing and putting the store online wait for the owner. The checks in the plan's "Before a
+release" are open until done on a player.
+
+## Programs: Reborn separated from the platform — admission, 2026-12-27
+
+**Boundary.** Production scope: replacement front ends and installed apps move from "After 1.0" into the platform
+(owner decision, 2026-12-27; Y2Linux #189, #183, Y2Reborn #260). No memory layout, kernel, partition or `/data`
+schema change. Plan: [PROGRAMS-PLAN.md](PROGRAMS-PLAN.md).
+
+**Evidence.** Owner's player, read over SSH on 2026-12-27: release 1.0.0-beta.9.3.72 (sequence 23000), update state
+Acknowledged; root 325 MB free, `/data` 341 MB free of 770 MB, mounted `nosuid,nodev` (programs can run there);
+`/media/internal` and `/media/sd` are `noexec`; `/data/apps` exists since the first data layout and is empty; Back is
+on `event0`, Power on `event1`. 9.3.73 is published and not device-tested.
+
+| Area | Before | Plan |
+|---|---|---|
+| Who is in front | `/run/reborn/*.pid` and `/usr/bin/reborn` by name | `/run/y2/front.json`, written by `session-daemon` |
+| Sleep, shutdown, update health | Reborn's socket and process only | whichever program is in front |
+| Start and restart | `reborn-supervise` (shell) | `y2-platform session-daemon`, same budget and failure screen |
+| Other programs | none | installed from storage, opened from the home, or chosen as the home |
+| Image without Reborn | not possible | builds and starts with a small launcher |
+
+**Gate decision.** Source work, offline qualification and tests on the owner's player are admitted. Milestones stay
+as they are. Before a release: start, sleep and wake, shutdown and update confirmation on the player with Reborn, and
+the return to Reborn from a home that fails.
+
+**Result, 2026-12-27.** All but power-off and the Back holds pass on the player with test build 328:
+[player results](PROGRAMS-PLAN.md#player-results-2026-12-27-test-builds-327-and-328-sequences-23200-and-23300).
+
 ## POWER-FINAL-06 INFRASYS power-down bring-up admission — 2026-10-09
 
 Standing milestone-boundary audit before materially changing hardware/memory scope, using real hardware
@@ -10051,3 +10100,27 @@ no build or flash in this audit.
 
 **Gate decision:** source work in one test build; device checks in the plan before publishing. Phase 2 (the
 bad-sleep fix) waits for a report from a bad boot with the 1c fields.
+
+## Skin store before 1.0: scope audit — 2026-12-28
+
+**Boundary:** a new user feature inside the 1.0 feature freeze, by the owner's decision ("i want this before version
+1.0"): downloading community skins on the player, a gallery and a submission page on the existing website, no server. No
+hardware, kernel, memory-layout, partition or platform-API change. Host work only; no device access, build or flash in
+this audit.
+
+| Area | Before | Now |
+| --- | --- | --- |
+| Skins on the player | shipped, or copied by hand | also downloaded into `Skins`, from a list signed with Ed25519 (Reborn `docs/SKIN-STORE.md`) |
+| Network | radio, Last.fm, updates, reports | + HTTPS to GitHub Pages through `curl`, only while Get Skins is open |
+| SD card | written in windows for playlists, Wi-Fi Share | the same window for installing or removing a skin that lies there |
+| Memory | film texture used by films | also shows a store picture (480 × 360), only while no film is loaded |
+| Sleep | busy: scan, tasks | + a skin download (at most 8 MB; a stalled one ends after 20 s) |
+| Start | a skin that ends Reborn ends every start | held back after two starts that lasted under 20 s |
+| Shipped skins | 22 | unchanged in the first release with the store; dropping them is a later release of its own |
+
+**Device checks owed before publishing:** download, use, update and remove on Internal Storage and on an SD card; the time
+to unpack and load the largest skin; pictures on the real renderer; Wi-Fi lost during a download; screen off during a
+download; a normal power-off right after the start (the start guard must not count it).
+
+**Gate decision:** source work on the branch `skin-store` in both repositories. A test build, publishing and dropping the
+shipped skins are the owner's decisions.

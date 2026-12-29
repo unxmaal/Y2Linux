@@ -3,7 +3,7 @@
   "reset",
   "resume",
   "--confirm",
-  "e11270e820a06acdcd25426d8ed0ed048e77bf05d9e11a7d28f2ec23a5168a15"
+  "fc4ac5e9fe2ac39a0e354ec0490c1203b0de5bacdb0015b85d0f146f6225c58c"
  ],
  "calls": [
   {
@@ -41,7 +41,7 @@
    "SSH identity",
    "entropy"
   ],
-  "purge_confirmation": "e11270e820a06acdcd25426d8ed0ed048e77bf05d9e11a7d28f2ec23a5168a15",
+  "purge_confirmation": "fc4ac5e9fe2ac39a0e354ec0490c1203b0de5bacdb0015b85d0f146f6225c58c",
   "quarantine": "/data/reset-quarantine/1234567890abcdef1234567890abcdef",
   "schema": 1,
   "scope": "settings",
@@ -59,7 +59,7 @@
       "SSH identity",
       "entropy"
      ],
-     "purge_confirmation": "e11270e820a06acdcd25426d8ed0ed048e77bf05d9e11a7d28f2ec23a5168a15",
+     "purge_confirmation": "fc4ac5e9fe2ac39a0e354ec0490c1203b0de5bacdb0015b85d0f146f6225c58c",
      "quarantine": "/data/reset-quarantine/1234567890abcdef1234567890abcdef",
      "schema": 1,
      "scope": "settings",
@@ -83,7 +83,7 @@
       "SSH identity",
       "entropy"
      ],
-     "purge_confirmation": "e11270e820a06acdcd25426d8ed0ed048e77bf05d9e11a7d28f2ec23a5168a15",
+     "purge_confirmation": "fc4ac5e9fe2ac39a0e354ec0490c1203b0de5bacdb0015b85d0f146f6225c58c",
      "quarantine": "/data/reset-quarantine/1234567890abcdef1234567890abcdef",
      "schema": 1,
      "scope": "settings",

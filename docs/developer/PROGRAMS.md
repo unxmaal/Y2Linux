@@ -1,0 +1,149 @@
+# Writing a program for Y2Linux
+
+<!-- knowledge-base-scope: source-contract -->
+> **Source-contract scope.** How a program is packed, installed, started and ended (program interfaces 1 and 2). The
+> design and its reasons: [PROGRAMS-PLAN.md](../planning/PROGRAMS-PLAN.md), [APP-PLATFORM-PLAN.md](../planning/APP-PLATFORM-PLAN.md). Code: `platform/crates/y2p-contract/src/programs.rs`,
+> `platform/crates/y2-platform/src/commands/session/`.
+
+Reborn is one program on Y2Linux, and yours is another. An **app** is opened from the home and ends again; a **home**
+starts with the player and can replace Reborn. One program is in front at a time and has the screen, the buttons and
+the sound to itself.
+
+**Want to make an app? [Make an app](APP-GUIDE.md) is the guide.** This page is the contract underneath, for other
+languages, for homes, and for the curious. The owner's side: [Apps](../APPS.md).
+
+Interface 1 is in Beta 9.3.76 and later. Interface 2 (permissions, isolation) is in Beta 9.3.80 and later.
+
+## Install it
+
+1. Make a folder with the program and its `manifest.json`, and copy it into **Apps** on Internal Storage or the SD
+   card: `Apps/hello/hello`, `Apps/hello/manifest.json`.
+2. On the player: **Home > Apps**, choose it, **Install** (in the launcher: **Install Hello**).
+
+The player copies the folder to its own storage (at most 128 MB and 2 000 files). A new version installs over the
+old one and keeps what the program saved; Remove deletes both. From a shell:
+
+```sh
+y2-platform app list
+y2-platform app install --from /media/sd/Apps/hello
+y2-platform app open --id hello
+y2-platform app close
+y2-platform app remove --id hello
+y2-platform app home --id launcher     # starts with the player from now on; --id reborn goes back
+```
+
+## manifest.json
+
+```json
+{ "schema": 1, "id": "hello", "name": "Hello", "version": "2", "api": 2, "role": "app", "exec": "hello",
+  "permissions": ["sound"] }
+```
+
+| Field | Meaning |
+|---|---|
+| `schema`, `api` | 1 and 2. A manifest asking for a newer `api` than the player has is refused. |
+| `id` | Lowercase letters, digits, `-` and `.`. Its folder and its data keep this name. |
+| `name`, `version`, `description` | What the player shows; `description` may be left out. |
+| `role` | `app` or `home`. |
+| `exec`, `args` | The program inside its folder, and its arguments (may be left out). |
+| `permissions` | Since interface 2: `sound`, `network`, `files`, `vibration`, `full_access`. May be left out. |
+
+`icon.png` beside the manifest, a square PNG of 80 to 512 pixels and at most 256 KB, is its picture.
+
+An unknown field is refused, so a typing mistake shows at once. `default`, `power`, `control`, `splash_handoff`,
+`directories` and `logs` are for programs of the image.
+
+## Who a program runs as
+
+| Manifest | Runs |
+|---|---|
+| An app with `api` 2 | Isolated, with the permissions it names |
+| An app with `api` 1 | Isolated, with `sound`, `network`, `files` and `vibration` |
+| `full_access` (`api` 2), or a home with `api` 1 | As root, with everything. A home needs it: it installs and opens programs. Never in the store. |
+
+An isolated app has a user of its own, no capabilities and no way to get any (`no_new_privs`), a system call filter,
+and limits on memory, processes and open files. It is in the groups of the devices it may open:
+
+| | |
+|---|---|
+| Always | `/dev/dri/*`; the input devices of the wheel and the buttons, without the one with Power, and without grabbing them |
+| `sound` | The sound card to play: `plughw:0,0`. Its mixer can be read, not set |
+| `vibration` | The motor's input device |
+| `network` | Internet sockets; without it the kernel refuses them |
+
+It can't enter `/media`, `/run/y2` or the folders of `/data` that are not its own. When it ends, every process of its user
+ends with it. A player whose kernel has no filter refuses to open it (`isolation_unavailable`): it never runs without.
+
+A program that is no user of the SDK has to know one thing more: without the `network` permission, `socket` works for Unix
+sockets only.
+
+## What a program is given
+
+Its folder is the working directory. `Y2_PROGRAM_DATA` (also `HOME`) is the folder for its own files,
+`Y2_PROGRAM_ID` its id and `Y2_SESSION_SOCKET` the session socket. An isolated app gets `TMPDIR` in its own folder, and
+nothing else of the player's environment. What it writes to stderr is kept in
+`/data/logs/session/<id>/startup-last.jsonl`. An app that leaves less than 32 MB on the player's own storage is ended.
+
+## The session socket
+
+JSON lines over a Unix stream socket. The SDK does all of this.
+
+| Direction | Line | Meaning |
+|---|---|---|
+| program | `{"op":"ready"}` | The first picture is on the screen. **A home must say it within 30 seconds**, or Reborn takes over. |
+| player | `{"event":"screen_off"}` | Release the display (`DRM_IOCTL_MODE_SETCRTC` with no buffer) and stop drawing. |
+| program | `{"op":"screen_is_off"}` | It has. |
+| player | `{"event":"screen_on"}` | Show the picture again. |
+| program | `{"op":"keep_awake","on":true}` | Dark, but do not sleep: it plays or copies something. |
+| program | `{"op":"close"}` | End me and go home. Better than ending by itself: the last picture stays on until Reborn has drawn (`y2_close` does it). |
+
+With permissions, each answered with one line; ask them on a connection of their own (at most four at a time):
+
+| Line | Needs | Answer |
+|---|---|---|
+| `{"op":"file","path":"sd/Books/a.txt"}` | `files` | `{"ok":true}` and with it a descriptor (`SCM_RIGHTS`), read only. `internal/…` or `sd/…`; a folder's can be listed |
+| `{"op":"sound"}` | `sound` | The output that fits now is on: `{"ok":true,"volume":40,"output":"headphones"}`, or `"speaker"` (it plays the left channel), or `null`. Ask again every few seconds: the headphones may have been plugged in or out |
+| `{"op":"sound_off"}` | `sound` | The amplifier rests |
+| `{"op":"volume","change":5}` | `sound` | The same as `sound`; from 0 to 100 |
+
+Otherwise `{"ok":false,"reason":"not_allowed"}`, `"busy"`, `"no_such_file"` or `"no_such_storage"`. An isolated app can ask
+nothing about other programs or the player.
+
+**SIGTERM means: end now.** Save, close the display and exit; after five seconds the player ends the program.
+
+The player owns Power, the idle screen, sleep, low battery and shutdown, and holding Back (0.8 s) leaves an app. Do not act
+on Power. With full access, everything else about the player comes from `y2-platform` as JSON ([inventory](../../platform/CONTRACT.md)).
+
+## The player's own devices
+
+For programs with full access:
+
+`/run/y2/hardware/` holds links with the same names on every player, so a program names no chip. A device the player
+does not have has no link.
+
+| Link | What it is |
+|---|---|
+| `headphone-switch`, `headphone-state` | The jack's input device (`SW_HEADPHONE_INSERT`); `state=-1` until it was read once |
+| `dac-hold` | Write 1 to keep the headphone DAC powered, 0 to let it rest |
+| `vibration` | The motor's force-feedback input device |
+| `fm`, `fm-firmware-*` | The tuner (`power`, `frequency`, `signal`, `scan`, `state`); each firmware link points at a file the owner must bring |
+
+The display, the buttons and the sound card are found the usual Linux way (DRM, evdev, ALSA).
+
+## When a program fails
+
+An app that ends returns to the home. A home that ends three times within a minute each, or shows nothing for 30
+seconds, is replaced by Reborn until the owner chooses it again (since Beta 9.3.81) or the next start. The 30 seconds
+end with `{"op":"ready"}`, not with a picture: a home that draws but never says it is replaced too. Holding Back while the player starts also starts Reborn, and an
+update always confirms itself with Reborn first. No program can lock its owner out of the player.
+
+## An image without Reborn
+
+```sh
+python3 tools/production/build.py --without-reborn --public --output out/platform-build
+```
+
+builds the platform alone, without a Y2Reborn checkout beside it: the launcher (`BR2_PACKAGE_Y2_HOME`) takes Reborn's
+place as the only home. `release.py` and its signed packages are the Reborn edition; another edition signs its own.
+To ship your own home, install it with a file in
+`/usr/share/y2linux/programs/` that says `"default": true`.

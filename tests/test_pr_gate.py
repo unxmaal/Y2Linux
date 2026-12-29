@@ -45,6 +45,7 @@ class PullRequestGate(unittest.TestCase):
             {'filename': 'platform/Cargo.lock', 'additions': 80, 'deletions': 2},
             {'filename': 'docs/GUIDE.md', 'additions': 600, 'deletions': 0},
             {'filename': 'skins/gallery/skin.json', 'additions': 700, 'deletions': 0},
+            {'filename': 'community-skins/ember/skin.json', 'additions': 700, 'deletions': 0},
             {'filename': 'Reborn_Y2_Simple_UI_Asset_Pack/icons_svg/play.svg', 'additions': 90, 'deletions': 0},
         ]
         self.assertEqual(call('countedLines', files), 40)

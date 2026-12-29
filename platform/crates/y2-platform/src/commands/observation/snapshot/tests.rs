@@ -431,7 +431,7 @@ fn diagnostics_do_not_fabricate_absent_states_or_mask_owners() {
 }
 
 #[test]
-fn reborn_control_requests_carry_the_op_and_read_an_ok_result() {
+fn front_control_requests_carry_the_op_and_read_an_ok_result() {
     use std::io::{BufRead, Write};
     let dir = Fixture::new();
     let path = dir.path("/control.sock");
@@ -454,10 +454,10 @@ fn reborn_control_requests_carry_the_op_and_read_an_ok_result() {
         }
         seen
     });
-    let ok = crate::commands::observation::reborn_control(&path, "status", 2.0);
+    let ok = crate::commands::observation::front_control(&path, "status", 2.0);
     assert_eq!(ok, Some(json!({"overall": "ok", "healthy": true})));
     assert_eq!(
-        crate::commands::observation::reborn_control(&path, "metrics", 2.0),
+        crate::commands::observation::front_control(&path, "metrics", 2.0),
         None
     );
     assert_eq!(
@@ -469,7 +469,7 @@ fn reborn_control_requests_carry_the_op_and_read_an_ok_result() {
     );
     let gone = dir.path("/none.sock");
     assert_eq!(
-        crate::commands::observation::reborn_control(&gone, "status", 0.5),
+        crate::commands::observation::front_control(&gone, "status", 0.5),
         None
     );
 }

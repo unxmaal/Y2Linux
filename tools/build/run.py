@@ -102,7 +102,8 @@ def main():
         '--tmpfs', '/tmp', '--ro-bind', str(PROJECT), '/project',
         '--ro-bind', str(PROJECT / '.cache/sources/linux-6.18'), '/src',
         '--bind', str(output), '/build', '--chdir', '/build',
-        '--ro-bind', str(REBORN), '/tmp/Y2Reborn',
+        # Absent when the platform is built alone (build.py --without-reborn).
+        '--ro-bind-try', str(REBORN), '/tmp/Y2Reborn',
     ]
     # A private parent mount permits adding Y2 sources without creating files
     # in the locked upstream tree or replacing another platform's directory.

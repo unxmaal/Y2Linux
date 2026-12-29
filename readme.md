@@ -18,7 +18,7 @@ to upstream's. What it changes is in the [changelog](CHANGELOG.md), and this is 
   <img src="docs/images/fork-features.png" alt="Two boxes of features side by side, upstream and this fork. Both: Cover Flow, audiobooks, lyrics, internet and FM radio, Bluetooth, equalizer, sleep timer, Last.fm, skins. Only upstream: skin store, app store, app sandbox, app toolkit. Only this fork: star ratings, smart playlists, a podcasts folder, visualizers, stopwatch and timer, Hold lock, Tailscale access, updates over SSH, a player without root, container builds." width="100%">
 </p>
 
-> **Current version: Y2Linux 1.0 Beta 9.3.73** (27 December 2026), a public beta. New: SD cards named on a Mac, damaged cards and slow cards show their music again, long audiobooks scroll smoothly, and Up Next keeps your place while you queue songs. Beta 9.3.72 before it fixed players that had stopped sleeping.
+> **Current version: Y2Linux 1.0 Beta 9.3.81** (29 December 2026), a public beta. It fixes choosing another start screen again. New since Beta 9.3.80: **apps**. Hold Back for all of them, **Get Apps** is a store on the player (new and still empty), each app is locked in, and [you can make one yourself](https://schulzcode.github.io/Y2Reborn/apps/submit.html).
 > **[Download it from the releases page](https://github.com/SchulzCode/Y2Linux/releases/latest)** and follow the
 > [install guide](docs/INSTALL.md). It runs every day on the developer's Y2 and on many others, but it is still a
 > beta: read [Known issues](#known-issues) first.
@@ -59,6 +59,14 @@ to upstream's. What it changes is in the [changelog](CHANGELOG.md), and this is 
 - **Twenty-two skins**, from Classic, Mono and Video to Walkman, Winamp, Bunny Bow and Luna XP, and more you can copy onto the player.
 - Choose what Home shows and in which order, Cover Flow on or off, lists that wrap around, what the wheel does on
   Now Playing, a wheel click, haptic ticks and what the buttons do while the screen is off.
+
+**Apps**
+- Reborn is one program on Y2Linux, and you can add others. Hold **Back** on Home or in an app for all of them in two rows.
+- **Get Apps** on the player is the [app store](https://schulzcode.github.io/Y2Reborn/apps/). It has just opened and is
+  still empty. An app gets only what it asked for (sound, internet, reading files, vibration), and you see that before
+  you install it ([guide](docs/APPS.md)).
+- **Make your own** in C or C++ and try it in a window on your computer: [the guide](docs/developer/APP-GUIDE.md), and
+  [how to submit it](https://schulzcode.github.io/Y2Reborn/apps/submit.html).
 
 **Everyday**
 - Copy music over USB (MTP) from Windows, macOS or Linux at about 30 MB/s; the player charges at the same time.
@@ -113,7 +121,7 @@ v3.2.0** from Innioasis (it is also your way back to stock).
 Every step in detail: **[Install guide](docs/INSTALL.md)**. After that, updates come over
 Wi-Fi ([how updates work](docs/RECOVERY-AND-UPDATES.md)). More guides: [Storage](docs/STORAGE.md) ·
 [Audiobooks](docs/AUDIOBOOKS.md) · [Headphone output](docs/HEADPHONE-OUTPUT.md) · [Last.fm](docs/LASTFM.md) ·
-[Error reports](docs/ERROR-REPORTS.md) · [Making skins](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/skins.md)
+[Error reports](docs/ERROR-REPORTS.md) · [Apps](docs/APPS.md) · [Making skins](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/skins.md)
 
 ## Known issues
 
@@ -146,17 +154,20 @@ calibration and factory partitions untouched. A Y2 with a different board, stora
 
 ## For developers
 
-| | 1.0 Beta 9.3.73 (Baseline 326) |
+| | 1.0 Beta 9.3.81 (Baseline 344) |
 | --- | --- |
-| Git tag (both repositories) | `baseline-326` (previous: `baseline-325`); the GitHub release carries the first-install images, the signed over-the-air update and the GPL sources |
-| Release / kernel | `1.0.0-beta.9.3.73` / `6.18.56-y2linux-1.0.0-beta.9.3.73` (Linux 6.18 long-term line) |
-| Root filesystem | `2026.08-platform-v1.349` (Buildroot 2026.08) |
+| Git tag (both repositories) | `baseline-344` (previous: `baseline-343`); the GitHub release carries the first-install images, the signed over-the-air update and the GPL sources |
+| Release / kernel | `1.0.0-beta.9.3.81` / `6.18.56-y2linux-1.0.0-beta.9.3.81` (Linux 6.18 long-term line) |
+| Root filesystem | `2026.08-platform-v1.367` (Buildroot 2026.08) |
 | Platform | `y2-platform` (Rust 1.99): the battery, sleep, Wi-Fi, Bluetooth, storage, update, USB and report services; no Python on the player |
-| Player | Y2Reborn 1.0.0-beta.9.3.73 (Rust 1.99, OpenGL ES on the Mali-400 GPU through DRM + Lima, FFmpeg, SQLite) |
+| Player | Y2Reborn 1.0.0-beta.9.3.81 (Rust 1.99, OpenGL ES on the Mali-400 GPU through DRM + Lima, FFmpeg, SQLite) |
 | Bluetooth codecs | SBC, AAC (fdk-aac-free) and LDAC |
 | Main components | GCC 15.3 / glibc 2.44, Mesa 26.2.4, FFmpeg 9.0.2, BlueZ 5.87, OpenSSL 4.0.3 |
-| Images built from | Y2Linux `91854a32`, Y2Reborn `59302735` ([Beta 9.3.73 report](docs/validation/Y2-LINUX-1.0-BETA-9.3.73.md); every earlier release report is listed in the [documentation catalog](docs/DOCUMENTATION_CATALOG.md)) |
+| Images built from | Y2Linux `5398c12a`, Y2Reborn `f75a24ee` ([Beta 9.3.81 report](docs/validation/Y2-LINUX-1.0-BETA-9.3.81.md); every earlier release report is listed in the [documentation catalog](docs/DOCUMENTATION_CATALOG.md)) |
 
+- **[Make an app for Y2Linux](docs/developer/APP-GUIDE.md)** and
+  [submit it to the app store](https://schulzcode.github.io/Y2Reborn/apps/submit.html). It needs no change here and no
+  pull request.
 - **[Build from source](docs/BUILDING.md)**: host setup, the build, the first-install package and releases.
 - **[How to contribute](CONTRIBUTING.md)**: until 1.0 fixes and improvements to what is there (the
   [feature baseline](docs/FEATURE-BASELINE.md)), each agreed in an issue before the pull request.
@@ -170,6 +181,7 @@ calibration and factory partitions untouched. A Y2 with a different board, stora
 | `buildroot/` | Buildroot external tree: defconfig, board overlays, local packages (Reborn, connectivity, MTP, updater) |
 | `initramfs/` | Boot-time rescue and handover to the internal root filesystem |
 | `platform/` | `y2-platform`, the on-device platform service and CLI (Rust; [CONTRACT.md](platform/CONTRACT.md)) |
+| `sdk/` | The SDK for apps: `y2app`, the C library with its simulator, four example apps and a complete start screen (`launcher`) |
 | `tools/build/` | Locked, network-isolated kernel build environment (bubblewrap) |
 | `tools/production/` | Production build, packaging, validation and releases |
 | `tools/host/` | Tools for the owner's or a tester's computer (transfer, diagnostics, qualification, audio fixtures) |

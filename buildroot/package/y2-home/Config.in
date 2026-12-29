@@ -1,0 +1,8 @@
+config BR2_PACKAGE_Y2_HOME
+	bool "Y2Linux launcher (a small home without Reborn)"
+	depends on BR2_PACKAGE_Y2_SESSION
+	default y if !BR2_PACKAGE_REBORN
+	select BR2_PACKAGE_LIBDRM
+	help
+	  Lists the installed programs and opens them: the home of an image
+	  without Reborn, and the example of a home (sdk/launcher).
