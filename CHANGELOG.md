@@ -24,6 +24,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - Each image can have an update number of its own (`build.py --image-number`), so the player takes it as newer than the image before. (#134)
 - `tools/update/over_ssh.py` asks a player over SSH which image runs, and whether it would take a finished image as an update. (#135)
 - One command on the computer with the signing key installs a finished image on a player over SSH and says which image runs afterwards. If the new image does not confirm itself, the old one comes back. (#136)
+- A new version whose start stands still, or that never confirms itself, goes back to the previous one by itself. Before, somebody had to press Power. (#138)
 - A test of the RTC alarm no longer hangs now and then, which would have stopped an image build. (#140)
 - The image build runs its test programs beside each other, so that the tests take less of its time. The same tests run, and one that fails still stops the build. (#141)
 - The image build has a step of its own for Tailscale and one for the fonts. A change of the updater or of the small tools builds neither again. (#142)

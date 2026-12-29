@@ -18,6 +18,8 @@ use y2p_core::{
 // F39: the radio stop, one step per sub-command of the S41 script.
 const RADIO_STOP: [&str; 3] = ["wifi", "bluetooth", "daemon"];
 pub(super) const WATCHDOG_POWERS_OFF: &str = "/sys/class/power_supply/BAT0/watchdog_powers_off";
+/// The pipe of the guard that holds the watchdog of a new system on trial (init, `trial_watchdog`).
+const TRIAL_PAUSE: &str = "/run/y2/trial-pause";
 pub(super) const LONG_PRESS_RESET: &str = "/sys/firmware/y2_pmic/long_press_reset";
 // F39 (471831b6, c14a3860): 2 of 55 update restarts lost these journal writes
 // and one never restarted. A stage write is a process start and an fsync, which a
@@ -276,15 +278,31 @@ impl Coordinator {
             // Old kernel or no RGU mapping: the reset restarts instead.
             failure = Some("powers_off_unavailable");
         }
-        match OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(self.root.path("/dev/watchdog"))
-        {
-            Ok(file) => self.watchdog = Some(file),
-            Err(_) => return step(false, Some("watchdog_unavailable")),
+        let clock = self.root.clock();
+        let asked = self.ask_trial_guard();
+        let until = clock.monotonic() + if asked { 2.0 } else { 0.0 };
+        loop {
+            match OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(self.root.path("/dev/watchdog"))
+            {
+                Ok(file) => break self.watchdog = Some(file),
+                Err(_) if clock.monotonic() < until => clock.sleep(Duration::from_millis(50)),
+                Err(_) => return step(false, Some("watchdog_unavailable")),
+            }
         }
         step(failure.is_none(), failure)
+    }
+
+    /// Ask the guard of a new system's start for the watchdog; false when none listens.
+    fn ask_trial_guard(&self) -> bool {
+        OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+            .open(self.root.path(TRIAL_PAUSE))
+            .and_then(|mut pipe| pipe.write_all(b"\n"))
+            .is_ok()
     }
 
     /// F57 (496f54ad): Power still held through the 8-14 s power-off let the PMIC long-press reset

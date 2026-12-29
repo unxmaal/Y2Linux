@@ -112,6 +112,17 @@ changed"; after it, the recovery restores both images from the backup; if the ne
 confirms itself, the next start restores the previous one. A low battery during an install makes
 the player turn off and wait for the charger, with the request still set.
 
+**A new version that does not start goes back by itself.** From the moment the first stage has counted
+the start of a new version until the version is acknowledged, a guard feeds the hardware watchdog only
+while the start gets on. Five minutes without a new stage and the player restarts; that counts as a
+failed start, as a kernel panic does. The third start goes to the recovery at once, which restores the
+previous version (with the owner's `restart.json` the player turns off instead). So nobody has to press
+Power, also when the start hangs, ends in the rescue screen, or never confirms itself. With a low
+battery and no charger the recovery waits ten minutes for one and turns off; Power goes on from there.
+A restart or power-off by the owner takes the watchdog over from the guard. Afterwards the kernel feeds the watchdog again, as always. Not covered: a kernel or first stage that fails before it
+has read the update's record. Such a start is not counted, and the loader opens the recovery only when
+asked to.
+
 **A frozen install restarts by itself (since Beta 8.23).** Some players stood at *Checking the update
 (Step 1 of 4)* for hours ([#56](https://github.com/SchulzCode/Y2Linux/issues/56)); the cause is not
 known yet. The recovery now feeds the player's hardware watchdog only while the installer makes
