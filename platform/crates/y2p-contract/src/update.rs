@@ -214,6 +214,28 @@ pub struct Download {
     /// The SHA-256 of that release's manifest.json, as the index pins it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manifest_sha256: Option<String>,
+    /// What this image has and the release on offer has not: downloading it needs the owner's word.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient::or_default"
+    )]
+    pub loses: Vec<PrivatePart>,
+}
+
+/// What only a private image holds.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PrivatePart {
+    /// The app launcher: installed apps stay on the player but cannot be opened.
+    Apps,
+    /// The aptX and aptX HD codecs.
+    Aptx,
+    Lastfm,
+    /// Sending error reports by itself.
+    Reports,
+    /// One this reader does not know.
+    #[serde(other)]
+    Other,
 }
 
 impl Download {

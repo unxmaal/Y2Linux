@@ -1821,3 +1821,63 @@ fn the_daily_check_is_off_until_the_owner_says_yes() {
     assert_eq!(set("daily-on").code, 0);
     assert!(asks(false));
 }
+
+/// A private image takes a release that is not private only once the owner accepted what is lost, and
+/// it says what that is.
+#[test]
+fn a_public_release_costs_a_private_image_its_parts_only_with_the_owners_word() {
+    let _serial = serial();
+    let io = Fake::default();
+    let every = [
+        "/usr/sbin/mogrix-appd",
+        "/usr/lib/libfreeaptx.so.0",
+        "/usr/share/reborn/lastfm-api.json",
+        "/usr/share/y2linux/report-upload.json",
+    ];
+    let all = json!(["apps", "aptx", "lastfm", "reports"]);
+    for (parts, edition, loses) in [
+        (&every[..], Some("public"), Some(all.clone())),
+        (&every[..], None, Some(all)),
+        (&every[1..2], Some("other"), Some(json!(["aptx"]))),
+        (&every[..], Some("private"), None),
+        (&[], Some("public"), None),
+    ] {
+        for accept_loss in [false, true] {
+            let fixture = policy();
+            volume(&fixture);
+            for part in parts {
+                fixture.put(part, "x");
+            }
+            let mut package = package(&fixture, "test-v1", 4096);
+            if let Some(edition) = edition {
+                let named = format!("{{\"edition\": \"{edition}\", ");
+                package.manifest = package.manifest.replacen('{', &named, 1);
+            }
+            let approval = Approval {
+                sequence: None,
+                accept_loss,
+            };
+            let directory = package.path();
+            let answers = vec![blkid(), package.check(), queued()];
+            let (result, calls) = answering(&fixture, answers, |root| {
+                stage_with(root, &io, Some(&directory), None, false, approval)
+            });
+            let refused = loses.is_some() && !accept_loss;
+            let why = result.err().map(|e| e.text());
+            assert_eq!(
+                why.as_deref(),
+                refused.then_some(LOSES_PARTS),
+                "{edition:?}"
+            );
+            assert_eq!(asked(&calls, "queue"), !refused);
+            let record = fixture.json("/data/updates/download.json");
+            if refused {
+                assert_eq!(
+                    (&record["state"], Some(&record["loses"])),
+                    (&json!("Checked"), loses.as_ref())
+                );
+                assert!(!fixture.exists(&incoming()) && !fixture.exists("/data/updates/pending"));
+            }
+        }
+    }
+}

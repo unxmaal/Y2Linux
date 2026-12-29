@@ -68,6 +68,9 @@ const RELEASE_CHANGED: &str = "update_release_changed";
 const RELEASE_WITHDRAWN: &str = "update_release_withdrawn";
 /// The manifest a release's tag serves is not the one the signed index pins for it.
 const INDEX_MISMATCH: &str = "update_release_index_mismatch";
+/// `update stage` of a public release while this image has private parts, without `--accept-loss`:
+/// nothing is downloaded, and download.json names them (`loses`).
+const LOSES_PARTS: &str = "update_loses_private_parts";
 /// A source served an index or a manifest that names another key than the source's own.
 const OTHER_KEY: &str = "update_source_other_key";
 const RESERVE: i128 = 96 * 1024 * 1024;
@@ -171,14 +174,40 @@ fn shortened(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-/// The routed form: `update <action> [--url URL] [--package DIR] [--sequence N] [--source ID]`; `sequence` is the
-/// release a stage was approved for (Update Now passes the one the page showed).
-pub fn run(
+/// What the owner said yes to before a download.
+#[derive(Clone, Copy, Default)]
+pub struct Approval {
+    /// The release the page showed.
+    pub sequence: Option<i64>,
+    /// That the release has less than this image.
+    pub accept_loss: bool,
+}
+
+#[cfg(test)]
+fn run(
     root: &Root,
     action: &str,
     url: Option<&str>,
     package: Option<&str>,
     sequence: Option<i64>,
+    source: Option<&str>,
+) -> Outcome {
+    let approval = Approval {
+        sequence,
+        ..Approval::default()
+    };
+    run_with(root, action, url, package, approval, source)
+}
+
+/// The routed form: `update <action> [--url URL] [--package DIR] [--sequence N] [--source ID]
+/// [--accept-loss]`; `sequence` is the
+/// release a stage was approved for (Update Now passes the one the page showed).
+pub fn run_with(
+    root: &Root,
+    action: &str,
+    url: Option<&str>,
+    package: Option<&str>,
+    approval: Approval,
     source: Option<&str>,
 ) -> Outcome {
     let result = (|| -> Result<Value> {
@@ -190,8 +219,8 @@ pub fn run(
                     None => None,
                 };
                 let check = action == "check";
-                let approved = sequence.filter(|_| !check);
-                stage(root, &Player, package, url.as_deref(), check, approved)
+                let approval = if check { Approval::default() } else { approval };
+                stage_with(root, &Player, package, url.as_deref(), check, approval)
             }
             "auto-check" => automatic_check(root, &Player),
             "probe-recovery" => probe(root),

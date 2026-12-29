@@ -84,15 +84,30 @@ fn list() -> Vec<(Request, Value, Option<&'static str>, u64)> {
             100,
         ),
         (
-            UpdateStage { sequence: None },
+            UpdateStage {
+                sequence: None,
+                accept_loss: false,
+            },
             json!({"op": "update_stage"}),
             Some("update stage"),
             14400,
         ),
         (
-            UpdateStage { sequence: Some(42) },
+            UpdateStage {
+                sequence: Some(42),
+                accept_loss: false,
+            },
             json!({"op": "update_stage", "sequence": 42}),
             Some("update stage --sequence 42"),
+            14400,
+        ),
+        (
+            UpdateStage {
+                sequence: Some(42),
+                accept_loss: true,
+            },
+            json!({"op": "update_stage", "sequence": 42, "accept_loss": true}),
+            Some("update stage --sequence 42 --accept-loss"),
             14400,
         ),
         (
@@ -361,6 +376,7 @@ fn every_request_reads_back_what_it_wrote() {
             Request::TimeSet { epoch: number },
             Request::UpdateStage {
                 sequence: Some(number),
+                accept_loss: false,
             },
         ] {
             let text = serde_json::to_string(&request).unwrap();
@@ -455,7 +471,7 @@ fn an_extra_field_is_refused() {
         let fields = json.as_object().unwrap();
         for key in fields
             .keys()
-            .filter(|key| !["sequence", "minutes"].contains(&key.as_str()))
+            .filter(|key| !["sequence", "minutes", "accept_loss"].contains(&key.as_str()))
         {
             let less: Map<String, Value> = fields
                 .iter()
@@ -493,7 +509,7 @@ fn no_text_reaches_a_command_line() {
         internal-media setup --confirm-shown media repair write --holder reborn --seconds \
         --release usb-sd-disk bench-storage --volume /data --size-mib --operations bench-library \
         --tracks time-set source --source fork upstream tailnet --minutes login logout \
-        daily-on daily-yes daily-off";
+        daily-on daily-yes daily-off --accept-loss";
     for (request, _, _, _) in list() {
         for word in request.command().unwrap_or_default() {
             let known = WORDS.split_whitespace().any(|w| w == word);
@@ -510,6 +526,7 @@ fn no_text_reaches_a_command_line() {
         assert_eq!(set.command().unwrap(), ["time-set", text]);
         let stage = Request::UpdateStage {
             sequence: Some(number),
+            accept_loss: false,
         };
         assert_eq!(
             stage.command().unwrap(),
@@ -530,6 +547,7 @@ fn no_text_reaches_a_command_line() {
         json!({"op": "update_source", "from": {"fork": null}}),
         json!({"op": "update_source"}),
         json!({"op": "update_daily"}),
+        json!({"op": "update_stage", "accept_loss": "yes"}),
         json!({"op": "update_daily", "set": true}),
         json!({"op": "report_save", "to": "/data"}),
         json!({"op": "report_save", "to": "sd --topic"}),

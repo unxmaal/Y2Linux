@@ -264,6 +264,8 @@ pub const COMMANDS: &[Command] = &[
         Arg::new("--sequence", Kind::One(Type::Int), false)
             .help("stage only: download only the release with this sequence (the approved one)"),
         option("--source").help("source only: an id of update status's sources"),
+        flag("--accept-loss")
+            .help("stage only: take a public release although this private image has more"),
     ]),
     command("time-bootstrap", &[]),
     command("time", &[]),

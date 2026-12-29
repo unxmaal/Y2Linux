@@ -4,10 +4,10 @@
 use super::{
     atomic_json, channel, copy_stream, core, download, fs, installed_release, journal_state, json,
     lock, pathlib, private_directory, py, set_signal, shortened, signal_disposition, storage,
-    wait_for_clock, wait_online, Disposition, File, Handler, Io, Limit, ManifestUrl, Map, Net,
-    OpenOptions, Ordering, Path, PathBuf, Progress, Raise, Result, Root, Source, Value, BACKUPS,
-    CANCELLED, CHECK_PROGRESS, FILES, INDEX_MISMATCH, IN_PROGRESS, KEPT_LOGS, MANIFEST_ATTEMPTS,
-    OTHER_KEY, RELEASE_CHANGED, RELEASE_WITHDRAWN, RESERVE,
+    wait_for_clock, wait_online, Approval, Disposition, File, Handler, Io, Limit, ManifestUrl, Map,
+    Net, OpenOptions, Ordering, Path, PathBuf, Progress, Raise, Result, Root, Source, Value,
+    BACKUPS, CANCELLED, CHECK_PROGRESS, FILES, INDEX_MISMATCH, IN_PROGRESS, KEPT_LOGS, LOSES_PARTS,
+    MANIFEST_ATTEMPTS, OTHER_KEY, RELEASE_CHANGED, RELEASE_WITHDRAWN, RESERVE,
 };
 use serde::Deserialize;
 use std::ops::ControlFlow;
@@ -15,10 +15,21 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
-use y2p_contract::update::{Download, DownloadPhase};
+use y2p_contract::update::{Download, DownloadPhase, PrivatePart};
 
 /// 8.7 KB/s: a release of 57 MiB takes two hours at most.
 const PAYLOAD_LIMIT: Limit = Limit::Progress(120.0, 1024 * 1024);
+/// What tells that an image has a private part: tools/image/helpers/check_root.py keeps them out of a
+/// public one.
+const PARTS: [(PrivatePart, &str); 4] = [
+    (PrivatePart::Apps, "/usr/sbin/mogrix-appd"),
+    (PrivatePart::Aptx, "/usr/lib/libfreeaptx.so*"),
+    (PrivatePart::Lastfm, "/usr/share/reborn/lastfm-api.json"),
+    (
+        PrivatePart::Reports,
+        "/usr/share/y2linux/report-upload.json",
+    ),
+];
 const PENDING: &str = "update_already_pending";
 
 fn payload_file(key: &str) -> Option<&'static str> {
@@ -248,6 +259,7 @@ pub(super) struct Staging<'a> {
     /// The sequence of the release the owner approved (Update Now): a download of another one stops
     /// before any payload.
     approved: Option<i64>,
+    accept_loss: bool,
     live: Option<Progress>,
     /// What download.json says once the manifest is checked; a cancel restores it (`null` before).
     summary: Option<Download>,
@@ -345,9 +357,23 @@ impl Manifest {
         self.answer.get("notes").cloned().unwrap_or(json!(""))
     }
 
+    /// The private parts of this image that the release has not: every one it has, unless the signed
+    /// manifest says private. Upstream's manifests and older ones say nothing, which counts as public.
+    fn loses(&self, root: &Root) -> Vec<PrivatePart> {
+        if self.answer.get("edition").and_then(Value::as_str) == Some("private") {
+            return Vec::new();
+        }
+        PARTS
+            .into_iter()
+            .filter(|(_, pattern)| !root.glob(pattern).is_empty())
+            .map(|(part, _)| part)
+            .collect()
+    }
+
     /// download.json after a check: the release on offer (Update Now).
-    fn offer(&self) -> Download {
+    fn offer(&self, root: &Root) -> Download {
         Download {
+            loses: self.loses(root),
             release_version: Some(self.release.clone()),
             sequence: Some(self.sequence.clone()),
             download_bytes: Some(self.total),
@@ -389,7 +415,8 @@ impl Staging<'_> {
             ControlFlow::Break(up_to_date) => return Ok(up_to_date),
             ControlFlow::Continue(manifest) => manifest,
         };
-        let mut offer = manifest.offer();
+        let mut offer = manifest.offer(self.root);
+        let loses = !offer.loses.is_empty();
         if let Some(target) = &target {
             let served = manifest
                 .answer
@@ -424,6 +451,10 @@ impl Staging<'_> {
             } else {
                 RELEASE_CHANGED
             }));
+        }
+        if loses && !self.accept_loss {
+            remove_package(&self.incoming)?;
+            return Err(Raise::value(LOSES_PARTS));
         }
         self.download(file, &source, manifest, volume, cleaned)
     }
@@ -846,15 +877,31 @@ pub(super) fn stage_lock(directory: &Path) -> Result<File> {
     Ok(file)
 }
 
-/// Check the signed manifest, and unless `check_only` download the payloads and queue
-/// the package with the core; with `approved`, only the release of that sequence.
+#[cfg(test)]
 pub(super) fn stage(
     root: &Root,
     io: &dyn Io,
     source: Option<&str>,
     url: Option<&str>,
     check_only: bool,
-    approved: Option<i64>,
+    sequence: Option<i64>,
+) -> Result<Value> {
+    let approval = Approval {
+        sequence,
+        ..Approval::default()
+    };
+    stage_with(root, io, source, url, check_only, approval)
+}
+
+/// Check the signed manifest, and unless `check_only` download the payloads and queue
+/// the package with the core; with an approved sequence, only that release.
+pub(super) fn stage_with(
+    root: &Root,
+    io: &dyn Io,
+    source: Option<&str>,
+    url: Option<&str>,
+    check_only: bool,
+    approval: Approval,
 ) -> Result<Value> {
     let source = source.filter(|s| !s.is_empty());
     let url = url.filter(|u| !u.is_empty());
@@ -883,7 +930,8 @@ pub(super) fn stage(
         directory,
         token,
         check_only,
-        approved,
+        approved: approval.sequence,
+        accept_loss: approval.accept_loss,
         live: None,
         summary: None,
         previous: None,
@@ -893,11 +941,12 @@ pub(super) fn stage(
     let outcome = match result {
         Ok(value) => Ok(value),
         // A cancel leaves the release offered as before; another release than the approved one is
-        // offered instead (the summary of the manifest just checked).
+        // offered instead (the summary of the manifest just checked), and so is one that has less.
         Err(error)
             if error.cancelled()
                 || error.text() == RELEASE_CHANGED
-                || error.text() == RELEASE_WITHDRAWN =>
+                || error.text() == RELEASE_WITHDRAWN
+                || error.text() == LOSES_PARTS =>
         {
             let _ = remove_package(&staging.incoming);
             atomic_json(&download, &staging.summary, true)?;

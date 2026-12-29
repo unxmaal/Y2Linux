@@ -280,6 +280,14 @@ echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'; exit 1
         write(self.at / 'data/updates/accepted.json', '{"sequence": 23101, "current_sequence": 23100}')
         self.refused('the player had 23101 already')
 
+    def test_a_public_image_goes_to_a_private_player_only_with_a_yes(self):
+        versions = self.at / 'etc/y2linux/versions.json'
+        versions.write_text(json.dumps({**json.loads(versions.read_text()), 'edition': 'private'}))
+        self.refused('apps')
+        self.assertFalse((self.at / 'queued').exists())
+        self.assertEqual(self.install('--accept-loss', '--yes')[0], 0)
+        self.assertIn(' --accept-loss >', (self.at / 'asked').read_text())
+
     def test_a_player_that_does_not_say_how_updates_stand_is_left_alone(self):
         write(self.at / 'state', '')
         self.refused('does not say how updates stand')

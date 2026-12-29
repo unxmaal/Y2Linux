@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
     atomic_json, channel, download_record, journal_state, json, private_directory, shortened,
-    stage, status, Io, ManifestUrl, Raise, Result, Root, Value, CHECK_INTERVAL, DAILY_CHECK,
-    IN_PROGRESS, LAST_CHECK,
+    stage_with, status, Approval, Io, ManifestUrl, Raise, Result, Root, Value, CHECK_INTERVAL,
+    DAILY_CHECK, IN_PROGRESS, LAST_CHECK,
 };
 use crate::commands::connectivity::published;
 use y2p_contract::update::{DailyCheck, LastCheck};
@@ -88,7 +88,9 @@ pub(super) fn automatic_check(root: &Root, io: &dyn Io) -> Result<Value> {
     };
     // Never an interrupted download's leftover: a failed check would write it back.
     let previous = download_record(root);
-    match channel_url(root).and_then(|url| stage(root, io, None, url.as_deref(), true, None)) {
+    match channel_url(root)
+        .and_then(|url| stage_with(root, io, None, url.as_deref(), true, Approval::default()))
+    {
         Ok(manifest) => {
             record.time = Some(now);
             record.result = Some("checked".into());

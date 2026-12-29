@@ -185,6 +185,9 @@ pub enum Request {
     UpdateStage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sequence: Option<i64>,
+        /// The owner was shown what the release has not (`Download::loses`) and wants it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        accept_loss: bool,
     },
     #[serde(deserialize_with = "no_fields")]
     UpdateApply,
@@ -304,10 +307,22 @@ impl Request {
             Request::ReportSend => &["report", "send"],
             Request::ReportSave { to } => &["report", "save", "--to", to.as_str()],
             Request::UpdateCheck => &["update", "check"],
-            Request::UpdateStage { sequence: None } => &["update", "stage"],
-            Request::UpdateStage { sequence: Some(n) } => {
+            Request::UpdateStage {
+                sequence: None,
+                accept_loss,
+            } => match accept_loss {
+                true => &["update", "stage", "--accept-loss"],
+                false => &["update", "stage"],
+            },
+            Request::UpdateStage {
+                sequence: Some(n),
+                accept_loss,
+            } => {
                 number = n.to_string();
-                &["update", "stage", "--sequence", &number]
+                match accept_loss {
+                    true => &["update", "stage", "--sequence", &number, "--accept-loss"],
+                    false => &["update", "stage", "--sequence", &number],
+                }
             }
             Request::UpdateApply => &["update", "apply"],
             Request::UpdateCancel => &["update", "cancel"],

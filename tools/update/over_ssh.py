@@ -199,6 +199,10 @@ def prepared(a, player):
     waiting = facts['status'].get('state') == 'Queued' and facts['status'].get('sequence') == sequence
     if not waiting:
         check_player(facts, sequence)
+        less = facts['versions'].get('edition') == 'private' and versions.get('edition') != 'private'
+        if less and not a.accept_loss:
+            raise Refused('the player has a private image, this one is public: installed apps can no longer be '
+                          'opened, and aptX, Last.fm and the upload of reports are gone; --accept-loss sends it')
     folder, manifest = signed(a.folder, versions, a.key, a.key_id, work, a.notes)
     name = digest(folder / 'manifest.json')
     if waiting and facts['status'].get('manifest_sha256') != name:
@@ -246,10 +250,10 @@ def upload(player, folder, name):
     return target
 
 
-def stage(player, target, pause=3, limit=900):
+def stage(player, target, pause=3, limit=900, accept_loss=False):
     """Checked and queued by the player itself, in its own session: a lost connection does not end it."""
-    answer = f'{player.at}/run/y2/over-ssh'
-    player.run(f'rm -f {answer}.*; setsid sh -c "y2-platform update stage --package {target} >{answer}.out 2>&1; '
+    answer, more = f'{player.at}/run/y2/over-ssh', ' --accept-loss' * accept_loss
+    player.run(f'rm -f {answer}.*; setsid sh -c "y2-platform update stage --package {target}{more} >{answer}.out 2>&1; '
                f'echo \\$? >{answer}.rc" </dev/null >/dev/null 2>&1 &')
     until = time.monotonic() + limit
     while time.monotonic() < until:
@@ -314,7 +318,7 @@ def install(a, player):
         else:
             target = upload(player, folder, name[:16])
             print('the player checks the package')
-            stage(player, target)
+            stage(player, target, accept_loss=a.accept_loss)
     except Refused:
         player.run(f'rm -rf {player.at}{UPLOADS}')
         raise
@@ -345,6 +349,8 @@ def main(argv=None):
     p.add_argument('--port', type=int)
     p.add_argument('--work', type=Path, help='folder for the signed package (default: FOLDER-update)')
     p.add_argument('--notes', default='', help='what is new, for the Software Update page')
+    p.add_argument('--accept-loss', action='store_true',
+                   help='send a public image to a player that has a private one: apps, aptX and keys are lost')
     p.add_argument('--yes', action='store_true', help='restart the player without asking')
     a = p.parse_args(argv)
     if a.action != 'status' and not (a.folder and a.key and a.key_id):
