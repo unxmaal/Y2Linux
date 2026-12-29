@@ -40,7 +40,7 @@ from tools.production import source_notice  # noqa: E402
 HERE = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
 JOBS = 12  # as helpers/jobs.sh, helpers/check_jobs.sh and the kernel's step
-FEWEST = 5  # steps side by side: two checks, three branches
+FEWEST = 6  # steps side by side: two checks, four branches
 # What is built, in this order, unless --target names one stage. output needs every check's stamp.
 TARGETS = ('quality-test', 'kernel-out', 'early', 'output')
 # The step BuildKit repeats after a failure: " > [rootfs 12/12] RUN ...:".
@@ -147,7 +147,7 @@ def job_number(value):
     """The number of --jobs."""
     if value.isascii() and value.isdigit() and FEWEST <= int(value) <= JOBS:
         return int(value)
-    raise argparse.ArgumentTypeError(f'{value} is not a number from {FEWEST} to {JOBS}: five steps run '
+    raise argparse.ArgumentTypeError(f'{value} is not a number from {FEWEST} to {JOBS}: six steps run '
                                      'side by side, each with one job at least')
 
 

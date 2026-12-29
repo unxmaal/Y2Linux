@@ -79,7 +79,7 @@ class Stamps(unittest.TestCase):
         self.assertFalse(needs('early') & {'codecs', 'rust'})
         # With the few jobs of Reborn's check it took a quarter of an hour, and that check waited.
         self.assertIn('ffmpeg-host', needs('early'))
-        # The one other short step beside the three branches waits for one of them.
+        # The one other short step beside the branches waits for one of them.
         self.assertIn('small', needs('programs'))
 
     def test_the_package_takes_no_stamp(self):
