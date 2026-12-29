@@ -528,7 +528,7 @@ COPY --chown=1000:1000 --parents --from=proj platform tests/platform_golden.py \
     docs/knowledge/evidence/m5-firmware-inventory.json $PROJECT/
 COPY --chown=1000:1000 --parents --from=reborn docs/ui/previews/v3/boot-layout.json \
     crates/reborn-platform/src/power.rs $REBORN/
-COPY helpers/cargo_test.sh helpers/check_jobs.sh /usr/local/lib/
+COPY helpers/cargo_test.sh helpers/later.sh helpers/check_jobs.sh /usr/local/lib/
 ARG JOBS= ALONE=
 ARG TEST_RUN=
 RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rust \
@@ -537,7 +537,9 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rus
 set -eu
 umask 022
 jobs=$(sh /usr/local/lib/check_jobs.sh platform-test)
-export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home RUST_TEST_THREADS=$jobs
+export PATH=/opt/rust/bin:$PATH CARGO_HOME=$PROJECT/platform/target/home
+# Tests wait more than they compute: sixteen at a time keep about one processor busy.
+export BESIDE=4 RUST_TEST_THREADS=4
 export Y2_ALL_TESTS=1
 user() { HOME=/home/builder setpriv --reuid=1000 --regid=1000 --clear-groups "$@"; }
 cd $PROJECT/platform
@@ -611,7 +613,7 @@ COPY --chown=1000:1000 --from=reborn . $REBORN/
 # The image's fallback fonts, checked against their packages' hashes.
 COPY --parents --from=dl y2-font-noto-* /fonts/
 COPY --parents --from=proj tools/development/test-fonts.py buildroot/package/y2-font-* $PROJECT/
-COPY helpers/cargo_test.sh helpers/check_jobs.sh /usr/local/lib/
+COPY helpers/cargo_test.sh helpers/later.sh helpers/check_jobs.sh /usr/local/lib/
 USER builder
 ARG JOBS= ALONE=
 ARG TEST_RUN=
@@ -620,7 +622,7 @@ RUN --network=none --mount=type=bind,from=rust,source=/toolchain,target=/opt/rus
 set -eu
 umask 022
 jobs=$(sh /usr/local/lib/check_jobs.sh reborn-test)
-export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp RUST_TEST_THREADS=$jobs
+export PATH=/opt/rust/bin:$PATH CARGO_HOME=$REBORN/target/home HOME=/tmp
 export PKG_CONFIG_PATH=/ffmpeg/lib/pkgconfig LD_LIBRARY_PATH=/ffmpeg/lib
 # On the layer's disk, as on a host: one test reads a folder in the order ext4 gives.
 export CARGO_INCREMENTAL=0 TMPDIR=/var/tmp/reborn
@@ -634,9 +636,13 @@ export REBORN_ALL_TESTS=1
 cd $REBORN
 cargo fmt --all --check
 nice -n 10 cargo clippy --offline --locked --workspace --all-targets -j$jobs -- -D warnings
+tests() { sh /usr/local/lib/cargo_test.sh 1800 --offline --locked --workspace --no-fail-fast -j$jobs -- "$@"; }
+# The sound's tests measure milliseconds: they run with nothing beside them.
+RUST_TEST_THREADS=2 tests playback::
+# All others. Tests wait more than they compute: sixteen at a time keep two processors busy.
 # cargo starts programs in this step with signal 32 ignored, which glibc lets nobody undo. The one
 # test that looks at that is run by the shell instead.
-sh /usr/local/lib/cargo_test.sh 1800 --offline --locked --workspace --no-fail-fast -j$jobs -- \
+BESIDE=4 RUST_TEST_THREADS=4 tests --skip playback:: \
     --skip a_case_only_rename_is_not_a_taken_name --skip a_card_that_fills_up_is_told_at_once \
     --skip a_full_card_takes_the_copies_before_a_save_fails \
     --skip install_as_root_gives_state_to_user_990 \
