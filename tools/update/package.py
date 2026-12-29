@@ -222,6 +222,9 @@ def build(image, versions, output, private, key_id, sequence, minimum_sequence=0
                     key_id=key_id, signature_format='Ed25519-detached-manifest.sig',
                     allow_downgrade=allow_downgrade, rollback_allowed=rollback_allowed,
                     payloads=payloads)
+    # A package without it counts as public: a private player asks before it takes one.
+    if versions.get('edition'):
+        manifest['edition'] = versions['edition']
     raw = canonical(manifest)
     (output / 'manifest.json').write_bytes(raw)
     (output / 'manifest.sig').write_bytes(sign(raw, private))

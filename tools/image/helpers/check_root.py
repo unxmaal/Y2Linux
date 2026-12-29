@@ -3,8 +3,9 @@
 
 No MediaTek radio file (the names validate.py takes from tools/connectivity/provision.py, and the
 ones contexts.py refuses), only the link to the owner's copy on Y2DATA. The public variant holds
-nothing of libfreeaptx and no Last.fm or report-upload key; the private one must hold libfreeaptx.
-No root may offer updates before it trusts a release key of the fork.
+nothing of libfreeaptx, no Last.fm or report-upload key, no app launcher and no app; the private one
+must hold libfreeaptx. The root says itself which of the two it is.
+No root may offer updates before it trusts a release key of the fork, and each source needs its key.
 A root that passes is printed as a list: what was looked for, then every entry. A refusal names
 paths, never a value.
 """
@@ -28,6 +29,11 @@ CAPABILITIES, CHANNEL, TRUST = (f'etc/y2linux/{name}.json' for name in
                                 ('capabilities', 'update-channel', 'update-trust'))
 # The fork's keys; upstream's are called platform-v1-...
 FORK_KEY = 'unxmaal-'
+
+VERSIONS = 'etc/y2linux/versions.json'
+# What only the launcher, a player built with it and its apps hold. The platform names the service
+# mogrix-appd in its reset plan and supervisor: that is no launcher.
+LAUNCHER = re.compile(rb'MOGRIX_[A-Z]|mogrix-app(?!d)|/(?:run|usr/share)/mogrix|^mogrix:', re.MULTILINE)
 
 KEY_FILES = tuple(target for _, target, _, _ in key_files.FILES)
 
@@ -55,6 +61,21 @@ def keys(stream, members):
     return found
 
 
+def edition(stream, members):
+    """What the root says it is: 'public', 'private' or None."""
+    try:
+        return json.loads(stream.extractfile(members[VERSIONS]).read())['edition']
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+
+
+def launcher(stream, members):
+    """The app launcher and apps, by their path and by what is in them."""
+    return [f'app launcher or app in the public variant: {name}' for name, member in sorted(members.items())
+            if 'mogrix' in name.lower()
+            or member.isreg() and LAUNCHER.search(stream.extractfile(member).read())]
+
+
 def updates(stream, members):
     """An offer of updates in a root that does not trust the fork's own releases."""
     read, found = {}, []
@@ -68,10 +89,14 @@ def updates(stream, members):
             else:
                 ours = any(key['id'].startswith(FORK_KEY) and key['purpose'] == 'release'
                            and key['status'] == 'active' for key in read[name]['keys'])
+                active = {key['id'] for key in read[name]['keys'] if key['status'] == 'active'}
         except (KeyError, TypeError, AttributeError, ValueError):
             found.append(f'{name} cannot be read, so it is not known whether the image offers updates')
-    if found or ours:
+    if found:
         return found
+    if ours:
+        return [f'{CHANNEL}: the source {source.get("id")} names no active key of {TRUST}'
+                for source in places[-1] or [] if source.get('key_id') not in active]
     if enabled is not False:
         found.append(f'{CAPABILITIES}: ota is enabled')
     if any(places):
@@ -92,7 +117,9 @@ def failures(rootfs, variant, names):
         raise ValueError(f'unknown variant {variant!r}')
     with tarfile.open(rootfs) as stream:
         members = {m.name.removeprefix('./'): m for m in stream}
-        found = keys(stream, members) if variant == 'public' else []
+        found = keys(stream, members) + launcher(stream, members) if variant == 'public' else []
+        if edition(stream, members) != variant:
+            found.append(f'{VERSIONS} does not say that this is the {variant} edition')
         found += updates(stream, members)
     for name in sorted(members):
         base = name.rsplit('/', 1)[-1]
@@ -115,7 +142,7 @@ def contents(rootfs, variant, names):
     lines = [f'root ({variant})', f'no MediaTek radio file ({len(names)} names and {", ".join(PATTERNS)})']
     if variant == 'public':
         lines += [f'no Last.fm or report-upload key ({", ".join(KEY_FILES)}, or their form in any file)',
-                  'no libfreeaptx']
+                  'no libfreeaptx', 'no app launcher and no app']
     lines.append('')
     with tarfile.open(rootfs) as stream:
         for member in sorted(stream, key=lambda m: m.name.removeprefix('./')):

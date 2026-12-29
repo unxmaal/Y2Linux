@@ -21,7 +21,7 @@ from tools.update import package
 LINUX, REBORN = 'a' * 40, 'b' * 40
 VERSIONS = {'release_version': '1.0.0-beta.5', 'rootfs_version': '2026.08-platform-v1.7', 'build_id': 'B',
             'update_sequence': 700, 'kernel_version': '6.18.56-y2linux-1.0.0-beta.5', 'reborn_version': '1.0.0',
-            'build_git_commit': LINUX, 'reborn_source_commit': REBORN}
+            'build_git_commit': LINUX, 'reborn_source_commit': REBORN, 'edition': 'public'}
 KEY_ID = 'made-up'
 # What an image that offers no updates says about them.
 NO_UPDATES = {
@@ -160,7 +160,8 @@ class ReleaseCase(unittest.TestCase):
         images = self.workspace / 'buildroot/images'
         images.mkdir(parents=True, exist_ok=True)
         with tarfile.open(images / 'rootfs.tar', 'w') as tar:
-            for name, text in {'etc/hostname': 'y2\n', **NO_UPDATES, **self.more_in_root}.items():
+            for name, text in {'etc/hostname': 'y2\n', **NO_UPDATES, 'etc/y2linux/versions.json': json.dumps(VERSIONS),
+                               **self.more_in_root}.items():
                 entry = tarfile.TarInfo('./' + name)
                 entry.size = len(text)
                 tar.addfile(entry, io.BytesIO(text.encode()))
