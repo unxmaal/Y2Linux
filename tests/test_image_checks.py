@@ -498,6 +498,11 @@ class Root(unittest.TestCase):
                           for key in ours], [('release', 'active', False, True)])
         self.assertEqual(len({key['public_key_hex'] for key in keys}), len(keys))
 
+    def test_every_key_a_player_accepts_is_for_releases_and_only_goes_forward(self):
+        keys = json.loads((IMAGE.parents[1] / 'tools/update/trust.json').read_text())['keys']
+        self.assertEqual([key['id'] for key in keys if key['purpose'] != 'release' or key['allow_downgrade']], [])
+        self.assertGreater(len(keys), 1)
+
     def test_the_contents_are_a_list(self):
         root = self.root({'etc/hostname': 'y2\n', 'bin/sh': 'x' * 70})
         said = check_root.contents(root, 'public', NAMES)
