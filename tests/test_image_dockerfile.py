@@ -1,6 +1,7 @@
 """What the image's Dockerfile must keep to, read as text, and its two rsync workarounds."""
 import ast
 import fnmatch
+import importlib.util
 from pathlib import Path
 import re
 import shutil
@@ -95,10 +96,10 @@ class Pins(unittest.TestCase):
 
     def test_an_unanswered_git_query_fails_the_step(self):
         steps = [run for run in runs() if 'git-unknown' in run]
-        # The third-party step only prints: FFmpeg and Mesa ask there. Later steps inherit its list,
-        # so they empty it first and fail on what they ask themselves.
-        self.assertEqual(len(steps), 2)
-        for text in (steps[1], (IMAGE / 'helpers/branch.sh').read_text()):
+        # The third-party layers only print (layer.sh): FFmpeg and Mesa ask there. Later steps inherit
+        # their list, so they empty it first and fail on what they ask themselves.
+        self.assertEqual(len(steps), 1)
+        for text in (steps[0], (IMAGE / 'helpers/branch.sh').read_text()):
             self.assertLess(text.index('\nrm -f /tmp/git-unknown\n'), text.index('\nbr() {'))
             with tempfile.TemporaryDirectory() as folder:
                 asked = Path(folder) / 'git-unknown'
@@ -196,8 +197,23 @@ class Remaining(unittest.TestCase):
         text = (IMAGE / 'Dockerfile').read_text()
         self.assertNotIn('from=stock', text)
 
+    LAYERS = ('layer-tools', 'layer-slow', 'layer-media', 'layer-system', 'layer-rest')
+
+    def test_each_third_party_layer_is_given_its_own_part_only(self):
+        spec = importlib.util.spec_from_file_location('layers', IMAGE / 'helpers/layers.py')
+        layers = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(layers)
+        self.assertEqual(len(self.LAYERS), len(layers.LAYERS) + 1)
+        for number, (below, name) in enumerate(zip(('layer-base', *self.LAYERS), self.LAYERS)):
+            text = text_of(name)
+            self.assertEqual(stages()[name][0], below)
+            self.assertEqual(set(re.findall(r'/tmp/plan/(\d+)/', text)), {str(number)})
+            self.assertEqual(set(re.findall(r'from=([\w-]+)', text)), {'third-plan', 'third-archives'})
+            self.assertIn(f'layer.sh {number}', text)
+        self.assertEqual(stages()['third-party'][0], self.LAYERS[-1])
+
     def test_the_variant_leaves_the_third_party_stage_alone(self):
-        for name in ('third-party', 'br-source', 'apt', 'base'):
+        for name in ('third-party', 'third-plan', 'br-source', 'apt', 'base', *self.LAYERS):
             self.assertNotIn('VARIANT', text_of(name))
         self.assertEqual(stages()['codecs'][0], 'third-party')
         for name in ('programs', 'branch', 'rootfs'):
@@ -324,6 +340,40 @@ class Variant(unittest.TestCase):
         for mode, level in (('full', 'BR2_JLEVEL=0'), ('third', 'BR2_JLEVEL=3')):
             found = [line for line in self.configs(mode, 'private') if 'JLEVEL' in line]
             self.assertEqual(found, [level], mode)
+
+
+class Comments(unittest.TestCase):
+    """A stage's key is its configuration: only what Kconfig reads may be in it."""
+
+    BASE = 'BR2_arm=y\n# A note.\n\n# BR2_PACKAGE_X is not set\nBR2_PACKAGE_ZLIB=y\n'
+    MENU = 'source "$BR2_EXTERNAL_Y2LINUX_PATH/package/libldac/Config.in"\n'
+    OURS = ('\n# Our own program, off until asked for.\nBR2_PACKAGE_Y2_MTP=y\n',
+            '\n# Its menu.\nsource "$BR2_EXTERNAL_Y2LINUX_PATH/package/y2-mtp/Config.in"\n')
+
+    def written(self, mode, config, menu):
+        with tempfile.TemporaryDirectory() as folder:
+            src, dst = Path(folder) / 'in', Path(folder) / 'out'
+            src.mkdir()
+            (src / 'Config.in').write_text(menu)
+            (src / 'y2_production_defconfig').write_text(config)
+            subprocess.run([sys.executable, str(IMAGE / 'helpers/cfg.py'), mode, str(src),
+                            str(dst), 'private'], check=True)
+            return ((dst / 'y2_production_defconfig').read_text(),
+                    (dst / 'Config.in').read_text() if (dst / 'Config.in').exists() else '')
+
+    def test_our_package_with_its_comment_changes_no_third_party_input(self):
+        for mode in ('third', 'codecs'):
+            with self.subTest(mode):
+                self.assertEqual(self.written(mode, self.BASE, self.MENU),
+                                 self.written(mode, self.BASE + self.OURS[0], self.MENU + self.OURS[1]))
+
+    def test_a_comment_reaches_no_stage_and_the_options_keep_their_order(self):
+        for mode in ('full', 'third', 'codecs', 'small', 'platform', 'reborn'):
+            with self.subTest(mode):
+                config, menu = self.written(mode, self.BASE, '# A menu.\n\n' + self.MENU)
+                self.assertEqual(config.splitlines()[:3],
+                                 ['BR2_arm=y', '# BR2_PACKAGE_X is not set', 'BR2_PACKAGE_ZLIB=y'])
+                self.assertIn(menu, ('', self.MENU))
 
 
 class Inputs(unittest.TestCase):

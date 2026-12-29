@@ -16,6 +16,8 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - The player's own pages may ask for the Tailscale service, and a sign-in that takes long holds up nothing else. (#128)
 - A full reset also removes apps that an app launcher keeps in a folder of its own. (#127)
 - The player trusts updates signed with this fork's own key, and with that key only newer ones. Updates are still switched off. (#122)
+- Building an image no longer compiles every third-party package again because of a comment in the configuration. (#129)
+- The other projects' packages of an image are built in five layers, so a new or changed one no longer builds all of them again. (#131)
 - When music transfer gives up after five failures while the SD card is being lent to a computer, the player gets the card back at once. Before, it could not use the card until the cable was pulled. A card the computer still has is never taken from it. (#130)
 - `tools/update/over_ssh.py` asks a player over SSH which image runs, and whether it would take a finished image as an update. (#135)
 - One command on the computer with the signing key installs a finished image on a player over SSH and says which image runs afterwards. If the new image does not confirm itself, the old one comes back. (#136)
