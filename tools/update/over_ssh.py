@@ -24,6 +24,12 @@ FACTS = {'trust': '/etc/y2linux/update-trust.json', 'compat': '/etc/y2linux/upda
          'versions': '/etc/y2linux/versions.json', 'accepted': '/data/updates/accepted.json',
          'power': '/run/y2/power.json'}
 
+# The owner's ssh settings may say how the player is reached, not lend it their agent or change how a command runs.
+ALONE = [f'-o{name}' for name in (
+    'ForwardAgent=no', 'ForwardX11=no', 'ClearAllForwardings=yes', 'GSSAPIDelegateCredentials=no',
+    'PermitLocalCommand=no', 'RemoteCommand=none', 'RequestTTY=no', 'SessionType=default', 'StdinNull=no',
+    'ForkAfterAuthentication=no', 'ControlMaster=no', 'ControlPath=none')]
+
 
 class Refused(Exception):
     """Nothing on the player was changed that a later run does not clean up."""
@@ -41,7 +47,7 @@ def digest(path):
 class Player:
     def __init__(self, host, options=(), at=''):
         self.line = ['ssh', '-oBatchMode=yes', '-oConnectTimeout=10', '-oServerAliveInterval=5',
-                     '-oServerAliveCountMax=3', '-oForwardX11=no', *options,
+                     '-oServerAliveCountMax=3', *ALONE, *options,
                      host if '@' in host else 'root@' + host]
         self.at = at  # a folder in front of every path, for tests
 
@@ -74,6 +80,11 @@ class Player:
                              'mounted': there and (self.at != '' or row[-1] == '/' + volume)}
         found['old'] = sum(int(line.split()[0]) for line in parts['old'].splitlines() if line.strip()) * 1024
         return found
+
+
+def options(identity, port, known_hosts):
+    return [*(('-i', str(identity), '-oIdentitiesOnly=yes') if identity else ()), *(('-p', str(port)) if port else ()),
+            *((f'-oUserKnownHostsFile={known_hosts}',) if known_hosts else ())]
 
 
 def read(text):
@@ -338,9 +349,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.action != 'status' and not (a.folder and a.key and a.key_id):
         p.error(f'{a.action} needs FOLDER, --key and --key-id')
-    options = [*(('-i', str(a.identity)) if a.identity else ()), *(('-p', str(a.port)) if a.port else ()),
-               *((f'-oUserKnownHostsFile={a.known_hosts}',) if a.known_hosts else ())]
-    player = Player(a.host, options)
+    player = Player(a.host, options(a.identity, a.port, a.known_hosts))
     try:
         if a.action == 'install':
             return 0 if install(a, player) else 1

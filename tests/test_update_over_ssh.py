@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -46,10 +47,57 @@ esac
 '''
 
 
+OWNER = '''Host y2
+    HostName 100.64.0.9
+    Port 2222
+    ProxyCommand nc %h %p
+    HostKeyAlias player
+Host *
+    User somebody
+    ForwardAgent yes
+    ForwardX11 yes
+    LocalForward 8080 localhost:80
+    RemoteForward 9090 localhost:90
+    DynamicForward 1080
+    Tunnel yes
+    GSSAPIDelegateCredentials yes
+    PermitLocalCommand yes
+    LocalCommand echo hello
+    RemoteCommand top
+    RequestTTY force
+    SessionType none
+    StdinNull yes
+    ForkAfterAuthentication yes
+    ControlMaster auto
+    ControlPath ~/.ssh/%C
+'''
+WANTED = {'forwardagent': 'no', 'forwardx11': 'no', 'clearallforwardings': 'yes', 'localforward': None,
+          'remoteforward': None, 'dynamicforward': None, 'tunnel': 'false', 'gssapidelegatecredentials': 'no',
+          'permitlocalcommand': 'no', 'remotecommand': None, 'requesttty': 'false', 'sessiontype': 'default',
+          'stdinnull': 'no', 'forkafterauthentication': 'no', 'controlmaster': 'false', 'controlpath': None,
+          'identitiesonly': 'yes'}
+
+
 def write(path, content, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content if isinstance(content, bytes) else content.encode())
     path.chmod(mode)
+
+
+@unittest.skipUnless(shutil.which('ssh'), 'needs ssh')
+class OwnersSettings(unittest.TestCase):
+    def test_the_owners_ssh_settings_find_the_player_and_give_it_nothing_else(self):
+        with tempfile.NamedTemporaryFile('w', suffix='.config') as config:
+            config.write(OWNER)
+            config.flush()
+            line = over_ssh.Player('y2', ['-F', config.name, *over_ssh.options('key', None, None)]).line
+            said = subprocess.run([line[0], '-G', *line[1:]], capture_output=True, text=True, check=True).stdout
+        found = dict(row.partition(' ')[::2] for row in said.splitlines())
+        self.assertEqual({k: found.get(k) for k in ('user', 'hostname', 'port', 'proxycommand', 'hostkeyalias')},
+                         {'user': 'root', 'hostname': '100.64.0.9', 'port': '2222', 'proxycommand': 'nc %h %p',
+                          'hostkeyalias': 'player'})
+        for name, value in WANTED.items():
+            self.assertEqual(found.get(name), value, name)
 
 
 @unittest.skipUnless(shutil.which('flock') and shutil.which('setsid') and ctypes.util.find_library('sodium'),
