@@ -143,7 +143,7 @@ else, with the platform's and Reborn's checks beside it. The first check that fa
 then no output exists. An older output or package folder is refused and left as it is.
 
 It runs 12 jobs in all, the checks' counted, and never more than there are processors, except that
-each of the five steps side by side has at least one. `--jobs N` (5 to 12) lowers that. What a change
+each of the six steps side by side has at least one. `--jobs N` (6 to 12) lowers that. What a change
 of the shares, all in `tools/image`, builds or runs again:
 
 | Change | Again |
@@ -153,7 +153,9 @@ of the shares, all in `tools/image`, builds or runs again:
 | `--jobs N` | The kernel, our packages, the root, those two checks and the FFmpeg they use |
 | The kernel steps' own count (`Dockerfile`) | The kernel and what uses it |
 
-None of them changes a byte of the image. The third-party packages are built again by none of them.
+None of them changes a byte of the image. Our packages are built in batches by how often they change:
+the platform, Reborn, the small programs with the updater, Tailscale, and the fonts. A change of one
+batch builds no other again. The third-party packages are built again by none of them.
 
 They are made in five layers on each other. `LAYERS` in `helpers/layers.py` names packages for the first
 four, and what those depend on comes with them; the last takes all others, so also a new one. A
