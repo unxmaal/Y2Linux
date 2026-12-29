@@ -174,7 +174,7 @@ def with_archives(side):
         diagnostics.write_bytes(tar([('panic.txt', b'at /media/sd/Music/a.flac\n')], compressed=True))
         (root / 'data/reborn/diagnostics/broken.tar.gz').write_bytes(b'not an archive')
         noise = random.Random(6582)
-        lines = [base64.b64encode(noise.randbytes(90)).decode() + ' 192.168.0.%d' % (n % 250) for n in range(40000)]
+        lines = [base64.b64encode(noise.randbytes(90)).decode() + ' 192.168.0.%d' % (n % 20) for n in range(40000)]
         (root / 'data/logs').mkdir(parents=True, exist_ok=True)
         (root / 'data/logs/system.log').write_text('\n'.join(lines) + '\n')
         return side(root, argv, commands_file, calls_file, timeout, env)

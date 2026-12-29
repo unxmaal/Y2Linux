@@ -486,6 +486,23 @@ class Inputs(unittest.TestCase):
             self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
                             name)
 
+    def test_the_platforms_tests_get_every_test_file_they_import(self):
+        root = IMAGE.parents[1]
+        taken = [part for word, rest in stages()['platform-test'][1]
+                 if word == 'COPY' and '--from=proj' in rest for part in rest.split()]
+        given = [root / part for part in taken if part.startswith('tests/')]
+        files = [path for top in given for path in ([top] if top.is_file() else top.rglob('*.py'))]
+        self.assertGreater(len(files), len(given))
+        for path in files:
+            for node in ast.walk(ast.parse(path.read_text()) if path.suffix == '.py' else ast.Pass()):
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+                if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    names = [node.module]
+                for name in names:
+                    file = root / 'tests' / (name.split('.')[0] + '.py')
+                    if file.is_file():
+                        self.assertIn(file, files, f'{path.name} imports it')
+
     def test_packaging_has_a_reborn_folder_for_the_source_notice(self):
         self.assertTrue(any(word == 'RUN' and 'install -d $REBORN' in rest
                             for word, rest in stages()['package'][1]))

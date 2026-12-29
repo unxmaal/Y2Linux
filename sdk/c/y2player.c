@@ -1,6 +1,7 @@
 /* The player's side: the screen (the kernel's display interface, no library), the buttons, the session.
  * SPDX-License-Identifier: MIT */
 #define _GNU_SOURCE
+#define _LARGEFILE64_SOURCE          /* mmap64 under musl */
 #include "y2internal.h"
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
