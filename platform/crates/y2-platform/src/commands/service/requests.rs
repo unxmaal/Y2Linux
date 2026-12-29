@@ -233,7 +233,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The right to run a command; `media_write` needs none.
+/// The right to run a command; `media_write` and `rtc_alarm` need none.
 type Slot<'s> = Option<MutexGuard<'s, ()>>;
 
 /// What a client gets, and a command that outlived its SIGKILL with the slot it still has.
@@ -316,7 +316,8 @@ impl Service {
 
     fn run(&self, request: &Request, args: &[String]) -> Reply<'_> {
         let slot = match request {
-            Request::MediaWrite { .. } => None,
+            // Its own lock; the sleep that waits for it holds `short`.
+            Request::MediaWrite { .. } | Request::RtcAlarm { .. } => None,
             Request::TailnetStatus
             | Request::TailnetOn { .. }
             | Request::TailnetOff

@@ -9,6 +9,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 ## Not in an image yet
 
 - Upstream's 1.0.0-beta.9.3.74 to 9.3.81 are in: its kernel, fixes for sleep without radio firmware, and the session service that starts the player. The player keeps its own user, a service that starts again takes over the player that still runs, and the failure screen keeps its reasons. Upstream's apps, which replace the player while they run, are switched off. (#149)
+- The player may ask the clock chip to wake it at a set time, also while its own request for sleep is running. Nothing uses it yet. (#150)
 - An update, an upload or an export no longer stops because the player's storage is slow to answer once, just after much was written to it. It is asked again with more time. A check for updates is not kept waiting. (#148)
 - When storage is changed or ejected, the service that is told of it is signalled so that no other program can get the signal. Before, one that had just taken over its process number could be ended by it. (#147)
 - The readme is rewritten: what the system is and what this fork adds, then installing, using, each feature, and development last. It says how an image of this fork is got and updated. (#146)
