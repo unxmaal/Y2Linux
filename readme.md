@@ -9,6 +9,15 @@ Last.fm and twenty-two skins. Once it's installed, the player updates itself ove
   <img src="docs/images/reborn-hero.png" alt="Reborn on the Y2: the Home screen, Now Playing with its progress wave, and Cover Flow" width="100%">
 </p>
 
+## This fork
+
+This is a fork of [SchulzCode/Y2Linux](https://github.com/SchulzCode/Y2Linux). It has no public releases; the links below lead
+to upstream's. What it changes is in the [changelog](CHANGELOG.md), and this is where the two stand:
+
+<p align="center">
+  <img src="docs/images/fork-features.png" alt="Two boxes of features side by side, upstream and this fork. Both: Cover Flow, audiobooks, lyrics, internet and FM radio, Bluetooth, equalizer, sleep timer, Last.fm, skins. Only upstream: skin store, app store, app sandbox, app toolkit. Only this fork: star ratings, smart playlists, a podcasts folder, visualizers, stopwatch and timer, Hold lock, Tailscale access, updates over SSH, a player without root, container builds." width="100%">
+</p>
+
 > **Current version: Y2Linux 1.0 Beta 9.3.73** (27 December 2026), a public beta. New: SD cards named on a Mac, damaged cards and slow cards show their music again, long audiobooks scroll smoothly, and Up Next keeps your place while you queue songs. Beta 9.3.72 before it fixed players that had stopped sleeping.
 > **[Download it from the releases page](https://github.com/SchulzCode/Y2Linux/releases/latest)** and follow the
 > [install guide](docs/INSTALL.md). It runs every day on the developer's Y2 and on many others, but it is still a
