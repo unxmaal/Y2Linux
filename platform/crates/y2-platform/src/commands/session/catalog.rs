@@ -20,6 +20,8 @@ const OFFERS: [(Place, &str); 2] = [
     (Place::Internal, "/media/internal/music/Apps"),
     (Place::Sd, "/media/sd/Apps"),
 ];
+/// Whether the owner can have programs besides the image's own. Off: apps have a launcher of their own.
+const APPS_OFFERED: bool = false;
 const MANIFEST_LIMIT: usize = 16_384;
 /// More folders than this in one place are not read.
 const FOLDERS: usize = 64;
@@ -233,6 +235,11 @@ fn names(root: &Root, directory: &str) -> Vec<String> {
     names
 }
 
+/// `APPS_OFFERED`; a test turns it on with a file.
+pub fn apps_offered(root: &Root) -> bool {
+    APPS_OFFERED || (cfg!(test) && root.path("/apps-offered").exists())
+}
+
 /// Every program that can run: the image's first, then the installed ones.
 pub fn runnable(root: &Root) -> Vec<Entry> {
     let mut found: Vec<Entry> = names(root, IMAGE)
@@ -244,6 +251,9 @@ pub fn runnable(root: &Root) -> Vec<Entry> {
             place: Place::Image,
         })
         .collect();
+    if !apps_offered(root) {
+        return found;
+    }
     for name in names(root, APPS) {
         let path = format!("{APPS}/{name}/app/manifest.json");
         let Ok(manifest) = read_manifest(root, &path, Place::Installed) else {
@@ -315,7 +325,7 @@ pub fn list(root: &Root) -> Programs {
         })
         .collect();
     let mut rejected = Vec::new();
-    for (place, directory) in OFFERS {
+    for (place, directory) in OFFERS.into_iter().filter(|_| apps_offered(root)) {
         for name in names(root, directory) {
             let from = format!("{directory}/{name}");
             if !root.path(&from).is_dir() {

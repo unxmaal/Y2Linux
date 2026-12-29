@@ -132,6 +132,9 @@ fn in_front(root: &Root, id: &str) -> bool {
 
 /// `app install --from <folder>`: the id installed.
 pub fn install(root: &Root, folder: &str) -> Result<String, Reason> {
+    if !catalog::apps_offered(root) {
+        return Err("apps_off".into());
+    }
     let _lock = lock(root)?;
     let folder = folder.trim_end_matches('/');
     let manifest =

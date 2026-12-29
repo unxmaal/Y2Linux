@@ -35,6 +35,7 @@ impl Player {
     fn new() -> (Self, OwnedFd) {
         let fixture = Fixture::new();
         fixture
+            .put("/apps-offered", "")
             .mkdir("/run/y2")
             .mkdir("/data/apps")
             .mkdir("/data/system/platform")
@@ -614,6 +615,32 @@ fn a_player_that_cannot_isolate_opens_no_app() {
     player.fixture.put("/proc/self/status", "Name:\tx\n");
     let refused = player.ask("open", Some("tool")).unwrap_err();
     assert_eq!(refused, "isolation_unavailable");
+    assert_eq!(player.front().as_deref(), Some("player"));
+    player.stop().unwrap();
+}
+
+#[test]
+fn with_apps_off_none_is_installed_opened_or_named() {
+    let mut player = with_app(json!([]), "time.sleep(60)");
+    let offer = player.offer("other", "app", "#!/bin/sh\n");
+    let media = player.fixture.path("/media");
+    let mode = |path: &std::path::Path| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    };
+    fs::remove_file(player.fixture.path("/apps-offered")).unwrap();
+    let before = mode(&media);
+    let root = player.fixture.root.clone();
+    assert_eq!(install::install(&root, &offer).unwrap_err(), "apps_off");
+    assert_eq!(player.ask("open", Some("tool")).unwrap_err(), "apps_off");
+    let list = catalog::list(&root);
+    let named: Vec<_> = list.programs.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!((named, list.rejected.len()), (vec!["player"], 0));
+    // A home that was chosen before does not come back either.
+    install::choose_home(&root, "tool").unwrap_err();
+    // Nothing was prepared for an app: no user for it, and the storages stay open.
+    assert_eq!(mode(&media), before);
+    assert!(!player.log().iter().any(|line| line.starts_with("runs as")));
     assert_eq!(player.front().as_deref(), Some("player"));
     player.stop().unwrap();
 }

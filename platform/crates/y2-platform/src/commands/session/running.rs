@@ -495,6 +495,9 @@ impl<'s> Running<'s> {
 
     fn openable(&self, id: &str) -> Result<Entry, &'static str> {
         let root = &self.session.root;
+        if !catalog::apps_offered(root) {
+            return Err("apps_off");
+        }
         if root.path("/run/y2/shutdown.json").exists() {
             return Err("shutting_down");
         }
