@@ -25,7 +25,7 @@ PROJECT = (
     ('buildroot/external.desc', 'third-party branches rootfs'),
     ('buildroot/external.mk', 'third-party branches rootfs'),
     ('buildroot/board', 'third-party rootfs'),
-    ('buildroot/package', 'third-party small platform reborn-build rootfs'),
+    ('buildroot/package', 'third-party small tailscale fonts platform reborn-build rootfs'),
     ('platform', 'platform rootfs legal-run'),
     ('initramfs', 'observer rootfs'),
     ('kernel/patches', 'kernel-patched images'),

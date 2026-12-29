@@ -69,7 +69,9 @@ class Player:
         found['boot'] = parts['boot'].strip()
         for volume in ('data', 'media/internal'):
             row = parts[volume].split()
-            found[volume] = {'free': int(row[3]) * 1024, 'mounted': self.at != '' or row[-1] == '/' + volume}
+            there = len(row) == 6 and row[3].isdigit()  # else only the heading: not mounted
+            found[volume] = {'free': int(row[3]) * 1024 if there else 0,
+                             'mounted': there and (self.at != '' or row[-1] == '/' + volume)}
         found['old'] = sum(int(line.split()[0]) for line in parts['old'].splitlines() if line.strip()) * 1024
         return found
 
@@ -252,7 +254,7 @@ def stage(player, target, pause=3, limit=900):
     raise Lost('the player has not finished checking the package')
 
 
-def follow(player, boot, sequence, limit=1200, pause=5):
+def follow(player, boot, sequence, limit=2400, pause=5):
     """Until the new image has confirmed itself, or the player went back to the one before."""
     until, told, asked = time.monotonic() + limit, None, None
     while time.monotonic() < until:
@@ -287,9 +289,9 @@ def follow(player, boot, sequence, limit=1200, pause=5):
         if state != told:
             told = state
             print(f'the player is back and checks itself ({state})')
-    print('the player has not answered: it may still be installing, or be out of reach after the restart (Wi-Fi off, '
-        'Tailscale not set to stay on). Dark or stuck: hold the power button and start it, up to three times; then it '
-        'puts the old image back. Ask again with "status".')
+    print('the player has not answered: it may be out of reach after the restart (Wi-Fi off, Tailscale not set to stay '
+          'on), or off: then press Power. An image that does not start goes back by itself within half an hour. Ask '
+          'again with "status".')
     return False
 
 
