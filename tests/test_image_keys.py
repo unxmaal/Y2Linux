@@ -347,6 +347,7 @@ class Main(Folder):
                    mock.patch.object(build, 'host_folders', lambda *_: dict.fromkeys(
                        ('downloads', 'dl', 'env', 'rust'), self.folder / 'stock')),
                    mock.patch.object(contexts, 'export', lambda *a, **k: None),
+                   mock.patch.object(build.archives, 'check'),
                    mock.patch.dict(os.environ, environ))
         for patch in patches:
             patch.start()

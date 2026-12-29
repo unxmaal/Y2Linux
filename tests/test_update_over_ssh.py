@@ -184,6 +184,20 @@ class OverSsh(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('not updated (health_timeout): the player runs v, number 23100', said)
 
+    def test_an_updated_player_without_internal_storage_is_still_told(self):
+        write(self.root / 'bin/df', '''#!/bin/sh
+[ -f "$AT/applied" ] || exec /usr/bin/env PATH=/usr/bin:/bin df "$@"
+echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'; exit 1
+''', 0o755)
+        code, said = self.install('--yes')
+        self.assertEqual(code, 0, said)
+        self.assertIn('updated: the player runs', said)
+        write(self.at / 'state', '{"state": "Idle"}')
+        self.image(23102)
+        code, said = self.command('check')
+        self.assertEqual(code, 1)
+        self.assertIn('Internal Storage is not there', said)
+
     def test_an_image_that_never_confirms_itself_is_sent_back_by_a_restart(self):
         write(self.at / 'silent', '')
         code, said = self.install('--yes')

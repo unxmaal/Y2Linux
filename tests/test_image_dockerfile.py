@@ -330,7 +330,7 @@ class Variant(unittest.TestCase):
             return (dst / 'y2_production_defconfig').read_text().splitlines()
 
     def test_public_turns_aptx_off_above_the_third_party_stage(self):
-        for mode in ('codecs', 'full', 'small', 'platform', 'reborn'):
+        for mode in ('codecs', 'full', 'small', 'tailscale', 'fonts', 'platform', 'reborn'):
             with self.subTest(mode):
                 self.assertIn(self.OFF, self.configs(mode, 'public'))
                 self.assertNotIn(self.OFF, self.configs(mode, 'private'))
@@ -368,12 +368,74 @@ class Comments(unittest.TestCase):
                                  self.written(mode, self.BASE + self.OURS[0], self.MENU + self.OURS[1]))
 
     def test_a_comment_reaches_no_stage_and_the_options_keep_their_order(self):
-        for mode in ('full', 'third', 'codecs', 'small', 'platform', 'reborn'):
+        for mode in ('full', 'third', 'codecs', 'small', 'tailscale', 'fonts', 'platform', 'reborn'):
             with self.subTest(mode):
                 config, menu = self.written(mode, self.BASE, '# A menu.\n\n' + self.MENU)
                 self.assertEqual(config.splitlines()[:3],
                                  ['BR2_arm=y', '# BR2_PACKAGE_X is not set', 'BR2_PACKAGE_ZLIB=y'])
                 self.assertIn(menu, ('', self.MENU))
+
+
+class Batches(unittest.TestCase):
+    """Our packages, in batches by how often they change: each is built in one, from its own files."""
+    REPO = IMAGE.parents[1]
+    PLACES = {'small': 'small', 'tailscale': 'tailscale', 'fonts': 'fonts', 'platform': 'platform',
+              'reborn-build': 'reborn'}
+
+    def built(self, stage, mode):
+        text = text_of(stage).replace('\\\n', ' ')
+        return re.search(rf'branch\.sh {mode} ([^\n]*)', text)[1].split()
+
+    def ours(self, mode):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / 'in'
+            src.mkdir()
+            for path in ('Config.in', 'configs/y2_production_defconfig'):
+                shutil.copy(self.REPO / 'buildroot' / path, src)
+            subprocess.run([sys.executable, str(IMAGE / 'helpers/cfg.py'), mode, str(src),
+                            str(Path(tmp) / 'out'), 'private'], check=True)
+            config = (Path(tmp) / 'out/y2_production_defconfig').read_text()
+            menu = (Path(tmp) / 'out/Config.in')
+            known = re.findall(r'package/(reborn|y2-[\w-]+)/', menu.read_text()) if menu.exists() else []
+        on = {name.lower().replace('_', '-')
+              for name in re.findall(r'^BR2_PACKAGE_(REBORN|Y2_\w+)=y', config, re.M)}
+        return on & {path.parent.name for path in self.REPO.glob('buildroot/package/*/*.mk')}, set(known)
+
+    def test_each_of_our_packages_is_built_in_one_batch(self):
+        everything = sorted(name for stage, mode in self.PLACES.items()
+                            for name in self.built(stage, mode))
+        self.assertEqual(everything, sorted(self.ours('full')[0] - {'libfreeaptx', 'libldac'}))
+
+    def test_a_batch_is_configured_for_its_packages_alone(self):
+        for stage, mode in self.PLACES.items():
+            with self.subTest(stage):
+                on, known = self.ours(mode)
+                self.assertEqual(on, set(self.built(stage, mode)))
+                self.assertEqual(known - {'y2-codec-experiments'}, on)
+
+    def test_a_batch_takes_the_files_of_its_packages_alone(self):
+        for stage in ('small', 'tailscale', 'fonts'):
+            with self.subTest(stage):
+                taken = [part for word, rest in stages()[stage][1] if word == 'COPY'
+                         and re.search('--from=(proj|dl) ', rest)
+                         for part in rest.split()[:-1] if not part.startswith('--')]
+                names = {re.sub('.*/', '', part) for part in taken if re.search('(^|/)y2-', part)}
+                for name in names:
+                    self.assertTrue(fnmatch.filter(self.built(stage, stage), name), name)
+                others = [part for part in taken if part.startswith(('tools/', 'kernel/'))]
+                self.assertEqual(bool(others), stage == 'small', others)
+        for stage in ('tailscale', 'fonts'):
+            self.assertNotIn('small', text_of(stage))
+        # A change of Tailscale leaves this file as it was, and the fonts' step with it.
+        self.assertIn('COPY --from=tailscale /tmp/wanted ', text_of('fonts'))
+        self.assertEqual(text_of('fonts').count('--from=tailscale'), 1)
+
+    def test_the_root_and_the_output_take_every_batch(self):
+        for stage in self.PLACES:
+            self.assertIn(f'COPY --chown=1000:1000 --from={stage} $OUT/carry/buildroot/ $OUT/buildroot/',
+                          text_of('rootfs'))
+            self.assertIn(f'COPY --link --from={stage} $WORK/Y2Linux/out/$NAME/carry/logs /logs',
+                          (IMAGE / 'Dockerfile').read_text())
 
 
 class Inputs(unittest.TestCase):
