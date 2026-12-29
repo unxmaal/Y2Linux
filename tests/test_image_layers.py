@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 HELPERS = Path(__file__).resolve().parents[1] / 'tools/image/helpers'
 spec = importlib.util.spec_from_file_location('layers', HELPERS / 'layers.py')
@@ -196,7 +197,10 @@ class Plan(unittest.TestCase):
             (out / str(number) / 'archives').write_text(names)
         (downloads / 'a').mkdir(parents=True)
         (downloads / 'a/a.tar').write_text('a')
-        with self.assertRaisesRegex(SystemExit, 'no archive of b'):
+        # A folder's own order is the file system's: tmpfs gives the newest first.
+        listed = Path.iterdir
+        with mock.patch.object(Path, 'iterdir', lambda p: iter(sorted(listed(p), reverse=True))), \
+                self.assertRaisesRegex(SystemExit, 'no archive of b'):
             layers.archives(out, downloads)
         for number in range(2):
             shutil.rmtree(out / str(number) / 'dl')
