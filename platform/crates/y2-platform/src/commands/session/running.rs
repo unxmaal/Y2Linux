@@ -48,7 +48,8 @@ const LEAST_FREE: u64 = KEEP_FREE / 2;
 /// Why a program is no longer in front.
 #[derive(Debug)]
 pub enum End {
-    Exited(ExitStatus),
+    /// Without a status: a dead daemon had started it.
+    Exited(Option<ExitStatus>),
     NoFirstFrame,
     /// The player's files are not its own: it was not started.
     Refused,
@@ -68,7 +69,8 @@ pub enum End {
 pub struct Running<'s> {
     session: &'s mut Session,
     entry: Entry,
-    child: Child,
+    /// None for a player that a dead daemon started.
+    child: Option<Child>,
     identity: ProcessIdentity,
     exited: OwnedFd,
     started: f64,
@@ -239,7 +241,7 @@ impl<'s> Running<'s> {
             light_at: managed.then_some(now + session.scaled(LIGHT_ANYWAY)),
             session,
             entry: entry.clone(),
-            child,
+            child: Some(child),
             identity,
             exited,
             started: now,
@@ -248,6 +250,41 @@ impl<'s> Running<'s> {
         };
         running.publish();
         Ok(running)
+    }
+
+    /// Go on with the player a dead daemon left: only the record changes, and it is never missing.
+    pub fn adopt(session: &'s mut Session, entry: &Entry, left: player::Left) -> Self {
+        let ticks = left.identity.start_ticks as f64 / sys::clock_ticks();
+        let age = session.root.clock().boottime_ns() as f64 / 1e9 - ticks;
+        session.server.expect_app(None);
+        let running = Self {
+            policy: None,
+            buttons: Buttons::none(),
+            light_at: None,
+            drawn: player::drawn(&session.root, left.identity),
+            started: session.now() - age.max(0.0),
+            session,
+            entry: entry.clone(),
+            child: None,
+            identity: left.identity,
+            exited: left.exited,
+            served: None,
+        };
+        running.publish();
+        running
+    }
+
+    fn ended(&mut self) -> Result<Option<End>, Failure> {
+        let status = match &mut self.child {
+            Some(child) => child.try_wait()?.map(Some),
+            None => sys::readable(self.exited.as_fd()).then_some(None),
+        };
+        Ok(status.map(End::Exited))
+    }
+
+    /// The program leads a session of its own.
+    fn leader(&self) -> u32 {
+        self.identity.pid as u32
     }
 
     fn publish(&self) {
@@ -275,8 +312,8 @@ impl<'s> Running<'s> {
             if woken.stop {
                 return Ok(End::Stopped);
             }
-            if let Some(status) = self.child.try_wait()? {
-                return Ok(End::Exited(status));
+            if let Some(end) = self.ended()? {
+                return Ok(end);
             }
             for asked in self.session.server.read() {
                 if let Some(end) = self.serve(asked) {
@@ -289,9 +326,11 @@ impl<'s> Running<'s> {
         }
     }
 
-    /// The first frame is only waited for where another home can take over.
+    /// The first frame is only waited for where another home can take over, and from a player whose
+    /// start nobody watched.
     fn first_frame_due(&self) -> Option<f64> {
-        let waits = self.policy.is_some() && self.entry.is_home() && !self.drawn;
+        let watched = self.policy.is_some() || self.child.is_none();
+        let waits = watched && self.entry.is_home() && !self.drawn;
         waits.then(|| self.started + self.session.scaled(FIRST_FRAME))
     }
 
@@ -312,6 +351,9 @@ impl<'s> Running<'s> {
 
     fn buttons_and_clock(&mut self) -> Option<End> {
         let now = self.session.now();
+        if self.first_frame_due().is_some_and(|at| now >= at) {
+            self.drawn = self.child.is_none() && player::drawn(&self.session.root, self.identity);
+        }
         if self.first_frame_due().is_some_and(|at| now >= at) {
             return Some(End::NoFirstFrame);
         }
@@ -339,7 +381,7 @@ impl<'s> Running<'s> {
     }
 
     fn tell(&mut self, event: &str) {
-        let leader = self.child.id();
+        let leader = self.leader();
         self.session
             .server
             .tell(|pid| sys::session_of(pid) == Some(leader), event);
@@ -371,7 +413,7 @@ impl<'s> Running<'s> {
     }
 
     fn serve(&mut self, asked: Asked) -> Option<End> {
-        let own = sys::session_of(asked.pid) == Some(self.child.id());
+        let own = sys::session_of(asked.pid) == Some(self.leader());
         if (asked.request.only_from_program() || asked.app) && !own {
             return None;
         }
@@ -542,7 +584,7 @@ impl<'s> Running<'s> {
         };
         // Still up: this program never drew.
         if !self.session.curtain.as_ref().is_some_and(Curtain::up) {
-            self.session.curtain = Curtain::over(&self.session.root, self.child.id(), look);
+            self.session.curtain = Curtain::over(&self.session.root, self.leader(), look);
         }
     }
 
@@ -557,9 +599,15 @@ impl<'s> Running<'s> {
         if !matches!(end, End::Exited(_)) {
             // Its whole process group (it leads one): a script's child too. Not for a program
             // that owns Power: Reborn's own platform requests outlive it.
-            let pid = self.child.id() as libc::pid_t;
-            let group = if self.policy.is_some() { -pid } else { pid };
-            let _ = sys::kill(group, libc::SIGTERM);
+            let group = self
+                .policy
+                .is_some()
+                .then(|| -(self.leader() as libc::pid_t));
+            let signal = |signal| match group {
+                Some(group) => sys::kill(group, signal),
+                None => sys::pidfd_send_signal(self.exited.as_fd(), signal),
+            };
+            let _ = signal(libc::SIGTERM);
             let mut gone = [libc::pollfd {
                 fd: self.exited.as_raw_fd(),
                 events: libc::POLLIN,
@@ -567,11 +615,11 @@ impl<'s> Running<'s> {
             }];
             let wait = Duration::from_secs_f64(limit);
             let _ = sys::poll(&mut gone, wait, sys::Rounding::Up);
-            let _ = sys::kill(group, libc::SIGKILL);
+            let _ = signal(libc::SIGKILL);
             // Not waited for without end: a process in uninterruptible I/O stays until the kernel
             // lets it go.
             let _ = sys::poll(&mut gone, Duration::from_secs(1), sys::Rounding::Up);
-            let _ = self.child.try_wait();
+            let _ = self.child.as_mut().map(Child::try_wait);
         }
         if let Some(app) = self.served.take() {
             self.end_services(app);
@@ -581,7 +629,7 @@ impl<'s> Running<'s> {
             self.session.curtain = None;
             front::light(&self.session.root, false);
         }
-        let leader = self.child.id();
+        let leader = self.leader();
         self.session
             .server
             .forget(|pid| sys::session_of(pid).is_none_or(|s| s == leader));

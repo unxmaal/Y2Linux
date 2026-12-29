@@ -16,7 +16,7 @@ const CARD: &str = "/sys/block/mmcblk1";
 
 /// A player whose home has a user of its own. `start` is what `player-start` does after its line in
 /// the log, `ready` what the preparation does.
-fn own(start: &str, ready: &str) -> (Player, OwnedFd) {
+pub(super) fn own(start: &str, ready: &str) -> (Player, OwnedFd) {
     let (mut player, stop) = Player::new();
     player.scale = 0.02;
     fs::copy(
@@ -49,9 +49,9 @@ fn own(start: &str, ready: &str) -> (Player, OwnedFd) {
     (player, stop)
 }
 
-const PLAYS: &str = "exec PLAYER 60";
+pub(super) const PLAYS: &str = "exec PLAYER 60";
 
-fn prepared(player: &Player, ready: &str) {
+pub(super) fn prepared(player: &Player, ready: &str) {
     let log = player.log_path();
     let ready = ready.replace("LOG", &log);
     player.script(
@@ -84,7 +84,7 @@ fn storages(player: &mut Player, storage: &'static str) -> Arc<Mutex<Vec<String>
     calls
 }
 
-fn shows(player: &Player, words: &str) {
+pub(super) fn shows(player: &Player, words: &str) {
     player.wait(words, |p| {
         p.fixture.exists(SCREEN) && p.fixture.read(SCREEN).contains(words)
     });

@@ -16585,7 +16585,8 @@
     "/data/system/platform/home.json",
     "/data/updates/state.json",
     "/run/y2/shutdown.json",
-    "/dev/input/event* (for programs whose Power it owns)"
+    "/dev/input/event* (for programs whose Power it owns)",
+    "/run/y2/front.json, /run/y2/application-ready.json, /proc/<pid>/{stat,exe,status,cmdline}: a player that a dead daemon left"
    ],
    "writes": [
     {
@@ -16627,7 +16628,7 @@
     }
    ],
    "trail_lines": [],
-   "signals": "SIGTERM/SIGINT end it and its program",
+   "signals": "SIGTERM/SIGINT end it and its program; after SIGKILL its program goes on",
    "f_numbers": [
     {
      "id": "#49",
@@ -16661,6 +16662,7 @@
    ],
    "notes": [
     "Started by S90y2-session through platform-supervise.",
+    "A daemon that starts adopts the player a dead one left, known by pid, start time and executable through a pidfd: the same process, no repair and no new files. One without a record is adopted after 10 s. One that has not drawn 30 s after its start is started again. Its end has no status and counts as a crash.",
     "The player does not start after a refused player-ready files; the failure screen says so, and a card change tries again.",
     "Only the image's programs run here: app install and app open answer apps_off, and nothing of /data/apps or a storage is listed.",
     "Its socket /run/y2/session.sock is described in commands/session/server.rs and docs/developer/PROGRAMS.md."

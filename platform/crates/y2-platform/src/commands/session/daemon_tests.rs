@@ -777,3 +777,6 @@ fn a_home_that_was_given_up_starts_again_once_the_owner_chooses_it_again() {
 
 #[path = "player_tests.rs"]
 mod player_tests;
+
+#[path = "adopt_tests.rs"]
+mod adopt_tests;

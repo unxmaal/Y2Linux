@@ -13,7 +13,7 @@ use y2p_core::{front, front::ProcessIdentity, Root};
 
 const LIGHT: &str = "/sys/class/backlight/y2-backlight/bl_power";
 const SPLASH: &str = "/run/reborn-splash/control.sock";
-const READY: &str = "/run/y2/application-ready.json";
+pub const READY: &str = "/run/y2/application-ready.json";
 
 /// The panel's light; best effort (the program shows on without it).
 pub fn light(root: &Root, on: bool) {
@@ -44,6 +44,16 @@ pub fn publish(
 
 pub fn withdraw(root: &Root) -> Result<(), Failure> {
     unlink_missing_ok(&root.path(front::RECORD))
+}
+
+/// A process of this machine (never a fixture's /proc: the session starts real ones).
+pub fn living(pid: i64) -> Option<ProcessIdentity> {
+    front::live(&Root::new("/"), pid)
+}
+
+/// Whether the recorded program still runs.
+pub fn running(root: &Root) -> bool {
+    front::record(root).is_some_and(|r| living(r.program.pid) == Some(r.program))
 }
 
 /// `application-ready.json` as Reborn writes it for itself.

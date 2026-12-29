@@ -900,6 +900,22 @@ pub fn pidfd_open(pid: libc::pid_t) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd as libc::c_int) })
 }
 
+/// Whether `fd` can be read now (a pidfd: its process ended).
+pub fn readable(fd: BorrowedFd<'_>) -> bool {
+    let mut fds = [libc::pollfd {
+        fd: fd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    }];
+    poll(&mut fds, std::time::Duration::ZERO, Rounding::Up).is_ok_and(|n| n > 0)
+}
+
+/// Clock ticks a second, the unit of a process's start time.
+pub fn clock_ticks() -> f64 {
+    // SAFETY: sysconf has no preconditions.
+    unsafe { libc::sysconf(libc::_SC_CLK_TCK) as f64 }
+}
+
 /// `pidfd_send_signal(pidfd, signal, NULL, 0)`.
 pub fn pidfd_send_signal(pidfd: BorrowedFd<'_>, signal: libc::c_int) -> io::Result<()> {
     // SAFETY: a pidfd, a signal number, no siginfo, no flags.

@@ -344,3 +344,27 @@ fn kill(root: &Root, identity: &ProcessIdentity) {
         let _ = y2p_core::sys::pidfd_send_signal(std::os::fd::AsFd::as_fd(&pidfd), libc::SIGKILL);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_process_that_was_recorded_is_killed() {
+        let root = Root::new("/");
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let program = front::live(&root, child.id().into()).unwrap();
+        let before = ProcessIdentity {
+            start_ticks: program.start_ticks - 1,
+            ..program
+        };
+        kill(&root, &before);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(child.try_wait().unwrap().is_none());
+        kill(&root, &program);
+        assert!(!child.wait().unwrap().success());
+    }
+}

@@ -7,7 +7,7 @@ use super::{
     curtain::Curtain,
     failed::{self, Failed, Report},
     front, input,
-    player::{self, Ready, Why},
+    player::{self, Found, Ready, Why},
     running::{self, End, Running},
     server::Server,
 };
@@ -55,6 +55,8 @@ pub struct Session {
     pub(super) curtain: Option<Curtain>,
     /// The app the owner left with Back held: the home starts with its apps open.
     pub(super) left: Option<String>,
+    /// What a dead daemon left was looked for.
+    looked: bool,
     /// The player's files were put right since the daemon started.
     ready: bool,
     /// Whether a card was in when the last start failed.
@@ -107,6 +109,7 @@ impl Session {
             default_only: false,
             curtain: None,
             left: None,
+            looked: false,
             ready: false,
             card: failed::card(root),
             log: None,
@@ -114,16 +117,18 @@ impl Session {
             scale,
         };
         session.identity = session.identity_of(std::process::id().into())?;
-        // A session that was killed left its record, and perhaps its program with the display.
-        if let Some(left) = y2p_core::front::program(root) {
-            let _ = sys::kill(left.pid as libc::pid_t, libc::SIGKILL);
-            std::thread::sleep(Duration::from_millis(500));
+        // A daemon that was killed left its record, and perhaps its program (`player::left`), which
+        // has the links of the hardware too.
+        let left = front::running(root);
+        if !left {
+            front::withdraw(root)?;
         }
-        front::withdraw(root)?;
         // Without it no record is kept, and the player still starts.
         let logs = player::own_folder(&root.path(LOGS));
         session.note(LOGS, logs.map_err(Failure::from));
-        session.note("hardware", super::hardware::publish(root));
+        if !left {
+            session.note("hardware", super::hardware::publish(root));
+        }
         Ok(session)
     }
 
@@ -140,10 +145,8 @@ impl Session {
         now / self.scale
     }
 
-    /// A process of this machine (never a fixture's /proc: the session starts real ones).
     pub(super) fn identity_of(&self, pid: i64) -> Result<ProcessIdentity, Failure> {
-        y2p_core::front::live(&Root::new("/"), pid)
-            .ok_or_else(|| Failure::value("process_identity_unavailable"))
+        front::living(pid).ok_or_else(|| Failure::value("process_identity_unavailable"))
     }
 
     /// A failure the session outlives, for its log.
@@ -258,6 +261,19 @@ impl Session {
 
     /// One start of `entry` until it ends.
     fn once(&mut self, entry: &Entry) -> Result<(End, f64), Failure> {
+        if !self.looked {
+            match player::left(self, entry)? {
+                Found::Nothing => front::withdraw(&self.root)?,
+                Found::Left(left) => {
+                    (self.looked, self.ready) = (true, true);
+                    self.log = player::old_log(&self.root, &entry.logs());
+                    return Self::until_it_ends(Running::adopt(self, entry, left));
+                }
+                Found::Refused => return Ok((End::Refused, 0.0)),
+                Found::Stop => return Ok((End::Stopped, 0.0)),
+            }
+            self.looked = true;
+        }
         if entry.has_user() {
             if !self.ready {
                 // Before the repair, so that a change during it is not missed.
@@ -271,13 +287,16 @@ impl Session {
             let copied = player::copies(self);
             self.note("copies", copied);
         }
-        let mut running = match Running::start(self, entry) {
-            Ok(running) => running,
+        match Running::start(self, entry) {
+            Ok(running) => Self::until_it_ends(running),
             Err(error) => {
                 self.note(entry.id(), Err(error));
-                return Ok((End::Exited(ExitStatus::from_raw(127 << 8)), 0.0));
+                Ok((End::Exited(Some(ExitStatus::from_raw(127 << 8))), 0.0))
             }
-        };
+        }
+    }
+
+    fn until_it_ends(mut running: Running) -> Result<(End, f64), Failure> {
         let end = running.run();
         let seconds = running.seconds();
         match end {
@@ -295,7 +314,8 @@ impl Session {
     /// Keep how a program failed for `app list`.
     fn failed(&self, entry: &Entry, end: &End, home_replaced: bool) {
         let (reason, status) = match end {
-            End::Exited(status) => running::describe(*status),
+            End::Exited(Some(status)) => running::describe(*status),
+            End::Exited(None) => ("ended", None),
             End::NoSpace => ("no_space", None),
             _ => ("no_first_frame", None),
         };
@@ -314,7 +334,7 @@ impl Session {
     /// An app, until it ends or is left. Whatever happened, the home follows.
     fn app(&mut self, entry: &Entry) -> Result<End, Failure> {
         let (end, _) = self.once(entry)?;
-        let crashed = matches!(&end, End::Exited(status) if !status.success());
+        let crashed = matches!(&end, End::Exited(Some(status)) if !status.success());
         if crashed || matches!(end, End::NoSpace) {
             self.failed(entry, &end, false);
         }
@@ -324,7 +344,7 @@ impl Session {
 
     /// Count a home's end.
     fn after(&mut self, entry: &Entry, end: &End, seconds: f64, attempts: &mut u32) -> After {
-        let clean = matches!(end, End::Exited(status) if status.success());
+        let clean = matches!(end, End::Exited(Some(status)) if status.success());
         if self.shutting_down() || (clean && !entry.managed()) {
             return After::Finished;
         }
@@ -337,7 +357,7 @@ impl Session {
         }
         *attempts += 1;
         let status = match end {
-            End::Exited(status) => running::describe(*status).1,
+            End::Exited(Some(status)) => running::describe(*status).1,
             _ => None,
         };
         self.record(&Record {
@@ -353,7 +373,9 @@ impl Session {
             CHOSEN_HOME_STARTS
         };
         let wrong_rights = entry.has_user() && status == Some(player::WRONG_RIGHTS);
-        if *attempts >= budget || wrong_rights || matches!(end, End::NoFirstFrame) {
+        // Another home takes over from one that never drew; the player starts again.
+        let no_frame = matches!(end, End::NoFirstFrame) && !entry.has_user();
+        if *attempts >= budget || wrong_rights || no_frame {
             After::GiveUp
         } else {
             After::Again
@@ -395,7 +417,7 @@ impl Session {
                             let why = Why {
                                 refused: matches!(end, End::Refused),
                                 status: match end {
-                                    End::Exited(status) => Some(status),
+                                    End::Exited(status) => status,
                                     _ => None,
                                 },
                                 log: self.log.take(),

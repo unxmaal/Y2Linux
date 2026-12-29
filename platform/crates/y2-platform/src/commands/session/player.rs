@@ -1,20 +1,21 @@
 //! The image's player as a user of its own: what root does before a start, and where it keeps what
 //! the player says at its end. The files themselves are put right by `player-ready`.
 // SPDX-License-Identifier: GPL-2.0-only
-use super::daemon::Session;
+use super::{catalog::Entry, daemon::Session, front};
 use crate::reply::Failure;
+use serde::Deserialize;
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Seek, SeekFrom},
     os::{
-        fd::{AsFd, AsRawFd},
+        fd::{AsFd, AsRawFd, OwnedFd},
         unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     time::Duration,
 };
-use y2p_core::{command, sys, Root};
+use y2p_core::{command, front::ProcessIdentity, sys, Root};
 
 const READY: &str = "/usr/libexec/y2/player-ready";
 /// It turns into the player, so its pid and exit status are the player's.
@@ -94,13 +95,117 @@ pub fn runs(root: &Root, pid: i64, exec: &str) -> bool {
     program.as_os_str() == replaced && fs::metadata(&link).is_ok_and(|meta| meta.nlink() == 0)
 }
 
-/// The processes that run the program at `exec`: neither its supervisor nor one that only names it.
+/// Whether process `pid` is about to turn into the player.
+fn starting(root: &Root, pid: i64) -> bool {
+    let line = || fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    runs(root, pid, START[0]) && line().split(|b| *b == 0).nth(1) == Some(START[1].as_bytes())
+}
+
+/// The processes that run the program at `exec`, or are about to: neither its supervisor nor one
+/// that only names it.
 fn running(root: &Root, exec: &str) -> Vec<i64> {
     let names = fs::read_dir("/proc").into_iter().flatten().flatten();
     names
         .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-        .filter(|pid| runs(root, *pid, exec))
+        .filter(|pid| runs(root, *pid, exec) || starting(root, *pid))
         .collect()
+}
+
+/// A program that a dead daemon left behind. Its descriptor was opened before anything was read of
+/// it, so it is signalled and watched as this process and never as another one with its pid.
+pub struct Left {
+    pub identity: ProcessIdentity,
+    pub exited: OwnedFd,
+}
+
+pub enum Found {
+    Nothing,
+    Left(Left),
+    /// An old player neither ends nor plays on.
+    Refused,
+    Stop,
+}
+
+/// Process `pid` when `is` says so of its identity.
+fn hold(pid: i64, is: impl Fn(&ProcessIdentity) -> bool) -> Option<Left> {
+    let exited = sys::pidfd_open(libc::pid_t::try_from(pid).ok()?).ok()?;
+    let identity = front::living(pid).filter(is)?;
+    // It lived through all of that: what was read is its own.
+    (!sys::readable(exited.as_fd())).then_some(Left { identity, exited })
+}
+
+/// A SIGKILL waits for the process with this `/proc/PID/status`: it will not play on.
+pub(super) fn dying(status: &str) -> bool {
+    let kill = 1u64 << (libc::SIGKILL - 1);
+    status.lines().any(|line| {
+        let set = line
+            .strip_prefix("SigPnd:")
+            .or(line.strip_prefix("ShdPnd:"));
+        set.and_then(|set| u64::from_str_radix(set.trim(), 16).ok())
+            .is_some_and(|set| set & kill != 0)
+    })
+}
+
+/// End the recorded program `left`, which is not the home to start.
+fn end(left: &Left) {
+    let _ = sys::pidfd_send_signal(left.exited.as_fd(), libc::SIGKILL);
+    let mut gone = [libc::pollfd {
+        fd: left.exited.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    }];
+    let _ = sys::poll(&mut gone, Duration::from_secs(1), sys::Rounding::Up);
+}
+
+/// What a dead daemon left. The player goes on when it is the home to start; one without a record
+/// first gets the time an ending one needs.
+pub fn left(session: &Session, entry: &Entry) -> Result<Found, Failure> {
+    let (root, exec) = (&session.root, entry.exec());
+    let record = y2p_core::front::record(root);
+    if let Some(record) = &record {
+        let own = entry.has_user() && record.id == entry.id();
+        match hold(record.program.pid, |now| *now == record.program) {
+            Some(left) if !own => end(&left),
+            Some(left) if runs(root, left.identity.pid, &exec) => return Ok(Found::Left(left)),
+            _ => {}
+        }
+    }
+    if !entry.has_user() {
+        return Ok(Found::Nothing);
+    }
+    let until = session.now() + session.scaled(OLD_PLAYER);
+    loop {
+        let found = running(root, &exec);
+        if found.is_empty() {
+            return Ok(Found::Nothing);
+        }
+        if session.now() >= until {
+            let status = |pid| fs::read_to_string(format!("/proc/{pid}/status"));
+            let plays = |pid: i64| {
+                hold(pid, |_| {
+                    runs(root, pid, &exec) && !dying(&status(pid).unwrap_or_default())
+                })
+            };
+            let oldest = found.into_iter().filter_map(plays);
+            let oldest = oldest.min_by_key(|left| left.identity.start_ticks);
+            return Ok(oldest.map_or(Found::Refused, Found::Left));
+        }
+        if session.pause(0.1)? {
+            return Ok(Found::Stop);
+        }
+    }
+}
+
+/// Whether the player drew its first frame, by its own record.
+pub fn drawn(root: &Root, player: ProcessIdentity) -> bool {
+    #[derive(Deserialize)]
+    struct Drawn {
+        #[serde(flatten)]
+        by: ProcessIdentity,
+        first_frame: bool,
+    }
+    let record = root.json(front::READY).map(serde_json::from_value::<Drawn>);
+    matches!(record, Some(Ok(drawn)) if drawn.first_frame && drawn.by == player)
 }
 
 /// Wait for an old player to be gone.
@@ -181,6 +286,15 @@ pub fn startup_log(root: &Root, logs: &str) -> (Stdio, Option<PathBuf>) {
     }
 }
 
+/// Where a player that a dead daemon started writes to.
+pub fn old_log(root: &Root, logs: &str) -> Option<PathBuf> {
+    let file = |path: &PathBuf| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file());
+    // The one in memory is removed at a start that has the other.
+    [root.path(MEMORY).join(LOG), root.path(logs).join(LOG)]
+        .into_iter()
+        .find(file)
+}
+
 /// Why the player does not run.
 pub struct Why {
     pub refused: bool,
@@ -189,15 +303,23 @@ pub struct Why {
     pub log: Option<PathBuf>,
 }
 
-fn last_words(log: &Path) -> Option<serde_json::Value> {
+/// The record a player that fails leaves as its last line.
+#[derive(Deserialize)]
+struct LastWords {
+    event: String,
+    reason: Option<String>,
+    message: Option<String>,
+}
+
+fn last_words(log: &Path) -> Option<LastWords> {
     let mut file = fs::File::open(log).ok()?;
     let from = file.metadata().ok()?.len().saturating_sub(LAST_WORDS);
     file.seek(SeekFrom::Start(from)).ok()?;
     let mut end = Vec::new();
     file.read_to_end(&mut end).ok()?;
     let line = end.trim_ascii_end().rsplit(|b| *b == b'\n').next()?;
-    let record: serde_json::Value = serde_json::from_slice(line).ok()?;
-    (record["event"] == "fatal").then_some(record)
+    let record: LastWords = serde_json::from_slice(line).ok()?;
+    (record.event == "fatal").then_some(record)
 }
 
 /// Two lines of 28 columns, folded as init's rescue screen does.
@@ -236,10 +358,10 @@ pub fn explain(why: &Why) -> (&'static str, String) {
         (_, None) => "how is not known".into(),
     };
     if let Some(record) = why.log.as_deref().and_then(last_words) {
-        if record["reason"] == "screen" {
+        if record.reason.as_deref() == Some("screen") {
             reason = "No picture after 5 tries.";
         }
-        if let Some(message) = record["message"].as_str() {
+        if let Some(message) = record.message {
             error = message.replace(char::is_control, " ");
         }
     }
