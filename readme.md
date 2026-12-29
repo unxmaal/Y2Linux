@@ -1,201 +1,266 @@
 # Y2Linux
 
-**A new life for the Innioasis Y2.** Y2Linux replaces the player's stock Android system with a small, fast Linux
-system built only for music, and with [Reborn](https://github.com/SchulzCode/Y2Reborn), a music player made for the
-Y2's click wheel. Cover Flow, gapless playback, Bluetooth headphones with AAC and LDAC, internet radio, audiobooks,
-Last.fm and twenty-two skins. Once it's installed, the player updates itself over Wi-Fi.
+Y2Linux is a replacement operating system for the Innioasis Y2 music player. It removes the stock Android system and
+installs a small Linux system that does one job: playing music. The player software is
+[Reborn](https://github.com/unxmaal/Y2Reborn), written for the Y2's click wheel.
+
+It is for owners of a Y2 who want gapless playback, Cover Flow, audiobooks, Bluetooth with AAC and LDAC, and a device
+that needs no account and no phone. Stock Android can be put back later.
 
 <p align="center">
   <img src="docs/images/reborn-hero.png" alt="Reborn on the Y2: the Home screen, Now Playing with its progress wave, and Cover Flow" width="100%">
 </p>
 
-## This fork
+## Features
 
-This is a fork of [SchulzCode/Y2Linux](https://github.com/SchulzCode/Y2Linux). It has no public releases; the links below lead
-to upstream's. What it changes is in the [changelog](CHANGELOG.md), and this is where the two stand:
+| Area | What the player does |
+| --- | --- |
+| Library | Artists, albums, songs, genres, composers, compilations and folders from 5.4 GB of internal storage and a microSD card (FAT32, exFAT, ext4). Tested with 120 000 songs. Search shows results while text is entered. |
+| Formats | FLAC, ALAC, MP3, AAC/M4A, Opus, Ogg Vorbis, WAV, AIFF, APE, WavPack. WMA and DSD are not supported. |
+| Playback | Gapless playback, crossfade, an editable queue, playlists (`.m3u`, `.m3u8`), favorites, lyrics. |
+| Sound | Five-band equalizer, profiles for 48 headphones (AutoEq), volume normalization (ReplayGain), three headphone levels, internal speaker. |
+| Wireless | Bluetooth headphones (SBC, AAC, LDAC), internet radio, music copying over Wi-Fi, Last.fm. FM radio on Y2 revisions whose hardware receives it. |
+| Spoken word | Audiobooks and podcast files with chapters, a saved position and a speed per book, and a sleep timer. |
+| Appearance | 23 skins. More can be copied onto the player or taken from the skin store on it. |
+| Power | Deep sleep with the screen off; Power wakes the player in about half a second. |
+
+## What this fork adds
+
+This repository is a fork of [SchulzCode/Y2Linux](https://github.com/SchulzCode/Y2Linux), based on its 1.0 Beta 9.3.81.
+The picture compares the two as of 29 December 2026.
 
 <p align="center">
   <img src="docs/images/fork-features.png" alt="Two boxes of features side by side, upstream and this fork. Both: Cover Flow, audiobooks, lyrics, internet and FM radio, Bluetooth, equalizer, sleep timer, Last.fm, skins. Only upstream: skin store, app store, app sandbox, app toolkit. Only this fork: star ratings, smart playlists, a podcasts folder, visualizers, stopwatch and timer, Hold lock, Tailscale access, updates over SSH, a player without root, container builds." width="100%">
 </p>
 
-> **Current version: Y2Linux 1.0 Beta 9.3.81** (29 December 2026), a public beta. It fixes choosing another start screen again. New since Beta 9.3.80: **apps**. Hold Back for all of them, **Get Apps** is a store on the player (new and still empty), each app is locked in, and [you can make one yourself](https://schulzcode.github.io/Y2Reborn/apps/submit.html).
-> **[Download it from the releases page](https://github.com/SchulzCode/Y2Linux/releases/latest)** and follow the
-> [install guide](docs/INSTALL.md). It runs every day on the developer's Y2 and on many others, but it is still a
-> beta: read [Known issues](#known-issues) first.
+- **In the player:** star ratings, smart playlists, a podcasts folder, visualizers, a stopwatch and timer, and a lock for
+  the buttons. Instructions are in the [Reborn readme](https://github.com/unxmaal/Y2Reborn#using-each-feature).
+- **In the system:** Reborn runs without root rights, the player can be reached over Tailscale, and an image can be
+  installed over SSH.
+- **In the build:** the image can be built in containers, with every check run beside it.
 
-## What you get
+The [changelog](CHANGELOG.md) lists every change, the pull request it came from, and which changes have run on a Y2.
+Those under "Not in an image yet" have been tested on a computer only.
 
-**Your music, the way you like to find it**
-- Artists, albums, songs, genres and folders, from the player's 5.4 GB Internal Storage and a microSD card
-  (FAT32, exFAT or ext4). Libraries of 120 000 songs stay quick.
-- Albums in **Cover Flow** or as a grid, covers from the album folder or from the file.
-- **Search** that shows results while you type, across artists, albums, songs and playlists.
-- **Up Next**: a play queue you can edit (Play Next, Add to Queue, move, remove) with the songs you heard before.
-- **Playlists** made on the player or copied from a computer (`.m3u`/`.m3u8`), and a Favorites list with a heart.
-- Japanese, Chinese and Korean titles shown properly.
+## Install
 
-**Sound**
-- FLAC, ALAC, MP3, AAC/M4A, Opus, Ogg Vorbis, WAV, AIFF, APE and WavPack; gapless playback and crossfade. Files in
-  other formats (WMA, DSD, …) are not added; Settings → Library says how many were left out.
-- A five-band equalizer with presets, **profiles for 48 popular headphones and IEMs** (AutoEq) and your own
-  AutoEq files, Normalize Volume (ReplayGain), left/right balance, three headphone levels and the DAC's filters.
-- The internal speaker plays when no headphones are plugged in; plugging them in moves the music to them.
+Installing erases stock Android and its user data. Copy music and other files off the player first.
 
-**Wireless**
-- **Bluetooth headphones** with SBC and AAC chosen automatically (LDAC when you pick it), at steady rates that leave
-  room for Wi-Fi; they come back after sleep by themselves, Bluetooth repairs itself when a step fails, and the
-  player's volume controls theirs.
-- **Internet radio** from the free radio-browser.info directory (popular, by country, by genre, search), favorites
-  and your own station lists.
-- **FM radio** on Y2s whose hardware receives FM (later revisions; the first revision has the tuner but receives
-  nothing): the player's own tuner, wired headphones as the antenna ([guide](docs/FM-RADIO.md)).
-- **Last.fm scrobbling**: sign in by scanning a QR code with your phone; plays wait on the player while offline.
+There are two images to choose from:
 
-**Audiobooks**
-- A place of their own on Home: the player remembers your spot in every book, moves by chapter, plays each book at
-  its own speed (0.75–2×) and has a sleep timer. Books stay out of your music shuffle.
+| Image | How to get it | Contains this fork's changes |
+| --- | --- | --- |
+| Upstream's release | [Download it](https://github.com/SchulzCode/Y2Linux/releases/latest) | No |
+| This fork's image | [Build it](#build-an-image); this fork publishes no releases | Yes |
 
-**Make it yours**
-- **Twenty-two skins**, from Classic, Mono and Video to Walkman, Winamp, Bunny Bow and Luna XP, and more you can copy onto the player.
-- Choose what Home shows and in which order, Cover Flow on or off, lists that wrap around, what the wheel does on
-  Now Playing, a wheel click, haptic ticks and what the buttons do while the screen is off.
+**Required:** a computer with Windows or Linux, a USB cable, SP Flash Tool v5.2032, and the Innioasis Y2 firmware package
+v3.2.0. The Innioasis package supplies the Wi-Fi and Bluetooth firmware and is also the way back to stock, so keep it.
 
-**Apps**
-- Reborn is one program on Y2Linux, and you can add others. Hold **Back** on Home or in an app for all of them in two rows.
-- **Get Apps** on the player is the [app store](https://schulzcode.github.io/Y2Reborn/apps/). It has just opened and is
-  still empty. An app gets only what it asked for (sound, internet, reading files, vibration), and you see that before
-  you install it ([guide](docs/APPS.md)).
-- **Make your own** in C or C++ and try it in a window on your computer: [the guide](docs/developer/APP-GUIDE.md), and
-  [how to submit it](https://schulzcode.github.io/Y2Reborn/apps/submit.html).
+1. In SP Flash Tool, choose **Download Only** and load `MT6582_Android_scatter.txt` from the Y2Linux package.
+   Never use *Format All + Download*, *Firmware Upgrade* or *Write Memory*.
+2. Click **Download**, then connect the switched-off player by USB. Wait for "Download OK".
+3. Unplug the player and press Power. It sets up its storage and starts Reborn.
+4. Hold Power and choose **Restart** once, so that internal storage gets its full size.
+5. Connect the player to the computer and copy `system.img` from the Innioasis package into the player's **Firmware**
+   folder. The player takes the Wi-Fi and Bluetooth firmware from it and deletes the copy.
 
-**Everyday**
-- Copy music over USB (MTP) from Windows, macOS or Linux at about 30 MB/s; the player charges at the same time.
-- Or open the SD card on a computer as an ordinary USB stick (experimental, SD card only; Internal Storage stays in Music Transfer).
-- **Wi-Fi Share**: copy music without a cable. The player becomes a small website on your home network; a phone
-  (an iPhone too), tablet or computer opens a file browser for Internal Storage and the SD card
-  ([guide](docs/WIFI-SHARE.md)).
-- **Quick Menu**: hold Power on any screen for Wi-Fi, Bluetooth, brightness, the sleep timer, Restart and Power Off.
-- Deep sleep when the screen turns off, waking with Power in about half a second; a clock that sets its time zone
-  by itself.
-- **Updates over Wi-Fi** (Settings → System → Software Update). Each one checks itself and goes back to the
-  previous version on its own if anything fails; **Restore Previous System** brings back the version you had.
-- Optional **error reports**: if something goes wrong, the player can send its logs, with personal data removed,
-  so the problem can be found ([how it works](docs/ERROR-REPORTS.md)).
+The [install guide](docs/INSTALL.md) has each step in full, the partitions that are written, and what the error codes at
+the start mean.
 
-## A look around
+## Use
+
+**Copy music.** Connect the player by USB. It appears as a media device (MTP) with *Internal Storage* and *SD Card*; any
+folder layout works. Without a cable, use Settings › Library › Wi-Fi Share and open the address it shows in a browser.
+
+**Controls.**
+
+| Control | Action |
+| --- | --- |
+| Turn the wheel | Moves through a list; changes the volume on Now Playing |
+| Select (centre) | Opens or plays the row. On Now Playing it moves through the song |
+| Hold Select | Opens the options of a song, or explains a setting |
+| Back | Returns to the page before |
+| Power | Turns the screen off or on |
+| Hold Power | Opens the Quick Menu: Wi-Fi, Bluetooth, brightness, sleep timer, Lock, Restart, Power Off |
+| Hold Power for about 10 seconds | Restarts a player that does not respond |
+
+Every other button can be changed under Settings › Buttons & Wheel › Buttons ([guide](docs/BUTTONS.md)).
 
 <p align="center">
   <img src="docs/images/reborn-browse.png" alt="Music, an album page and live search results" width="100%">
-  <br><em>Music, an album and live search</em>
-</p>
-
-<p align="center">
-  <img src="docs/images/reborn-listen.png" alt="Internet radio, an audiobook playing and the Up Next queue" width="100%">
-  <br><em>Internet radio, an audiobook and Up Next</em>
+  <br><em>Music, an album and search</em>
 </p>
 
 <p align="center">
   <img src="docs/images/reborn-settings.png" alt="Settings, the sound output page and a software update downloading" width="100%">
-  <br><em>Settings, where the sound goes, and an update over Wi-Fi</em>
+  <br><em>Settings, sound output and a software update. The pictures are drawn by Reborn's own code with sample music.</em>
 </p>
 
-<p align="center">
-  <img src="docs/images/reborn-skins.png" alt="Now Playing in eight of the twenty-two skins" width="100%">
-  <br><em>Now Playing in eight of the twenty-two skins</em>
-</p>
+## Using each feature
 
-*The pictures are drawn by Reborn's own drawing code with sample music (Beta 9.2.13).*
+Playing, browsing and appearance are described in the
+[Reborn readme](https://github.com/unxmaal/Y2Reborn#using-each-feature). This section covers the system.
 
-## Install
+### Wi-Fi Share
 
-You need a computer (Windows or Linux) with SP Flash Tool v5.2032, a USB cable, the Y2Linux first-install package from the
-[latest release](https://github.com/SchulzCode/Y2Linux/releases/latest) and the **Innioasis Y2 firmware package
-v3.2.0** from Innioasis (it is also your way back to stock).
+1. Connect the player to Wi-Fi under Settings › Wi-Fi.
+2. Open Settings › Library › Wi-Fi Share. The page shows a QR code, an address and a six-digit code.
+3. Open the address on a phone, tablet or computer in the same network and enter the code.
 
-1. Flash the Y2Linux package once with SP Flash Tool (*Download Only*).
-2. Start the player: it sets up its storage, then Reborn starts and music plays.
-3. Copy `system.img` from the Innioasis package into the player's **Firmware** folder over USB. The player takes
-   its Wi-Fi and Bluetooth firmware from it; Y2Linux itself contains none of MediaTek's firmware.
-4. Copy your music onto the player.
+Sharing runs only while that page is open ([guide](docs/WIFI-SHARE.md)).
 
-Every step in detail: **[Install guide](docs/INSTALL.md)**. After that, updates come over
-Wi-Fi ([how updates work](docs/RECOVERY-AND-UPDATES.md)). More guides: [Storage](docs/STORAGE.md) ·
-[Audiobooks](docs/AUDIOBOOKS.md) · [Headphone output](docs/HEADPHONE-OUTPUT.md) · [Last.fm](docs/LASTFM.md) ·
-[Error reports](docs/ERROR-REPORTS.md) · [Apps](docs/APPS.md) · [Making skins](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/skins.md)
+### SD card and storage
+
+Settings › Library › Storage shows what uses the space. A card formatted as FAT32, exFAT or ext4 is read when it is
+inserted. Settings › Library › Scan for Music reads every folder again ([guide](docs/STORAGE.md)).
+
+### Headphones, speaker and equalizer
+
+Settings › Sound holds the equalizer, volume normalization, balance and output. The headphone jack, the speaker and each
+Bluetooth device keep an equalizer of their own. Headphone level and DAC filter are under Output
+([guide](docs/HEADPHONE-OUTPUT.md)).
+
+### FM radio
+
+Wired headphones are the antenna. The first Y2 revision contains the tuner but receives no stations; no software changes
+that ([guide](docs/FM-RADIO.md)).
+
+### Updates
+
+In upstream's releases, Settings › System › Software Update installs signed images over Wi-Fi. An image of this fork names
+no update source, so that page finds nothing. Such an image is updated in one of two ways:
+
+- **Over SSH**, with `tools/update/over_ssh.py`. It signs the image on the computer, copies it, restarts the player and
+  reports which image runs. The player must already trust the signing key and hold the matching SSH key.
+
+  ```sh
+  python3 tools/update/over_ssh.py check PLAYER out/package --key KEY_FILE --key-id KEY_NAME
+  python3 tools/update/over_ssh.py install PLAYER out/package --key KEY_FILE --key-id KEY_NAME
+  ```
+
+- **By cable**, with SP Flash Tool and `MT6582_preserve_data_scatter.txt`, which keeps settings and library.
+
+An image that does not start is replaced by the previous one. Settings › System › Diagnostics ›
+Restore Previous System goes back by hand ([how updates work](docs/RECOVERY-AND-UPDATES.md)).
+
+### Tailscale
+
+Settings › Tailscale connects the player to a tailnet for one hour or until it is switched off. Sign in by scanning the
+code on the page. The connection is off until it is switched on. It accepts SSH only, and SSH needs a key on the player.
+
+### SSH over USB
+
+An image packaged with an SSH public key accepts root logins at `10.42.0.1` over the USB cable. The computer's side needs
+the address `10.42.0.2/24` ([instructions](docs/INSTALL.md#developers-ssh-over-usb)). Upstream's release contains no key.
+
+### Error reports
+
+Settings › System › Error Reports saves a report with personal data removed, or sends it when that is switched on
+([what a report contains](docs/ERROR-REPORTS.md)). Automatic reports reach a maintainer only from an image built with an
+upload key.
+
+### Going back to stock
+
+Flash the Innioasis package with SP Flash Tool ([instructions](docs/INSTALL.md#going-back-to-stock)). Copy music off
+first: stock Android has to format the storage again.
 
 ## Known issues
 
-- **Tested hardware.** One hardware revision has been tested closely (see [Supported hardware](#supported-hardware));
-  both screen types the Y2 ships with (GC9503V and ST7701S) are supported.
-- **Battery life in sleep** is about 2 mA overnight on the developer's player (estimated from the battery voltage);
-  stock is about 1.3 mA.
-- **Some players turned off by themselves during playback.** The cause is not found yet. If yours does, start it
-  again and send an error report.
-- **Bluetooth after a long pause:** with AirPods Pro, a pause longer than about 20 seconds drops the connection once;
-  they reconnect within seconds, but pressing play during those 20 seconds can stay silent until they are back.
-- **The speaker** uses the same volume as the headphones; its loudest step is the stock speaker's. Start low the
-  first time.
-- **Radio:** stations that stream only in HLS (such as the BBC) don't play yet.
-- **SD card as a USB stick** is experimental and tried with Linux only so far; switch it off if Windows or macOS has trouble with it.
-- **Going back to stock** doesn't restore the old storage format: copy your music off first; stock Android then has
-  to format that storage ([Storage](docs/STORAGE.md)).
+- **Hardware tested:** one revision has been tested closely. Both screen types (GC9503V and ST7701S) are supported.
+- **Sleep current:** about 2 mA overnight, estimated by upstream from the battery voltage. Stock uses about 1.3 mA.
+- **Power-off during playback:** some players turned off by themselves. The cause is not known. Start the player again
+  and save an error report.
+- **Bluetooth after a pause:** AirPods Pro disconnect once when a pause lasts more than about 20 seconds, and reconnect
+  within seconds.
+- **Speaker volume:** the speaker uses the headphones' volume setting. Start low the first time.
+- **Internet radio:** stations that stream only in HLS, such as the BBC, do not play.
+- **SD card as a USB stick:** experimental, and tried with Linux only.
 
-If something doesn't work, please [open an issue](https://github.com/SchulzCode/Y2Linux/issues) and send an error
-report (Settings → System → Error Reports). The full technical list is in the
-[current platform state](docs/CURRENT_PLATFORM_STATE.md), and every release has a plain-language report in
-[docs/validation](docs/DOCUMENTATION_CATALOG.md).
+The technical list is in the [current platform state](docs/CURRENT_PLATFORM_STATE.md). This fork has no issue tracker.
+Report a problem to [upstream](https://github.com/SchulzCode/Y2Linux/issues) only if it also occurs with upstream's
+release.
 
 ## Supported hardware
 
-The Innioasis Y2 (board `eastaeon82_wet_kk`, MediaTek MT6582, 7.8 GB eMMC) as shipped with Innioasis firmware
-**v3.2.0 FM (2026-08-13)**. Y2Linux replaces Android on the internal storage and leaves the bootloaders,
-calibration and factory partitions untouched. A Y2 with a different board, storage size or partition table is
-**not supported** until someone verifies it; please report your player's details in an issue.
+The Innioasis Y2 with board `eastaeon82_wet_kk`, MediaTek MT6582 and 7.8 GB eMMC, as shipped with firmware v3.2.0 FM
+(2026-08-13). A Y2 with another board, storage size or partition table is not supported. Y2Linux does not write the
+bootloaders, calibration or factory partitions.
 
-## For developers
+## Development
+
+### Build an image
+
+The build needs Linux x86_64, about 15 GB of free disk, Rust 1.99.0 and the packages listed in
+[BUILDING](docs/BUILDING.md#1-host-requirements). Y2Reborn must lie next to Y2Linux.
+
+```sh
+git clone https://github.com/unxmaal/Y2Linux.git
+git clone https://github.com/unxmaal/Y2Reborn.git
+cd Y2Linux
+python3 tools/build/prepare.py
+python3 tools/production/build.py --output out/y2-build
+```
+
+The same image can be built in containers with BuildKit. This needs a rootless docker under the context name `rootless`:
+
+```sh
+python3 tools/image/fetch.py
+python3 tools/image/build.py --linux . --reborn ../Y2Reborn --contexts out/contexts --out out/image \
+    --package out/package --stock INNIOASIS_FOLDER --public-key SSH_KEY.pub
+```
+
+Commit all changes first: both builds take the sources from commits. A package made with an SSH key is personal and is
+not to be shared. [BUILDING](docs/BUILDING.md) covers packaging, the recovery image, build times and releases.
+
+### Test
+
+```sh
+tools/development/host-tests.sh        # the platform's tests, on the host
+tools/development/platform-gate.sh     # must print GATE OK before a commit
+```
+
+Tests on a computer do not cover display, sound, radio or power. Those need a Y2.
+
+### Contribute
+
+Read [CONTRIBUTING](CONTRIBUTING.md) and the [coding standard](docs/CODING-STANDARD.md). Documentation starts at
+[docs/README.md](docs/README.md).
+
+### Components
 
 | | 1.0 Beta 9.3.81 (Baseline 344) |
 | --- | --- |
-| Git tag (both repositories) | `baseline-344` (previous: `baseline-343`); the GitHub release carries the first-install images, the signed over-the-air update and the GPL sources |
+| Git tag (both repositories) | `baseline-344` (previous: `baseline-343`), in upstream's repositories |
 | Release / kernel | `1.0.0-beta.9.3.81` / `6.18.56-y2linux-1.0.0-beta.9.3.81` (Linux 6.18 long-term line) |
 | Root filesystem | `2026.08-platform-v1.367` (Buildroot 2026.08) |
-| Platform | `y2-platform` (Rust 1.99): the battery, sleep, Wi-Fi, Bluetooth, storage, update, USB and report services; no Python on the player |
-| Player | Y2Reborn 1.0.0-beta.9.3.81 (Rust 1.99, OpenGL ES on the Mali-400 GPU through DRM + Lima, FFmpeg, SQLite) |
+| Platform | `y2-platform` (Rust 1.99): battery, sleep, Wi-Fi, Bluetooth, storage, update, USB and report services |
+| Player | Y2Reborn 1.0.0-beta.9.3.81 (Rust 1.99, OpenGL ES on the Mali-400 GPU through DRM and Lima, FFmpeg, SQLite) |
 | Bluetooth codecs | SBC, AAC (fdk-aac-free) and LDAC |
 | Main components | GCC 15.3 / glibc 2.44, Mesa 26.2.4, FFmpeg 9.0.2, BlueZ 5.87, OpenSSL 4.0.3 |
-| Images built from | Y2Linux `5398c12a`, Y2Reborn `f75a24ee` ([Beta 9.3.81 report](docs/validation/Y2-LINUX-1.0-BETA-9.3.81.md); every earlier release report is listed in the [documentation catalog](docs/DOCUMENTATION_CATALOG.md)) |
+| Upstream's release | Y2Linux `5398c12a`, Y2Reborn `f75a24ee` ([Beta 9.3.81 report](docs/validation/Y2-LINUX-1.0-BETA-9.3.81.md)) |
 
-- **[Make an app for Y2Linux](docs/developer/APP-GUIDE.md)** and
-  [submit it to the app store](https://schulzcode.github.io/Y2Reborn/apps/submit.html). It needs no change here and no
-  pull request.
-- **[Build from source](docs/BUILDING.md)**: host setup, the build, the first-install package and releases.
-- **[How to contribute](CONTRIBUTING.md)**: until 1.0 fixes and improvements to what is there (the
-  [feature baseline](docs/FEATURE-BASELINE.md)), each agreed in an issue before the pull request.
-- **[Coding standard](docs/CODING-STANDARD.md)** for the platform and Reborn; `tools/development/platform-gate.sh`
-  must print `GATE OK` before every commit.
-- Documentation starts at [docs/README.md](docs/README.md).
+### Source tree
 
 | Path | Contents |
 | --- | --- |
-| `kernel/` | Kernel configuration, device tree, platform drivers (`kernel/platform`, `kernel/usb`, `kernel/audio`) and the overlay patches applied to Linux 6.18 (`kernel/patches`) |
-| `buildroot/` | Buildroot external tree: defconfig, board overlays, local packages (Reborn, connectivity, MTP, updater) |
+| `kernel/` | Kernel configuration, device tree, platform drivers and the patches applied to Linux 6.18 |
+| `buildroot/` | Buildroot external tree: defconfig, board overlays, local packages |
 | `initramfs/` | Boot-time rescue and handover to the internal root filesystem |
-| `platform/` | `y2-platform`, the on-device platform service and CLI (Rust; [CONTRACT.md](platform/CONTRACT.md)) |
-| `sdk/` | The SDK for apps: `y2app`, the C library with its simulator, four example apps and a complete start screen (`launcher`) |
+| `platform/` | `y2-platform`, the on-device platform service and CLI ([CONTRACT.md](platform/CONTRACT.md)) |
 | `tools/build/` | Locked, network-isolated kernel build environment (bubblewrap) |
+| `tools/image/` | The build in containers |
 | `tools/production/` | Production build, packaging, validation and releases |
-| `tools/host/` | Tools for the owner's or a tester's computer (transfer, diagnostics, qualification, audio fixtures) |
-| `tools/connectivity/` | Wi-Fi/Bluetooth services and stock firmware provisioning |
-| `tests/` | Host and container test suites (`tools/production/tests.sh`) |
+| `tools/update/` | Signing and updates over SSH |
+| `tools/host/` | Tools for a computer connected to the player |
+| `tools/connectivity/` | Wi-Fi and Bluetooth services, stock firmware provisioning |
+| `tests/` | Host and container test suites |
 | `docs/` | Documentation |
 
 ## Licence
 
-Each source file carries its own SPDX licence identifier; the kernel drivers and patches are GPL-2.0, and Y2Reborn
-is MIT. Each release carries the corresponding sources of the packages in its images (Buildroot legal-info and the
-Linux archive). The proprietary MediaTek radio firmware is **not** in this repository or in any image: each player
-takes it from its owner's copy of the Innioasis firmware package
-([why](docs/INSTALL.md#why-the-innioasis-package)).
+Each source file carries its own SPDX licence identifier. The kernel drivers and patches are GPL-2.0; Y2Reborn is MIT.
+MediaTek's radio firmware is proprietary. It is not in this repository or in upstream's images: each player takes it from
+its owner's copy of the Innioasis package ([why](docs/INSTALL.md#why-the-innioasis-package)).
 
-This project is not affiliated with Innioasis or MediaTek. Flashing replaces the stock system; you do it at your
+This project is not affiliated with Innioasis or MediaTek. Flashing replaces the stock system and is done at the owner's
 own risk.
