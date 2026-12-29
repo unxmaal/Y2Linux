@@ -13,6 +13,12 @@ BUILDROOT_SOURCE=PROJECT/'.cache/sources' / ('buildroot-' + json.loads((PROJECT/
 STOCK=Path('/home/luca/Dokumente/Code/Y2Player/y2_v3.2.0_FM-20260813')
 RESTORE={'boot.img':'5ef1bdf28481ee0bf5f3528c1ddd91cf3f4d2d5f39e4d0ea049a8137a30f6af6','system.img':'5a7a92f3a95374f31abe8b3ddbd68c5c2ce5677547db3d1cbc21653d24c76989','userdata.img':'552e325ecf2faffeb9351022147bbfda3b7cebe25df491b2d732e85c5c68f27c'}
 
+def recovery_image(build,out):
+    # In every package: an update over the network brings it, and the first install of a public one writes it.
+    image=out/'RECOVERY.img';shutil.copyfile(build/'RECOVERY.img',image)
+    return {'file':image.name,'sha256':digest(image),'size_bytes':image.stat().st_size,'target_partition':'RECOVERY'}
+
+
 def data_image(build,seed,image,key):
     """The empty data filesystem with the owner's key, made with the build's own tools."""
     require(not seed.exists(),'fresh data seed required')
@@ -105,8 +111,7 @@ def main():
         payloads.append(entry)
     (out/'MT6582_Android_scatter.txt').write_text(make_public_scatter(stock) if a.public else make_scatter(stock,True))
     (out/'MT6582_preserve_data_scatter.txt').write_text(make_scatter(stock,False))
-    if a.public:
-        shutil.copyfile(a.build/'RECOVERY.img',out/'RECOVERY.img')
+    recovery=recovery_image(a.build,out)
     restoration=[]
     for partition,filename in [('BOOTIMG','boot.img'),('ANDROID','system.img'),('USRDATA','userdata.img')]:
         entry={'target_partition':partition,'source':filename if a.public else str(a.stock/filename),'size_bytes':(a.stock/filename).stat().st_size,'sha256':RESTORE[filename],'kind':'owner-proven FM factory source; not personalized Android backup'}
@@ -135,7 +140,7 @@ def main():
         config.write_text(config.read_text().replace(str(PROJECT),'/project'))
         (out/'metadata/source-notice.md').write_text(notice(PUBLIC,PROJECT,REBORN,True))
     manifest={'schema':'org.schulzcode.y2linux.release/v1',**versions,'status':'offline-validated candidate; manual physical acceptance pending','hardware_compatibility':{'vendor':'Innioasis','board':'Y2 eastaeon82_wet_kk','soc':'MT6582','emmc_user_capacity_bytes':7784103936,'capacity_semantics':'stock Android exported layout bound','emmc_physical_user_capacity_bytes':7818182656,'accepted_linux_user_sector_counts':[15203328],'stock_scatter_sha256':STOCK_SCATTER_SHA256,'other_revisions':'unsupported until their layout and hardware are verified'},'payloads':payloads,'normal_update_allowlist':['BOOTIMG','ANDROID'],'data_policy':'USRDATA persists; data template only for explicit first initialization/factory reset','runtime_kernel_write_allowlist':['ANDROID','USRDATA'],'application':reborn_application(versions['reborn_version']),'minimum_compatible_components':{'layout_version':1,'data_schema_version':1,'rootfs_abi':'armv7-eabihf-glibc','kernel_contract':'y2-platform-v1','rootfs_contract':'y2-platform-v1'},'preserved_paths':['/data','external microSD'],'restoration_sources':restoration,'debug_access':({'scope':'public package: no SSH key; personalize Y2DATA with tools/production/first_owner.py','public':True,'authorized_public_key_sha256':None,'private_key_packaged':False,'host_keys':'generated on device and persisted on Y2DATA'} if a.public else {'scope':'owner-personalized first-install data image; NOT a universal production credential','authorized_public_key_sha256':digest(a.public_key),'private_key_packaged':False,'host_keys':'generated on device and persisted on Y2DATA'}),'future_security':{'signature':None,'signing_key_id':None,'update_channel':None,'rollback_index':None},'profiles':{n:{'sha256':digest(out/n),'selected_partitions':[r['partition_name'] for r in scatter_rows((out/n).read_text()) if r['is_download']=='true']} for n in ('MT6582_Android_scatter.txt','MT6582_preserve_data_scatter.txt')},'radio_firmware':'not included; the owner copies system.img from the Innioasis Y2 package to the Firmware drive once'}
-    if a.public:manifest['recovery_image']={'file':'RECOVERY.img','sha256':digest(out/'RECOVERY.img'),'size_bytes':(out/'RECOVERY.img').stat().st_size,'target_partition':'RECOVERY'}
+    manifest['recovery_image']=recovery
     manifest['storage_addressing']=addressing_contract()
     if versions.get('feature_contract_version')==2:
         from tools.production.system_update import configuration_inventory

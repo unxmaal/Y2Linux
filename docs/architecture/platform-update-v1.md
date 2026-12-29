@@ -50,6 +50,8 @@ read/copied into build inputs or Y2. A maintainer uses the offline keygen/packag
 CLI; private-key output is never printed. Production release keys are a separate
 owner provisioning decision, not this development key renamed.
 
+This fork's images do not hold the development key: `tools/update/trust.json` has release keys only.
+
 Rotation/revocation is an immutable-rescue boundary: preprovision multiple public
 keys, then switch the signing key. Add/revoke keys in a reviewed BOOTIMG via the
 manual recovery flow before depending on that new trust state. Root-only updates
