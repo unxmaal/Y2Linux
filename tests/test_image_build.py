@@ -84,7 +84,7 @@ class Main(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.repo = self.root / 'repo'
         self.first = commit(self.repo, {
             'tools/build/inputs.lock.json': json.dumps(LOCK),
@@ -116,6 +116,19 @@ class Main(unittest.TestCase):
     def test_quality_comes_first_and_alone_and_the_long_checks_beside_the_build(self):
         self.run_main()
         self.assertEqual([line[line.index('--target') + 1] for line in self.lines], TARGETS)
+
+    def test_another_folder_or_name_does_not_change_what_the_cache_goes_by(self):
+        def keys(*more):
+            self.lines.clear()
+            self.run_main(*more)
+            return [[line[at + 1] for at, word in enumerate(line) if word == '--build-arg']
+                    for line in self.lines]
+        self.assertEqual(keys('--contexts', str(self.root / 'c2'), '--out', str(self.root / 'o2')),
+                         keys())
+        for option in ('--work', '--name'):
+            with self.subTest(option), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.run_main(option, '/x')
 
     def test_fresh_tests_get_a_value_not_used_before(self):
         def values():
