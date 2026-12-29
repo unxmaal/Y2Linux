@@ -167,7 +167,7 @@ FROM base AS br-config
 COPY --from=proj buildroot/Config.in buildroot/configs/y2_production_defconfig /in/
 COPY helpers/cfg.py /
 ARG VARIANT=private
-RUN --network=none for m in third codecs full small platform reborn; do \
+RUN --network=none for m in third codecs full small tailscale fonts platform reborn; do \
     python3 /cfg.py $m /in /$m $VARIANT || exit 1; done
 
 FROM base AS br-source
@@ -301,7 +301,7 @@ COPY helpers/rust.py /usr/local/lib/
 RUN --network=none --mount=type=bind,from=rust-dist,target=/dist \
     python3 /usr/local/lib/rust.py unpack /in/rust-toolchain.lock.json /dist /toolchain
 
-# Our packages, in three branches side by side. Each leaves in $OUT/carry what the root needs of
+# Our packages, in batches by how often they change, four of them side by side. Each leaves in $OUT/carry what the root needs of
 # its packages: stamps, file lists and own files. They share the jobs (jobs.sh).
 FROM codecs AS branch
 COPY helpers/branch.sh helpers/carry.py helpers/jobs.sh helpers/rsync_guard.sh /usr/local/lib/
@@ -310,20 +310,39 @@ COPY --chown=1000:1000 --parents --from=proj buildroot/external.desc buildroot/e
 FROM branch AS small
 COPY --chown=1000:1000 --parents --from=proj buildroot/package/y2-connectivity \
     buildroot/package/y2-gpu-check buildroot/package/y2-mtp buildroot/package/y2-update \
-    buildroot/package/y2-font-* buildroot/package/y2-tailscale tools/connectivity tools/update tools/usb \
+    tools/connectivity tools/update tools/usb \
     kernel/platform/connectivity/protocol.h kernel/platform/connectivity/calibration.h $PROJECT/
 COPY --chown=1000:1000 --parents --from=proj --exclude=**/reborn-splash* tools/graphics $PROJECT/
 COPY --chown=1000:1000 --from=br-config /small/Config.in $PROJECT/buildroot/
 COPY --chown=1000:1000 --from=br-config /small/y2_production_defconfig $PROJECT/buildroot/configs/
-COPY --chown=1000:1000 --parents --from=dl y2-* $BR2_DL_DIR/
+COPY --chown=1000:1000 --parents --from=dl y2-mtp $BR2_DL_DIR/
 COPY --chown=1000:1000 --from=linux-source /src/include/uapi/linux/openat2.h \
     $PROJECT/.cache/sources/linux-6.18/include/uapi/linux/
 COPY --chown=1000:1000 --from=kernel /headers/unistd-eabi.h \
     $OUT/kernel/arch/arm/include/generated/uapi/asm/
 ARG JOBS=
-RUN --network=none sh /usr/local/lib/branch.sh small y2-connectivity y2-font-noto-cjk \
-    y2-font-noto-emoji y2-font-noto-symbols y2-font-noto-symbols2 y2-gpu-check y2-mtp y2-tailscale \
+RUN --network=none sh /usr/local/lib/branch.sh small y2-connectivity y2-gpu-check y2-mtp \
     y2-update
+
+FROM branch AS tailscale
+COPY --chown=1000:1000 --parents --from=proj buildroot/package/y2-tailscale $PROJECT/
+COPY --chown=1000:1000 --from=br-config /tailscale/Config.in $PROJECT/buildroot/
+COPY --chown=1000:1000 --from=br-config /tailscale/y2_production_defconfig \
+    $PROJECT/buildroot/configs/
+COPY --chown=1000:1000 --parents --from=dl y2-tailscale $BR2_DL_DIR/
+ARG JOBS=
+RUN --network=none sh /usr/local/lib/branch.sh tailscale y2-tailscale
+
+FROM branch AS fonts
+# Only for the order, as programs below: this file is the same after every change of Tailscale.
+COPY --from=tailscale /tmp/wanted /tmp/after-tailscale
+COPY --chown=1000:1000 --parents --from=proj buildroot/package/y2-font-* $PROJECT/
+COPY --chown=1000:1000 --from=br-config /fonts/Config.in $PROJECT/buildroot/
+COPY --chown=1000:1000 --from=br-config /fonts/y2_production_defconfig $PROJECT/buildroot/configs/
+COPY --chown=1000:1000 --parents --from=dl y2-font-* $BR2_DL_DIR/
+ARG JOBS=
+RUN --network=none sh /usr/local/lib/branch.sh fonts y2-font-noto-cjk y2-font-noto-emoji \
+    y2-font-noto-symbols y2-font-noto-symbols2
 
 FROM branch AS platform
 COPY --chown=1000:1000 --parents --from=proj buildroot/package/y2-platform platform $PROJECT/
@@ -354,7 +373,7 @@ SH
 
 # The small programs post-build needs, made with the toolchain of the stages above.
 FROM codecs AS programs
-# Only for the order: a step more beside the three branches would be a job more.
+# Only for the order: a step more beside the branches would be a job more.
 COPY --from=small /tmp/wanted /tmp/after-small
 COPY --chown=1000:1000 --parents --from=proj tools/development/fbtest.c \
     tools/development/abi-check.c tools/development/audio-fixtures.py \
@@ -382,6 +401,8 @@ COPY --chown=1000:1000 --parents --from=proj buildroot/external.desc buildroot/e
 COPY --chown=1000:1000 --from=br-config /full/y2_production_defconfig $PROJECT/buildroot/configs/
 COPY --chown=1000:1000 --from=reborn Cargo.toml $REBORN/
 COPY --chown=1000:1000 --from=small $OUT/carry/buildroot/ $OUT/buildroot/
+COPY --chown=1000:1000 --from=tailscale $OUT/carry/buildroot/ $OUT/buildroot/
+COPY --chown=1000:1000 --from=fonts $OUT/carry/buildroot/ $OUT/buildroot/
 COPY --chown=1000:1000 --from=platform $OUT/carry/buildroot/ $OUT/buildroot/
 COPY --chown=1000:1000 --from=reborn-build $OUT/carry/buildroot/ $OUT/buildroot/
 # Without the fragment busybox was built with: it is in the third-party stage, whose key it is part
@@ -781,6 +802,8 @@ COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/config.third $WORK/Y2Linux/out
     $WORK/Y2Linux/out/$NAME/versions.json $WORK/Y2Linux/out/$NAME/kernel-source-commit /
 COPY --link --from=rootfs $WORK/Y2Linux/out/$NAME/logs /logs
 COPY --link --from=small $WORK/Y2Linux/out/$NAME/carry/logs /logs
+COPY --link --from=tailscale $WORK/Y2Linux/out/$NAME/carry/logs /logs
+COPY --link --from=fonts $WORK/Y2Linux/out/$NAME/carry/logs /logs
 COPY --link --from=platform $WORK/Y2Linux/out/$NAME/carry/logs /logs
 COPY --link --from=reborn-build $WORK/Y2Linux/out/$NAME/carry/logs /logs
 

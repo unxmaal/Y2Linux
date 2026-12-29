@@ -1,4 +1,4 @@
-"""cfg.py full|third|codecs|small|platform|reborn <in-dir> <out-dir> [public|private]: the
+"""cfg.py full|third|codecs|small|tailscale|fonts|platform|reborn <in-dir> <out-dir> [public|private]: the
 Config.in and defconfig each stage is given. A branch mode holds the third-party set and only that
 branch's packages. public turns aptX off in every mode but third: the third-party stage is the
 same for both codec sets (see codecs.sh)."""
@@ -26,9 +26,11 @@ if mode in ('third', 'codecs'):
     lines += ['BR2_PACKAGE_%s=y' % s for s in SELECTS]
     (dst/'Config.in').write_text(''.join(l for l in menu
                                          if not re.search(OUR_DIRS, l)))
-BRANCH = {'small': r'(Y2_CONNECTIVITY|Y2_GPU_CHECK|Y2_UPDATE|Y2_MTP|Y2_TAILSCALE|Y2_FONT_\w+)',
+BRANCH = {'small': r'(Y2_CONNECTIVITY|Y2_GPU_CHECK|Y2_UPDATE|Y2_MTP)',
+          'tailscale': r'Y2_TAILSCALE', 'fonts': r'Y2_FONT_\w+',
           'platform': r'Y2_PLATFORM', 'reborn': r'REBORN'}
-BRANCH_DIRS = {'small': r'package/(y2-connectivity|y2-gpu-check|y2-update|y2-mtp|y2-tailscale|y2-font-[\w-]+)/',
+BRANCH_DIRS = {'small': r'package/(y2-connectivity|y2-gpu-check|y2-update|y2-mtp)/',
+               'tailscale': r'package/y2-tailscale/', 'fonts': r'package/y2-font-[\w-]+/',
                'platform': r'package/y2-platform/', 'reborn': r'package/reborn/'}
 if mode in BRANCH:
     lines = [l for l in lines if not re.match(r'(# )?BR2_PACKAGE_' + OURS + r'[= ]', l)
