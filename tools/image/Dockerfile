@@ -310,9 +310,8 @@ COPY --chown=1000:1000 --parents --from=proj buildroot/external.desc buildroot/e
 FROM branch AS small
 COPY --chown=1000:1000 --parents --from=proj buildroot/package/y2-connectivity \
     buildroot/package/y2-gpu-check buildroot/package/y2-mtp buildroot/package/y2-update \
-    tools/connectivity tools/update tools/usb \
+    buildroot/package/y2-session tools/connectivity tools/graphics tools/update tools/usb \
     kernel/platform/connectivity/protocol.h kernel/platform/connectivity/calibration.h $PROJECT/
-COPY --chown=1000:1000 --parents --from=proj --exclude=**/reborn-splash* tools/graphics $PROJECT/
 COPY --chown=1000:1000 --from=br-config /small/Config.in $PROJECT/buildroot/
 COPY --chown=1000:1000 --from=br-config /small/y2_production_defconfig $PROJECT/buildroot/configs/
 COPY --chown=1000:1000 --parents --from=dl y2-mtp $BR2_DL_DIR/
@@ -322,7 +321,7 @@ COPY --chown=1000:1000 --from=kernel /headers/unistd-eabi.h \
     $OUT/kernel/arch/arm/include/generated/uapi/asm/
 ARG JOBS=
 RUN --network=none sh /usr/local/lib/branch.sh small y2-connectivity y2-gpu-check y2-mtp \
-    y2-update
+    y2-session y2-update
 
 FROM branch AS tailscale
 COPY --chown=1000:1000 --parents --from=proj buildroot/package/y2-tailscale $PROJECT/
@@ -359,7 +358,7 @@ SH
 
 FROM branch AS reborn-build
 COPY --chown=1000:1000 --parents --from=proj buildroot/package/reborn \
-    tools/graphics/reborn-splash*.[ch] tools/production/application.py $PROJECT/
+    tools/production/application.py $PROJECT/
 COPY --chown=1000:1000 --from=br-config /reborn/Config.in $PROJECT/buildroot/
 COPY --chown=1000:1000 --from=br-config /reborn/y2_production_defconfig $PROJECT/buildroot/configs/
 COPY --chown=1000:1000 --from=reborn . $REBORN/
@@ -539,7 +538,7 @@ FROM test-base AS platform-test
 # The crates' tests read files all over the repository, and two of Reborn's.
 # Of tests only what the recorded cases are: a change of any other test does not run all this again.
 COPY --chown=1000:1000 --parents --from=proj platform tests/platform_golden.py \
-    tests/platform_recorded.py \
+    tests/platform_front.py tests/platform_recorded.py \
     tests/platform_goldens tests/platform_cases tests/test_platform_differential.py \
     tests/test_platform_argparse.py tests/test_platform_devices.py \
     tests/test_platform_observation.py tests/test_platform_power_rpc.py \
@@ -708,7 +707,7 @@ SH
 # licence folder of the root above, and its programs checked under qemu. What rootfs lacks of our packages'
 # sources is added whole: a missing file would be missing in the source archives.
 FROM rootfs AS legal-run
-COPY --chown=1000:1000 --parents --from=proj tools/connectivity tools/graphics tools/update tools/usb platform \
+COPY --chown=1000:1000 --parents --from=proj tools/connectivity tools/graphics tools/update tools/usb platform sdk \
     tools/production/check_elf.py tools/production/check_installed_arm.py $PROJECT/
 COPY --chown=1000:1000 --from=reborn . $REBORN/
 COPY --chown=1000:1000 --parents --from=dl y2-* $BR2_DL_DIR/

@@ -22,7 +22,7 @@ fn answers(succeed: bool) -> Answers {
     let stage = |name| ["/usr/sbin/y2-platform", "boot-stage", name];
     let argvs: Vec<Vec<&str>> = vec![
         stage("shutdown_pending").to_vec(),
-        vec!["/etc/init.d/S90reborn", "stop"],
+        vec!["/etc/init.d/S90y2-session", "stop"],
         vec!["/usr/sbin/y2-platform", "time-remember"],
         vec!["/bin/busybox", "sync"],
         vec!["/etc/init.d/S41y2-connectivity", "stop-wifi"],
@@ -63,7 +63,7 @@ fn player_watching_the_panel() -> (Fixture, Arc<Mutex<Option<String>>>) {
     let noted = seen.clone();
     let fixture = fixture
         .responding(move |argv, _| {
-            if argv == ["/etc/init.d/S90reborn", "stop"] {
+            if argv == ["/etc/init.d/S90y2-session", "stop"] {
                 *noted.lock().unwrap() = std::fs::read_to_string(&node).ok();
             }
             Outcome {
@@ -149,19 +149,13 @@ fn trail(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
-/// A Reborn process as `process_identity` reads it, started at tick `start`.
+/// Reborn in front, its process started at tick `start`.
 fn reborn(fixture: &Fixture, start: u32) {
-    fixture.put("/run/y2/player/process.pid", "123").put(
+    crate::testing::front(fixture, 123, 900);
+    fixture.put(
         "/proc/123/stat",
         &format!("123 (reborn) S {} {start}", ["0"; 18].join(" ")),
     );
-    if !fixture.exists("/proc/123/exe") {
-        std::os::unix::fs::symlink(
-            fixture.path("/usr/bin/reborn"),
-            fixture.path("/proc/123/exe"),
-        )
-        .unwrap();
-    }
 }
 
 #[test]
@@ -300,8 +294,8 @@ fn shutdown_steps_reach_pmsg_and_stage_writes_get_three_seconds() {
             "long_press_reset kept_without_watchdog",
             "begin journal_pending",
             "journal_pending injected_failure",
-            "begin S90reborn",
-            "S90reborn injected_failure",
+            "begin S90y2-session",
+            "S90y2-session injected_failure",
             "begin kill",
             "begin backlight",
             "begin time_remember",

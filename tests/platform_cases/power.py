@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 
+import platform_front as front
+
 REPOSITORY = Path(__file__).resolve().parents[2]
 OVERLAY = REPOSITORY / 'buildroot/board/y2/production-overlay/etc/y2linux'
 UUID = (r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '<uuid>')
@@ -13,8 +15,8 @@ UI = '/data/system/platform/battery-ui.json'
 SHUTDOWN = '/run/y2/shutdown.json'
 METADATA = '/sys/firmware/y2_boot/metadata'
 REBORN_PID = 4242
-# A Reborn process as process_identity reads it (/usr/bin/reborn links to this exe: fixture()).
-REBORN = {'/run/y2/player/process.pid': '%d\n' % REBORN_PID, '/proc/%d/exe' % REBORN_PID: '',
+# Reborn in front, and its process.
+REBORN = {front.RECORD: front.record(REBORN_PID, 4242),
           '/proc/%d/stat' % REBORN_PID: '%d (reborn) S 1 %d %d 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 3 0 4242 1000 50\n'
           % (REBORN_PID, REBORN_PID, REBORN_PID)}
 
@@ -53,7 +55,7 @@ def answers(*argvs, ok=True):
 
 
 STAGE = ['/usr/sbin/y2-platform', 'boot-stage']
-STEPS_OK = answers(STAGE + ['shutdown_pending'], ['/etc/init.d/S90reborn', 'stop'],
+STEPS_OK = answers(STAGE + ['shutdown_pending'], ['/etc/init.d/S90y2-session', 'stop'],
                    ['/usr/sbin/y2-platform', 'time-remember'], ['/bin/busybox', 'sync'],
                    *[['/etc/init.d/S41y2-connectivity', 'stop-' + n] for n in ('wifi', 'bluetooth', 'daemon')],
                    STAGE + ['shutdown_complete'])
@@ -214,11 +216,3 @@ def __getattr__(name):
 # tests/test_platform_power_rpc.py's power socket conversation (one golden).
 CONVERSATION = 'power-conversation'
 GOLDEN_NAMES = (CONVERSATION,)
-
-
-def fixture(root):
-    """/usr/bin/reborn resolves to the exe of the Reborn process the cases name (REBORN): process_identity
-    compares the two after Path.resolve()."""
-    reborn = root / 'usr/bin/reborn'
-    reborn.parent.mkdir(parents=True, exist_ok=True)
-    reborn.symlink_to(os.path.relpath(root / 'proc' / str(REBORN_PID) / 'exe', reborn.parent))

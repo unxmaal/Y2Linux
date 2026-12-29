@@ -329,6 +329,12 @@ pub const COMMANDS: &[Command] = &[
         int_option("--tracks", 1000).choices(&["1000", "10000", "20000"]),
         flag("--scan"),
     ]),
+    command("session-daemon", &[]),
+    command("app", &[
+        positional("action").choices(&["list", "install", "remove", "open", "close", "home"]),
+        option("--id").help("remove, open and home: the program"),
+        option("--from").help("install: the folder with the program's manifest.json"),
+    ]).help("programs on the player (docs/planning/PROGRAMS-PLAN.md)"),
     command("collect", &[
         int_option("--seconds", 60),
         int_option("--interval", 5),

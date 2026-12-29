@@ -1,0 +1,3 @@
+wait 200
+shot 1-storages
+end

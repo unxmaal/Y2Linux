@@ -6,6 +6,23 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 macro_rules! signal_wake {
+    // For a loop that polls the pipe itself.
+    (polled) => {
+        $crate::signal_wake::signal_wake!();
+
+        impl SignalWake {
+            /// The pipe's reading end, for the loop's poll.
+            pub(super) fn fd(&self) -> std::os::fd::RawFd {
+                std::os::fd::AsRawFd::as_raw_fd(&self.read)
+            }
+
+            /// Empty the pipe (each signal left one byte).
+            pub(super) fn drain(&self) {
+                let mut buffer = [0u8; 4096];
+                let _ = y2p_core::sys::read(std::os::fd::AsFd::as_fd(&self.read), &mut buffer);
+            }
+        }
+    };
     () => {
         pub(super) static RUNNING: std::sync::atomic::AtomicBool =
             std::sync::atomic::AtomicBool::new(true);
@@ -52,17 +69,6 @@ macro_rules! signal_wake {
                     _write: write,
                     previous,
                 })
-            }
-
-            /// The pipe's reading end, for the loop's poll.
-            pub(super) fn fd(&self) -> std::os::fd::RawFd {
-                std::os::fd::AsRawFd::as_raw_fd(&self.read)
-            }
-
-            /// Empty the pipe (each signal left one byte).
-            pub(super) fn drain(&self) {
-                let mut buffer = [0u8; 4096];
-                let _ = y2p_core::sys::read(std::os::fd::AsFd::as_fd(&self.read), &mut buffer);
             }
         }
 

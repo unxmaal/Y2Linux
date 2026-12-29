@@ -13,7 +13,7 @@
   },
   {
    "argv": [
-    "/etc/init.d/S90reborn",
+    "/etc/init.d/S90y2-session",
     "stop"
    ],
    "timeout": 3.0
@@ -129,7 +129,7 @@
        "ok": true,
        "reason": null
       },
-      "S90reborn": {
+      "S90y2-session": {
        "ok": true,
        "reason": null
       },
@@ -237,8 +237,8 @@
      "<clock> shutdown long_press_reset ok",
      "<clock> shutdown begin journal_pending",
      "<clock> shutdown journal_pending ok",
-     "<clock> shutdown begin S90reborn",
-     "<clock> shutdown S90reborn ok",
+     "<clock> shutdown begin S90y2-session",
+     "<clock> shutdown S90y2-session ok",
      "<clock> shutdown begin kill",
      "<clock> shutdown begin backlight",
      "<clock> shutdown begin time_remember",
@@ -298,7 +298,7 @@
        "ok": true,
        "reason": null
       },
-      "S90reborn": {
+      "S90y2-session": {
        "ok": true,
        "reason": null
       },

@@ -1,0 +1,220 @@
+# Make an app
+
+<!-- knowledge-base-scope: source-contract -->
+> **Source-contract scope.** Program interface 2, in Beta 9.3.80 and later. The tool:
+> [`sdk/y2app`](../../sdk/y2app). The library: [`sdk/c`](../../sdk/c). What happens underneath:
+> [Programs on Y2Linux](PROGRAMS.md).
+
+An app is a small C or C++ program. It has the screen (480 × 360), the wheel and the buttons to itself, and with
+permissions also sound, the internet, the music and books on the player, and the motor. You write and try it on your
+computer; a player is only needed at the end.
+
+## 1. Get the tools
+
+Linux, or Windows with WSL. On Debian and Ubuntu:
+
+```sh
+sudo apt install git python3 gcc libsdl2-dev pkg-config gcc-arm-linux-gnueabihf
+git clone --depth 1 https://github.com/SchulzCode/Y2Linux
+export PATH="$PATH:$PWD/Y2Linux/sdk"
+```
+
+Another compiler for the player: `Y2_CC=/path/to/arm-…-gnueabihf-gcc`.
+
+## 2. An app in a minute
+
+```sh
+y2app new "My App"
+y2app sim my-app
+```
+
+The first line makes the folder `my-app` with an app that works. The second opens it in a window:
+
+| On the player | In the window |
+|---|---|
+| Wheel | Up and down, or the mouse wheel |
+| Select | Enter |
+| Back (hold: leave) | Esc |
+| Previous, Next, Play | Left, Right, Space |
+| Power (screen off and on) | F1 |
+
+Change `main.c`, run `y2app sim` again. Mistakes with memory stop the app there and say in which line, before they
+become a crash on a player.
+
+## 3. How an app is built up
+
+```c
+#include "y2program.h"
+
+int main(void) {
+    y2_program *p = y2_open();
+    if (!p) return 1;
+    draw(p);                              /* yours: y2_fill, y2_text, ..., then y2_present(p) */
+    for (;;) {
+        y2_event e = y2_wait(p, -1);      /* sleeps until something happens */
+        if (e.kind == Y2_END) break;      /* the player wants the app to end: save, leave */
+        if (e.kind == Y2_PRESSED) { /* e.button: Y2_SELECT, Y2_WHEEL_ON, ... */ }
+        draw(p);
+    }
+    y2_close(p);
+}
+```
+
+Two rules matter:
+
+- **On `Y2_END`, leave within five seconds.** After that the player ends the app.
+- **Wait with `y2_wait`, never with a loop or `sleep`.** An app that waits costs no battery. For a clock or an animation
+  give it a time (`y2_wait(p, 1000)`), and stop the animation while `y2_lit(p)` is false.
+
+Every function is explained in [`y2program.h`](../../sdk/c/y2program.h).
+
+**Shapes and pictures.** `y2_line`, `y2_disc` and `y2_ring` have smooth edges, and `y2_shade` lets the picture below shine
+through. Put PNG or JPEG files into the folder `assets`:
+
+```c
+size_t size;
+int w, h;
+char *file = y2_asset("ship.png", &size);
+uint32_t *ship = file ? y2_picture(file, size, &w, &h) : NULL;
+free(file);
+if (ship) y2_image(p, 100, 80, w, h, ship);     /* y2_image_part: one of many in a larger picture */
+```
+
+Read a picture once and keep it, not for every frame. `y2_resize` makes a photo fit the screen.
+
+**Text.** `y2_text_sized` has three sizes. For any other size, or for Chinese, Japanese or Korean, put a font that may be
+passed on into `assets` and use `y2_font_open` and `y2_font_text`. Arabic, Hebrew and Indic scripts need more than a font
+and don't come out right.
+
+**Games.** Draw a frame, `y2_present`, then `y2_wait(p, 1)` until it says `Y2_NOTHING`, and measure the time between frames
+with `y2_ms`. `y2_present` waits for the screen, so there is no need for a timer. The wheel sends at most about 33 steps
+a second, and a fast turn has short gaps: ask for careful turning, not for speed.
+
+## 4. Pages you don't have to draw
+
+`#include "y2ui.h"` for the usual ones. Each draws, waits and comes back with the answer:
+
+| | |
+|---|---|
+| `y2_menu` | A list to choose from |
+| `y2_message` | A text to read, scrolled by the wheel |
+| `y2_confirm` | A question with Cancel |
+| `y2_enter_text` | Writing with the wheel |
+| `y2_working` | "Loading …", with or without a bar |
+
+They answer `Y2_WENT_BACK` for Back and `Y2_MUST_END` when the app has to end. Colours: `y2_style`.
+
+## 5. Permissions
+
+An app gets nothing beyond the screen and the buttons unless its `manifest.json` names it. The owner reads the list before
+installing, so ask for what you use and nothing else.
+
+| Permission | What it gives | Functions |
+|---|---|---|
+| `sound` | Playing sound, and its volume | `y2_sound_open`, `y2_sound_write`, `y2_play`, `y2_volume` |
+| `network` | The internet, while Wi-Fi is on | `y2_fetch`, `y2_request`, or sockets of your own |
+| `files` | **Reading** Internal Storage and the SD card | `y2_open_file`, `y2_list` |
+| `vibration` | The motor | `y2_vibrate` |
+
+The app's own files need none: `y2_save` and `y2_load`. They stay when the app is updated and go when it is removed.
+
+An app is a user of its own on the player. It can't read other apps, the player's settings or passwords, can't change
+your music, can't use Bluetooth, and can't start or stop anything. It cannot do more by trying: a call it may not make
+fails with `EACCES` or `EPERM`, and very few end the app.
+
+**Sound.** `y2_sound_write` takes what fits, about 0.2 seconds, and returns how much that was. Fill it, then
+`y2_wait(p, 40)`, and so on. It returns -1 when the headphones were pulled out: stop then. The player sets the
+output and has a ceiling on the volume. Playing with the screen off works; the player stays awake while sound is open, so
+close it when the app is paused.
+
+For a game use `y2_play` instead: up to 16 sounds over one another, each once or in a loop, more to the left or the right.
+Call `y2_play_on` at least every 20 ms. A sound is heard about 0.1 s after `y2_play`. For music, `y2_play_in` begins a
+note at an exact frame and `y2_play_clock` says which frame it is. Bluetooth headphones play nothing
+from an app, so show or vibrate what matters as well.
+
+**The internet.** `y2_fetch` waits for the answer, so show `y2_working` before it. Wi-Fi is often off: say so and offer to
+try again. Never put a secret key in an app; everyone can read it there.
+
+`y2_request` sends something, with headers of your own: `y2_request(p, url, &(y2_ask){.data = text, .size = strlen(text)},
+&body, &size)`. It never goes on to another address by itself, so what the owner wrote stays with the server you named.
+`y2_url_text` makes a search word fit into an address.
+
+## 6. manifest.json
+
+```json
+{
+  "schema": 1,
+  "id": "my-app",
+  "name": "My App",
+  "version": "1",
+  "api": 2,
+  "role": "app",
+  "exec": "my-app",
+  "description": "What it does, in a sentence.",
+  "permissions": ["sound"]
+}
+```
+
+Keep `id` for good: it is the app's folder and its saved files. `version` is any short text. Pictures and other data go
+into a folder `assets`; the app finds them there (`fopen("assets/…")`). A `LICENSE` file travels along too.
+
+Put a picture named `icon.png` beside it: square, 80 to 512 pixels wide (160 is best), at most 256 KB. The player rounds
+its corners. Without one the app shows the first letter of its name.
+
+## 7. On a player
+
+```sh
+y2app install my-app --to /media/you/SDCARD
+```
+
+Then on the player: **Home > Apps > My App > Install** (or hold Back on Home, then **All Apps**), and **Open**. `y2app pack` makes a zip to give to others
+instead; its `Apps` folder goes onto Internal Storage or the SD card.
+
+If it ends by itself, the last lines it wrote to `stderr` are on the player in
+`/data/logs/session/<id>/startup-last.jsonl`.
+
+## 8. Examples to copy from
+
+| | Shows |
+|---|---|
+| [hello](../../sdk/hello/hello.c) | The smallest app |
+| [metronome](../../sdk/metronome/metronome.c) | Sound that goes on with the screen off, saving |
+| [reader](../../sdk/reader/reader.c) | Files, lists, a long text |
+| [news](../../sdk/news/news.c) | The internet, writing with the wheel |
+
+`y2app sim reader --files FOLDER` uses `FOLDER/internal` and `FOLDER/sd` as the storages.
+
+## 9. Pictures without a window
+
+`screenshots.txt` in the app's folder says what to press; `y2app sim my-app --shots pictures` runs it and writes PNGs:
+
+```
+wait 700
+shot 1-start
+wheel 3
+select
+wait 300
+shot 2-list
+end
+```
+
+Steps: `select`, `back`, `play`, `next`, `previous`, `wheel N` (minus: back), `wait MS`, `shot NAME`, `dark`, `light`,
+`end`. The store takes its pictures this way too.
+
+## 10. Into the store
+
+Put the source into a public Git repository and fill in the
+[form](https://github.com/SchulzCode/Y2Reborn/issues/new?template=11-app.yml). [Submit an app](https://schulzcode.github.io/Y2Reborn/apps/submit.html) explains
+each field and has a list to go through before. Your app is built from that source, never from a program you send. What it has to keep to, and what happens then:
+[The app store](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/APP-STORE.md).
+
+Before you submit, `y2app check` finds most of what the store would send back.
+
+## What doesn't work
+
+- **Text** in Arabic, Hebrew or Indic scripts, and emoji. The built-in letters are Latin, Greek and Cyrillic; Chinese,
+  Japanese and Korean need a font in the app.
+- **In the background:** an app ends when you leave it, and Reborn's music stops while it is open.
+- **Bluetooth headphones, FM and writing to the storages.**
+- **Python, JavaScript, .NET and Java:** the player has none of them. Rust, Go or Zig can speak the
+  [session's protocol](PROGRAMS.md#the-session-socket) themselves, for apps you share on your own; the store builds C and C++.

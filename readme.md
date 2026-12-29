@@ -21,16 +21,16 @@ that needs no account and no phone. Stock Android can be put back later.
 | Sound | Five-band equalizer, profiles for 48 headphones (AutoEq), volume normalization (ReplayGain), three headphone levels, internal speaker. |
 | Wireless | Bluetooth headphones (SBC, AAC, LDAC), internet radio, music copying over Wi-Fi, Last.fm. FM radio on Y2 revisions whose hardware receives it. |
 | Spoken word | Audiobooks and podcast files with chapters, a saved position and a speed per book, and a sleep timer. |
-| Appearance | 23 skins. More can be copied onto the player. |
+| Appearance | 23 skins. More can be copied onto the player or taken from the skin store on it. |
 | Power | Deep sleep with the screen off; Power wakes the player in about half a second. |
 
 ## What this fork adds
 
-This repository is a fork of [SchulzCode/Y2Linux](https://github.com/SchulzCode/Y2Linux), based on its 1.0 Beta 9.3.73.
+This repository is a fork of [SchulzCode/Y2Linux](https://github.com/SchulzCode/Y2Linux), based on its 1.0 Beta 9.3.81.
 The picture compares the two as of 29 December 2026.
 
 <p align="center">
-  <img src="docs/images/fork-features.png" alt="Two boxes of features side by side, upstream and this fork. Both: Cover Flow, audiobooks, lyrics, internet and FM radio, Bluetooth, equalizer, sleep timer, Last.fm, skins. Only upstream: skin store, app store, app sandbox, app toolkit. Only this fork: star ratings, smart playlists, a podcasts folder, visualizers, stopwatch and timer, Hold lock, Tailscale access, updates over SSH, a player without root, container builds." width="100%">
+  <img src="docs/images/fork-features.png" alt="Two boxes of features side by side, upstream and this fork. Both: Cover Flow, audiobooks, lyrics, internet and FM radio, Bluetooth, equalizer, sleep timer, Last.fm, skins, skin store. Only upstream: app store, app sandbox, app toolkit. Only this fork: star ratings, smart playlists, podcasts, visualizers, stopwatch and timer, Hold lock, Tailscale access, updates over SSH, a player without root, photos." width="100%">
 </p>
 
 - **In the player:** star ratings, smart playlists, a podcasts folder, visualizers, a stopwatch and timer, and a lock for
@@ -228,16 +228,16 @@ Read [CONTRIBUTING](CONTRIBUTING.md) and the [coding standard](docs/CODING-STAND
 
 ### Components
 
-| | 1.0 Beta 9.3.73 (Baseline 326) |
+| | 1.0 Beta 9.3.81 (Baseline 344) |
 | --- | --- |
-| Git tag (both repositories) | `baseline-326` (previous: `baseline-325`), in upstream's repositories |
-| Release / kernel | `1.0.0-beta.9.3.73` / `6.18.56-y2linux-1.0.0-beta.9.3.73` (Linux 6.18 long-term line) |
-| Root filesystem | `2026.08-platform-v1.349` (Buildroot 2026.08) |
+| Git tag (both repositories) | `baseline-344` (previous: `baseline-343`), in upstream's repositories |
+| Release / kernel | `1.0.0-beta.9.3.81` / `6.18.56-y2linux-1.0.0-beta.9.3.81` (Linux 6.18 long-term line) |
+| Root filesystem | `2026.08-platform-v1.367` (Buildroot 2026.08) |
 | Platform | `y2-platform` (Rust 1.99): battery, sleep, Wi-Fi, Bluetooth, storage, update, USB and report services |
-| Player | Y2Reborn 1.0.0-beta.9.3.73 (Rust 1.99, OpenGL ES on the Mali-400 GPU through DRM and Lima, FFmpeg, SQLite) |
+| Player | Y2Reborn 1.0.0-beta.9.3.81 (Rust 1.99, OpenGL ES on the Mali-400 GPU through DRM and Lima, FFmpeg, SQLite) |
 | Bluetooth codecs | SBC, AAC (fdk-aac-free) and LDAC |
 | Main components | GCC 15.3 / glibc 2.44, Mesa 26.2.4, FFmpeg 9.0.2, BlueZ 5.87, OpenSSL 4.0.3 |
-| Upstream's release | Y2Linux `91854a32`, Y2Reborn `59302735` ([Beta 9.3.73 report](docs/validation/Y2-LINUX-1.0-BETA-9.3.73.md)) |
+| Upstream's release | Y2Linux `5398c12a`, Y2Reborn `f75a24ee` ([Beta 9.3.81 report](docs/validation/Y2-LINUX-1.0-BETA-9.3.81.md)) |
 
 ### Source tree
 

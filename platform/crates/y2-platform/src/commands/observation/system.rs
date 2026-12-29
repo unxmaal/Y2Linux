@@ -362,7 +362,7 @@ pub fn system(root: &Root) -> Result<System, Failure> {
         usb,
         update: crate::commands::service::update::journal_status(root),
         radio_firmware: crate::commands::service::radiofw::status(root),
-        reborn_supervisor: root.json("/data/logs/player/supervisor-last.json"),
+        reborn_supervisor: root.json("/data/logs/session/supervisor-last.json"),
     })
 }
 

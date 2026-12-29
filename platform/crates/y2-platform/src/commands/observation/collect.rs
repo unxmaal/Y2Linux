@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::snapshot::readiness::Readiness;
 use super::{
-    process_identity, reborn_metrics,
+    reborn_metrics,
     snapshot::{snapshot, utilization, Snapshot},
     util,
 };
@@ -86,7 +86,7 @@ pub fn run(root: &Root, options: &Options) -> Outcome {
         let sample_start = clock::monotonic();
         let mut pids = options.pids.clone();
         if options.reborn {
-            if let Some((pid, _)) = process_identity(root, "process", "/usr/bin/reborn") {
+            if let Some(pid) = y2p_core::front::program(root).map(|program| program.pid) {
                 if !pids.contains(&pid) {
                     pids.push(pid);
                     pids.truncate(32);

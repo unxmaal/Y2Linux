@@ -12,15 +12,11 @@ const REBORN: i64 = 123;
 /// A fixture on which Reborn runs as process 123.
 fn player() -> (Fixture, Coordinator) {
     let fixture = Fixture::new();
-    fixture
-        .put("/proc/sys/kernel/random/boot_id", "one")
-        .put("/run/y2/player/process.pid", "123")
-        .put(
-            "/proc/123/stat",
-            &format!("123 (reborn) S {} 900", ["0"; 18].join(" ")),
-        );
-    let exe = fixture.path("/proc/123/exe");
-    std::os::unix::fs::symlink(fixture.path("/usr/bin/reborn"), exe).unwrap();
+    fixture.put("/proc/sys/kernel/random/boot_id", "one").put(
+        "/proc/123/stat",
+        &format!("123 (reborn) S {} 900", ["0"; 18].join(" ")),
+    );
+    crate::testing::front(&fixture, 123, 900);
     let coordinator = Coordinator::new(&fixture.root);
     (fixture, coordinator)
 }

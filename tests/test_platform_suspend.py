@@ -17,6 +17,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from platform_golden import SKIP, check_all, read_golden, run_case, rust_binary, touched  # noqa: E402
 from platform_cases import suspend  # noqa: E402
+import platform_front as front  # noqa: E402
 import test_platform_differential as base  # noqa: E402
 
 
@@ -26,6 +27,8 @@ class Reborn:
     def __init__(self, root, answers):
         self.path = root / 'run/reborn/control.sock'
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        (root / 'run/y2').mkdir(parents=True, exist_ok=True)
+        (root / 'run/y2/front.json').write_text(front.record(4242, 1))
         self.log = root / 'run/reborn/requests.jsonl'
         self.answers = answers
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

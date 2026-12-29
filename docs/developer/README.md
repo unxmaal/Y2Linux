@@ -1,9 +1,8 @@
 # Developing for Y2Linux
 
-Status: preliminary developer documentation, 2026-11-29. A separately
-distributed SDK, third-party permission policy, application installer and
-application lifecycle are not yet established. This guide describes existing
-interfaces and the proposed direction, not a new supported plugin API.
+Status: 2026-12-29. **[Make an app](APP-GUIDE.md)** is the guide to the SDK, from an empty folder to the
+store. [Programs on Y2Linux](PROGRAMS.md) is the contract underneath: manifest, permissions, isolation, the session
+socket, homes. This page describes the platform's other interfaces.
 
 ## Start here
 
@@ -86,20 +85,20 @@ not replace device testing for display, audio, power or radio behavior.
 | Reborn UI, playback and direct device access | Internal implementation, not a stable extension ABI. |
 | Runtime and persistent records | Consult the contract; do not write internal records directly or assume filesystem paths grant access. |
 
-Native execution does not sandbox third-party code. Do not run untrusted
-binaries as root or bypass the platform's device ownership.
+An installed app runs isolated, with the permissions its manifest names ([who a program runs
+as](PROGRAMS.md#who-a-program-runs-as)). A program with `full_access`, a start screen, or a binary you start from a shell
+runs as root: do not run one you don't trust.
 
-## Proposed SDK direction
+## The SDK
 
-Reuse the existing CLI and canonical contract types before adding new
-abstractions. Candidate deliverables are version-matched cross-build guidance,
-small client helpers with deadlines and output limits, typed examples, and a
-reviewed list of supported interfaces and permissions. The public compatibility
-policy, privilege boundary, distribution method and coexistence with Reborn
-remain design decisions. No WASM runtime, plugin manager or community plugin
-store is currently planned.
+[`sdk/`](../../sdk) is the SDK for programs of your own in C and C++: screen, buttons, ready-made pages, sound, internet and files, a
+simulator and the tool `y2app`, with examples.
+[PROGRAMS.md](PROGRAMS.md) says how they are packed, installed and ended, and how they share the player with Reborn
+(one program is in front at a time). For everything else use the CLI above. Its commands can still change between
+releases; the program interface has a number (`api` in the manifest) and refuses what it doesn't know. No WASM runtime
+and no plugins inside Reborn are planned. Apps reach players through [the app store](https://schulzcode.github.io/Y2Reborn/apps/).
 
-Before publishing an SDK, check the current command parser, operation handlers,
+Before changing the SDK, check the current command parser, operation handlers,
 socket permissions, record schemas, Reborn callers and golden tests together.
 Validate examples on the matching device release. See the
 [coding standard](../CODING-STANDARD.md).

@@ -98,32 +98,9 @@ def needed_libraries(path: Path) -> set[str]:
     return set(re.findall(r"Shared library: \[([^]]+)\]", result.stdout))
 
 
-def check_buildroot(output: Path) -> list[str]:
-    """Verify the generated FFmpeg build itself before image packaging.
-
-    This is intentionally independent of the Buildroot .config: it reads the
-    FFmpeg 9.0.2 generated component header and the target rootfs libraries.
-    The ARM runtime manifest is checked separately by the Reborn QEMU test.
-    """
+def reborn_failures(target: Path) -> list[str]:
+    """Reborn loads FFmpeg only through its media library."""
     failures: list[str] = []
-    source = output / "build/ffmpeg-9.0.2"
-    components = source / "config_components.h"
-    config = source / "config.h"
-    if not components.is_file() or not config.is_file():
-        return [f"missing generated FFmpeg configuration under {source}"]
-    target = output / "target"
-    target_libs = {
-        name: target / "usr/lib" / f"{name}.so.{version}"
-        for name, version in EXPECTED_LIBRARIES.items()
-    }
-    for name, path in target_libs.items():
-        if not path.is_file():
-            failures.append(f"missing target {name} {path.name}")
-    for name in ("ffmpeg", "ffplay", "ffprobe"):
-        if (target / "usr/bin" / name).exists():
-            failures.append(f"unexpected target CLI {name}")
-    if list((target / "usr/lib").glob("libavdevice.so*")):
-        failures.append("unexpected target libavdevice")
     player = target / "usr/bin/reborn"
     membrane = target / "usr/lib/reborn/libreborn_media.so"
     if not player.is_file():
@@ -157,6 +134,37 @@ def check_buildroot(output: Path) -> list[str]:
                 failures.append(f"media membrane has unexpected FFmpeg libraries: {', '.join(unexpected)}")
         except (OSError, subprocess.CalledProcessError, RuntimeError) as error:
             failures.append(f"cannot inspect Reborn FFmpeg ELF boundary: {error}")
+    return failures
+
+
+def check_buildroot(output: Path, reborn: bool = True) -> list[str]:
+    """Verify the generated FFmpeg build itself before image packaging.
+
+    This is intentionally independent of the Buildroot .config: it reads the
+    FFmpeg 9.0.2 generated component header and the target rootfs libraries.
+    The ARM runtime manifest is checked separately by the Reborn QEMU test.
+    """
+    failures: list[str] = []
+    source = output / "build/ffmpeg-9.0.2"
+    components = source / "config_components.h"
+    config = source / "config.h"
+    if not components.is_file() or not config.is_file():
+        return [f"missing generated FFmpeg configuration under {source}"]
+    target = output / "target"
+    target_libs = {
+        name: target / "usr/lib" / f"{name}.so.{version}"
+        for name, version in EXPECTED_LIBRARIES.items()
+    }
+    for name, path in target_libs.items():
+        if not path.is_file():
+            failures.append(f"missing target {name} {path.name}")
+    for name in ("ffmpeg", "ffplay", "ffprobe"):
+        if (target / "usr/bin" / name).exists():
+            failures.append(f"unexpected target CLI {name}")
+    if list((target / "usr/lib").glob("libavdevice.so*")):
+        failures.append("unexpected target libavdevice")
+    if reborn:
+        failures += reborn_failures(target)
     try:
         config_text = config.read_text()
         if re.search(r"^#define CONFIG_(?:NETWORK|AVDEVICE|PROGRAMS) 1$", config_text, re.M):
@@ -205,9 +213,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("manifest", type=Path, nargs="?")
     parser.add_argument("--buildroot-output", type=Path)
+    parser.add_argument("--without-reborn", action="store_true")
     args = parser.parse_args()
     if args.buildroot_output:
-        failures = check_buildroot(args.buildroot_output)
+        failures = check_buildroot(args.buildroot_output, not args.without_reborn)
         if failures:
             raise SystemExit("FFmpeg generated build rejected:\n- " + "\n- ".join(failures))
         print(json.dumps({"passed": True, "source": str(args.buildroot_output)}, indent=2))

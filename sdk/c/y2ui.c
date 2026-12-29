@@ -1,0 +1,188 @@
+/* Ready-made pages, drawn with the public functions alone. SPDX-License-Identifier: MIT */
+#include "y2ui.h"
+#include <stdio.h>
+#include <string.h>
+
+y2_look y2_style = {.background = 0x101418, .text = 0xffffff, .dim = 0x8a949e, .accent = 0x4fd1c5, .on_accent = 0x101418};
+#define EDGE 24
+#define TOP 62
+
+/* Text that ends where `width` does. */
+static void line(y2_program *p, int x, int y, const char *text, int width, uint32_t colour, y2_size size) {
+    char cut[256];
+    if (y2_text_width(text, size) <= width) { y2_text_sized(p, x, y, text, colour, size); return; }
+    size_t fits = 0, length = strnlen(text, sizeof(cut) - 4);
+    memcpy(cut, text, length); cut[length] = 0;
+    for (size_t i = 1; i <= length; i++) {
+        if ((cut[i] & 0xC0) == 0x80) continue;      /* inside a character */
+        char kept = cut[i];
+        cut[i] = 0;
+        bool room = y2_text_width(cut, size) + y2_text_width("…", size) <= width;
+        cut[i] = kept;
+        if (!room) break;
+        fits = i;
+    }
+    memcpy(cut + fits, "…", sizeof("…"));
+    y2_text_sized(p, x, y, cut, colour, size);
+}
+static void page(y2_program *p, const char *title) {
+    y2_fill(p, 0, 0, y2_width(p), y2_height(p), y2_style.background);
+    line(p, EDGE, 16, title, y2_width(p) - 2 * EDGE, y2_style.text, Y2_NORMAL);
+}
+static void rail(y2_program *p, int first, int shown, int count) {
+    int room = y2_height(p) - TOP - 12;
+    if (count <= shown) return;
+    int size = room * shown / count < 12 ? 12 : room * shown / count;
+    y2_fill(p, y2_width(p) - 8, TOP + (room - size) * first / (count - shown), 4, size, y2_style.dim);
+}
+
+int y2_menu(y2_program *p, const char *title, const y2_item *items, int count, int start) {
+    int row = y2_line_height(Y2_NORMAL) + 12, shown = (y2_height(p) - TOP - 8) / row, first = 0;
+    int at = start < 0 || start >= count ? 0 : start;
+    for (bool draw = true;;) {
+        if (draw) {
+            if (at < first) first = at;
+            if (at >= first + shown) first = at - shown + 1;
+            page(p, title);
+            for (int i = first; i < count && i < first + shown; i++) {
+                int y = TOP + (i - first) * row, right = y2_width(p) - EDGE;
+                bool on = i == at;
+                if (on) y2_fill(p, EDGE - 12, y, y2_width(p) - 2 * EDGE + 24, row - 2, y2_style.accent);
+                if (items[i].note) {
+                    right -= y2_text_width(items[i].note, Y2_SMALL);
+                    y2_text_sized(p, right, y + (row - y2_line_height(Y2_SMALL)) / 2, items[i].note,
+                                  on ? y2_style.on_accent : y2_style.dim, Y2_SMALL);
+                    right -= 12;
+                }
+                line(p, EDGE, y + 5, items[i].label, right - EDGE, on ? y2_style.on_accent : y2_style.text, Y2_NORMAL);
+            }
+            rail(p, first, shown, count);
+            y2_present(p);
+        }
+        y2_event e = y2_wait(p, -1);
+        draw = e.kind == Y2_REDRAW;
+        if (e.kind == Y2_END) return Y2_MUST_END;
+        if (e.kind == Y2_RELEASED && e.button == Y2_BACK) return Y2_WENT_BACK;
+        if (e.kind != Y2_PRESSED) continue;
+        if (e.button == Y2_WHEEL_ON && at + 1 < count) { at++; draw = true; }
+        if (e.button == Y2_WHEEL_BACK && at > 0) { at--; draw = true; }
+        if (e.button == Y2_SELECT && count) return at;
+    }
+}
+
+int y2_message(y2_program *p, const char *title, const char *text) {
+    int row = y2_line_height(Y2_NORMAL) + 2, shown = (y2_height(p) - TOP - 8) / row, first = 0;
+    int width = y2_width(p) - 2 * EDGE;
+    for (bool draw = true;;) {
+        int count = 0;
+        const char *at = text;
+        if (draw) page(p, title);
+        while (*at) {
+            size_t length = y2_text_fit(at, width, Y2_NORMAL);
+            if (draw && count >= first && count < first + shown) {
+                char part[512];
+                snprintf(part, sizeof(part), "%.*s", (int)length, at);
+                y2_text(p, EDGE, TOP + (count - first) * row, part, y2_style.text);
+            }
+            at += length;
+            if (*at == ' ' || *at == '\n') at++;
+            count++;
+        }
+        if (draw) { rail(p, first, shown, count); y2_present(p); }
+        y2_event e = y2_wait(p, -1);
+        draw = e.kind == Y2_REDRAW;
+        if (e.kind == Y2_END) return Y2_MUST_END;
+        if (e.kind == Y2_RELEASED && e.button == Y2_BACK) return Y2_WENT_BACK;
+        if (e.kind != Y2_PRESSED) continue;
+        if (e.button == Y2_WHEEL_ON && first + shown < count) { first++; draw = true; }
+        if (e.button == Y2_WHEEL_BACK && first > 0) { first--; draw = true; }
+        if (e.button == Y2_SELECT) return 0;
+    }
+}
+
+int y2_confirm(y2_program *p, const char *title, const char *text, const char *yes) {
+    int row = y2_line_height(Y2_NORMAL) + 12, bottom = y2_height(p) - 2 * row - 8, width = y2_width(p) - 2 * EDGE;
+    const char *answers[2] = {"Cancel", yes};
+    for (int at = 0, draw = 1;;) {
+        if (draw) {
+            page(p, title);
+            int y = TOP;
+            for (const char *s = text; *s && y + row < bottom; y += y2_line_height(Y2_NORMAL)) {
+                char part[512];
+                size_t length = y2_text_fit(s, width, Y2_NORMAL);
+                snprintf(part, sizeof(part), "%.*s", (int)length, s);
+                y2_text(p, EDGE, y, part, y2_style.dim);
+                s += length;
+                if (*s == ' ' || *s == '\n') s++;
+            }
+            for (int i = 0; i < 2; i++) {
+                if (i == at) y2_fill(p, EDGE - 12, bottom + i * row, width + 24, row - 2, y2_style.accent);
+                line(p, EDGE, bottom + i * row + 5, answers[i], width, i == at ? y2_style.on_accent : y2_style.text, Y2_NORMAL);
+            }
+            y2_present(p);
+        }
+        y2_event e = y2_wait(p, -1);
+        draw = e.kind == Y2_REDRAW;
+        if (e.kind == Y2_END) return Y2_MUST_END;
+        if (e.kind == Y2_RELEASED && e.button == Y2_BACK) return Y2_WENT_BACK;
+        if (e.kind != Y2_PRESSED) continue;
+        if (e.button == Y2_WHEEL_ON && at == 0) at = draw = 1;
+        if (e.button == Y2_WHEEL_BACK && at == 1) { at = 0; draw = 1; }
+        if (e.button == Y2_SELECT) return at;
+    }
+}
+
+/* The keys, one character each; two pages, small letters and the rest. */
+static const char *const keys[2] = {"abcdefghijklmnopqrstuvwxyz0123456789 .,-@/:_",
+                                    "ABCDEFGHIJKLMNOPQRSTUVWXYZ!?&#%+=*()'\";~$<>"};
+#define ACROSS 11
+int y2_enter_text(y2_program *p, const char *title, char *text, size_t size) {
+    int at = 0, which = 0, count = (int)strlen(keys[0]);
+    for (bool draw = true;;) {
+        if (draw) {
+            int cell = (y2_width(p) - 2 * EDGE) / ACROSS, top = TOP + 48, tall = 44;
+            page(p, title);
+            y2_fill(p, EDGE - 8, TOP - 4, y2_width(p) - 2 * EDGE + 16, 40, 0x232a31);
+            const char *end = text;      /* its last part, where the writing goes on */
+            while (y2_text_width(end, Y2_NORMAL) > y2_width(p) - 2 * EDGE - 8) do end++; while ((*end & 0xC0) == 0x80);
+            int x = y2_text(p, EDGE, TOP, end, y2_style.text);
+            y2_fill(p, x + 1, TOP + 2, 2, y2_line_height(Y2_NORMAL) - 4, y2_style.accent);
+            for (int i = 0; i < count; i++) {
+                char key[4] = {keys[which][i]};
+                int kx = EDGE + i % ACROSS * cell, ky = top + i / ACROSS * tall;
+                if (i == at) y2_fill(p, kx, ky, cell - 2, tall - 4, y2_style.accent);
+                y2_text(p, kx + (cell - 2 - y2_text_width(*key == ' ' ? "□" : key, Y2_NORMAL)) / 2, ky + 5,
+                        *key == ' ' ? "□" : key, i == at ? y2_style.on_accent : y2_style.text);
+            }
+            y2_text_sized(p, EDGE, y2_height(p) - 30, "Play: done    Previous: delete    Next: ABC !?", y2_style.dim, Y2_SMALL);
+            y2_present(p);
+        }
+        y2_event e = y2_wait(p, -1);
+        draw = e.kind == Y2_REDRAW;
+        if (e.kind == Y2_END) return Y2_MUST_END;
+        if (e.kind == Y2_RELEASED && e.button == Y2_BACK) return Y2_WENT_BACK;
+        if (e.kind != Y2_PRESSED) continue;
+        draw = true;
+        size_t length = strlen(text);
+        if (e.button == Y2_WHEEL_ON) at = (at + 1) % count;
+        else if (e.button == Y2_WHEEL_BACK) at = (at + count - 1) % count;
+        else if (e.button == Y2_NEXT) which = !which;
+        else if (e.button == Y2_PLAY) return 0;
+        else if (e.button == Y2_SELECT && length + 1 < size) { text[length] = keys[which][at]; text[length + 1] = 0; }
+        else if (e.button == Y2_PREVIOUS && length) {
+            while (length > 1 && (text[length - 1] & 0xC0) == 0x80) length--;
+            text[length - 1] = 0;
+        }
+    }
+}
+
+void y2_working(y2_program *p, const char *text, int part) {
+    int middle = y2_height(p) / 2, width = y2_width(p) - 4 * EDGE;
+    y2_fill(p, 0, 0, y2_width(p), y2_height(p), y2_style.background);
+    y2_text(p, (y2_width(p) - y2_text_width(text, Y2_NORMAL)) / 2, middle - 36, text, y2_style.text);
+    if (part >= 0) {
+        y2_fill(p, 2 * EDGE, middle + 12, width, 8, 0x232a31);
+        y2_fill(p, 2 * EDGE, middle + 12, width * (part > 100 ? 100 : part) / 100, 8, y2_style.accent);
+    }
+    y2_present(p);
+}

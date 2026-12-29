@@ -142,7 +142,7 @@
        "report_id": "<uuid>",
        "schema": 1,
        "scrubbed": {
-        "ip": 31171,
+        "ip": 31418,
         "media_path": 1,
         "private_key": 1,
         "ssid": 1
@@ -495,16 +495,16 @@
      {
       "data": {
        "head": [
-        "zQmAGAbu3dJW9g9UNGCeSVOH6MZzgOvPoGrBTNGlDYeyTnwyHs82t0NYRLntIaYgQX7vMKjvtAmiLWCUwv2SgXTVhE/Ksqo89Zbhsrjbde3hJJxRbaw6w/lc <ip:private#0>",
-        "+e2nTbORwXjBriPu4bSxzHqTIHdw54UAuNvYsCJuMlb2rSPagc1qz2LL+txicGilUaIVd01rOiW3ixuCzDiPfg5ne1rWg3IwReXvdo4iVImmVyFT3xJ/uBIv <ip:private#1>",
-        "Q0IdbQjduQjCwE2t36BEw5cXqcp6pywMHyEk2BLQXTC+Y9m70ykkAnYvY1RaeLrdQWd5XfwQa+tqaqNeS2xVG/L5GcZHiGg6ASqCRwWsHCKJ3hiqKTTg9hNG <ip:private#2>"
+        "RBfysBWym+RUanRfkeSnxrENRBooaJ95YifqA9PfwN8it4Qh0 <ip:private#0>",
+        "3M3qInTi9Z4Wr52FttL8CzfB3Z1VEJlnbjvvV61vx7GiZdEuj7AkDYxvlIDKYEFDhTJW4MEGICdcmUPm0XilIxDtXELZ7NNz7srhovgcf+inCDBP8SbeVRSM <ip:private#1>",
+        "2uc4k6sXFgThp0ir7r1+3Fpjot/5xuFpjwvlnn0p8i+h+iG4j3Rv/JzIpkD8rYB9Zam5e8WUOios5hqI3t29AKIY7pT/7tHIcs3zRLfJaWphWh0ZZZms0b0l <ip:private#2>"
        ],
-       "lines": 15585,
-       "sha256": "cd77f9f6d049e52d173bc527b87aa476d2bf8a64fe723d934bb092541e6c1321",
+       "lines": 15709,
+       "sha256": "672b10cc1ea698736a59e1a6db8a2eae068636488e6a701f761579f3e367257c",
        "tail": [
-        "1/ylN91x0giouDhZ1egPxJxfyD9Pd76WtqogMYu0NU+BixcyhiSfOTsQ7et1YPzdCBmRyepFlfp59JySzdzU2Tl4QCKOB4T4nSl1S36CIQrU2g4cmexTw99Y <ip:private#82>",
-        "18LPzR8wlhDQITwNTxJZC5BPkhdQSz7DlpRyDIxOXe1JtwUwii4MHI81/YC/aOoTltok+bauErbEwQl2ijeb2f6liexw/BUkumDbJ2gEWSp2juJ1SYhUWp9R <ip:private#83>",
-        "N5ILssd7BsBJJV0lOFuzb7vCCCCj8F6cfVPODh44jWvCqVe4L7VF2MF4vvFEt/7LJg1f0ETKhjD8ilFMiyxaKKzlqC+Du3BID0YM4YWMB30T+xESL1lZLrL8 <ip:private#84>"
+        "1/ylN91x0giouDhZ1egPxJxfyD9Pd76WtqogMYu0NU+BixcyhiSfOTsQ7et1YPzdCBmRyepFlfp59JySzdzU2Tl4QCKOB4T4nSl1S36CIQrU2g4cmexTw99Y <ip:private#6>",
+        "18LPzR8wlhDQITwNTxJZC5BPkhdQSz7DlpRyDIxOXe1JtwUwii4MHI81/YC/aOoTltok+bauErbEwQl2ijeb2f6liexw/BUkumDbJ2gEWSp2juJ1SYhUWp9R <ip:private#7>",
+        "N5ILssd7BsBJJV0lOFuzb7vCCCCj8F6cfVPODh44jWvCqVe4L7VF2MF4vvFEt/7LJg1f0ETKhjD8ilFMiyxaKKzlqC+Du3BID0YM4YWMB30T+xESL1lZLrL8 <ip:private#8>"
        ]
       },
       "gname": "",
@@ -628,7 +628,7 @@
       "data": [
        [
         "boot.log",
-        "joined <ssid#250> from <ip:private#251>\n"
+        "joined <ssid#20> from <ip:private#21>\n"
        ],
        [
         "evidence.json",

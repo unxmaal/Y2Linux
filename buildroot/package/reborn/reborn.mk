@@ -23,9 +23,6 @@ define REBORN_USERS
 endef
 
 define REBORN_BUILD_CMDS
-	$(TARGET_CC) $(TARGET_CFLAGS) -Os -Wall -Wextra -Werror -I$(STAGING_DIR)/usr/include/libdrm \
-		$(BR2_EXTERNAL_Y2LINUX_PATH)/../tools/graphics/reborn-splash.c \
-		$(TARGET_LDFLAGS) -Wl,-z,relro,-z,now -ldrm -o $(@D)/reborn-splash
 	cd $(@D) && PATH="$(dir $(REBORN_CARGO)):$(BR_PATH)" \
 		REBORN_BUILD_ID="$(shell git -C $(REBORN_SITE) rev-parse HEAD)" \
 		Y2_BUILDROOT_OUTPUT="$(BASE_DIR)" Y2_BUILDROOT_HOST="$(HOST_DIR)" \
@@ -33,9 +30,6 @@ define REBORN_BUILD_CMDS
 endef
 
 define REBORN_INSTALL_TARGET_CMDS
-	$(INSTALL) -D -m 0755 $(@D)/reborn-splash $(TARGET_DIR)/usr/libexec/reborn-splash
-	$(INSTALL) -D -m 0755 $(REBORN_PKGDIR)/reborn-boot-services $(TARGET_DIR)/usr/libexec/reborn-boot-services
-	$(INSTALL) -D -m 0644 $(REBORN_PKGDIR)/syslogd.conf $(TARGET_DIR)/etc/default/syslogd
 	$(INSTALL) -D -m 0755 $(@D)/target/armv7-unknown-linux-gnueabihf/release/reborn $(TARGET_DIR)/usr/bin/reborn
 	$(INSTALL) -D -m 0755 $(@D)/target/armv7-unknown-linux-gnueabihf/release/rebornctl $(TARGET_DIR)/usr/bin/rebornctl
 	$(INSTALL) -D -m 0755 $(@D)/target/armv7-unknown-linux-gnueabihf/release/reborn-bench $(TARGET_DIR)/usr/bin/reborn-bench
@@ -59,11 +53,11 @@ define REBORN_INSTALL_TARGET_CMDS
 	cp -a $(@D)/assets/eq/. $(TARGET_DIR)/usr/share/reborn/eq/
 	chmod 0755 $(TARGET_DIR)/usr/share/reborn/eq
 	find $(TARGET_DIR)/usr/share/reborn/eq -type f -exec chmod 0644 {} +
-	$(INSTALL) -D -m 0755 $(REBORN_PKGDIR)/reborn-supervise $(TARGET_DIR)/usr/libexec/reborn-supervise
-	# Y2DATA is prepared by S02y2-data. Reborn starts last, after the platform
-	# services and (when enabled) the radios are up; S90reborn waits for them.
-	rm -f $(TARGET_DIR)/etc/init.d/S05reborn $(TARGET_DIR)/etc/init.d/S60reborn
-	$(INSTALL) -D -m 0755 $(REBORN_PKGDIR)/S90reborn $(TARGET_DIR)/etc/init.d/S90reborn
+	# How the session starts it (docs/planning/PROGRAMS-PLAN.md).
+	mkdir -p $(TARGET_DIR)/usr/share/y2linux/programs
+	sed 's/@VERSION@/$(REBORN_VERSION)/' $(REBORN_PKGDIR)/reborn.json \
+		> $(TARGET_DIR)/usr/share/y2linux/programs/reborn.json
+	chmod 0644 $(TARGET_DIR)/usr/share/y2linux/programs/reborn.json
 endef
 
 $(eval $(generic-package))

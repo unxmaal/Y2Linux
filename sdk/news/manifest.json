@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "news",
+  "name": "News",
+  "version": "1",
+  "api": 2,
+  "role": "app",
+  "exec": "news",
+  "description": "Headlines of an RSS feed you choose.",
+  "permissions": ["network"]
+}

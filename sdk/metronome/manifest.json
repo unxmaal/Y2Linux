@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "metronome",
+  "name": "Metronome",
+  "version": "1",
+  "api": 2,
+  "role": "app",
+  "exec": "metronome",
+  "description": "Ticks from 30 to 240 beats a minute. The wheel sets the speed.",
+  "permissions": ["sound"]
+}

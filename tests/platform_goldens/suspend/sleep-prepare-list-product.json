@@ -6,7 +6,7 @@
  "calls": [],
  "exit": 1,
  "stdout": {
-  "reason": "[Errno 2] No such file or directory",
+  "reason": "no program in front",
   "schema": "org.y2linux.error/v1",
   "state": "Failed",
   "type": "FileNotFoundError"
@@ -74,7 +74,7 @@
      "sleep": {
       "boot_id": "boot-a",
       "kernel_completed": false,
-      "reason": "[Errno 2] No such file or directory",
+      "reason": "no program in front",
       "request_boot_id": "boot-a",
       "same_boot": true,
       "schema": "org.y2linux.sleep/v1",
@@ -88,7 +88,7 @@
       "first_entry": null,
       "maintenance_wakes": null,
       "mode": null,
-      "reason": "[Errno 2] No such file or directory",
+      "reason": "no program in front",
       "resume": null,
       "stage": "refused_reborn_preparation",
       "suspended_seconds": null
@@ -136,7 +136,7 @@
      "product": {
       "boot_id": "boot-a",
       "kernel_completed": false,
-      "reason": "[Errno 2] No such file or directory",
+      "reason": "no program in front",
       "request_boot_id": "boot-a",
       "same_boot": true,
       "schema": "org.y2linux.sleep/v1",

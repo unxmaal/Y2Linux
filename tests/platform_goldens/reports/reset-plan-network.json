@@ -40,7 +40,7 @@
   "scope": "network",
   "state": "Planned",
   "stop_services": [
-   "S90reborn",
+   "S90y2-session",
    "S42y2-readiness",
    "S41y2-connectivity",
    "S40bluetoothd"
@@ -81,7 +81,7 @@
      "scope": "network",
      "state": "Planned",
      "stop_services": [
-      "S90reborn",
+      "S90y2-session",
       "S42y2-readiness",
       "S41y2-connectivity",
       "S40bluetoothd"

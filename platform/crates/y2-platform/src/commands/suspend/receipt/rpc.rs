@@ -1,4 +1,4 @@
-//! Reborn's control socket (`/run/reborn/control.sock`): one bounded request and its
+//! The control socket of the program in front (`front.json`): one bounded request and its
 //! acknowledgement, never just process liveness.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::super::{interrupted, E};
@@ -57,7 +57,12 @@ pub fn application_rpc<T: DeserializeOwned>(
         "{{\"version\": 1, \"id\": 6582, \"command\": {{\"op\": {op}{}}}}}\n",
         if dark { ", \"dark\": true" } else { "" }
     );
-    let path = root.path("/run/reborn/control.sock");
+    let control = y2p_core::front::control(root).ok_or_else(|| E::Os {
+        class: "FileNotFoundError",
+        text: "no program in front".into(),
+        errno: Some(libc::ENOENT),
+    })?;
+    let path = root.path(&control);
     let socket = y2p_core::sys::unix_stream(true).map_err(E::from)?;
     let fd = socket.as_raw_fd();
     let address = y2p_core::sys::unix_address(&path).ok_or_else(|| E::Os {

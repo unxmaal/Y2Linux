@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "reader",
+  "name": "Text Reader",
+  "version": "1",
+  "api": 2,
+  "role": "app",
+  "exec": "reader",
+  "description": "Reads .txt files of Internal Storage and the SD card.",
+  "permissions": ["files"]
+}

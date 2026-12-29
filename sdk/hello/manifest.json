@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "hello",
+  "name": "Hello",
+  "version": "2",
+  "api": 2,
+  "role": "app",
+  "exec": "hello",
+  "description": "The starter app: a number the wheel turns.",
+  "permissions": []
+}

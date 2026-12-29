@@ -110,6 +110,7 @@ BR2_PACKAGE_Y2_GPU_CHECK=y
 # the hardware decoder through our own path (buildroot/patches/ffmpeg); subtitles as text.
 BR2_PACKAGE_REBORN=y
 BR2_PACKAGE_Y2_PLATFORM=y
+BR2_PACKAGE_Y2_SESSION=y
 BR2_PACKAGE_FFMPEG=y
 # BR2_PACKAGE_FFMPEG_FFMPEG is not set
 # BR2_PACKAGE_FFMPEG_FFPROBE is not set

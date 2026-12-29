@@ -155,7 +155,7 @@ fn hear(packet: &[u8], handle: u16) -> Heard {
     }
 }
 
-fn ioctl<T>(fd: &impl AsRawFd, request: u32, argument: &mut T) -> io::Result<()> {
+pub(crate) fn ioctl<T>(fd: &impl AsRawFd, request: u32, argument: &mut T) -> io::Result<()> {
     // SAFETY: `argument` is a live, exclusively borrowed struct of the layout the request names.
     let result = unsafe { libc::ioctl(fd.as_raw_fd(), request as _, argument as *mut T) };
     if result < 0 {
