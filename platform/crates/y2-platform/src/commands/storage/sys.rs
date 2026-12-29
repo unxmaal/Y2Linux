@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io,
+    os::fd::AsFd,
     path::{Component, Path, PathBuf},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -231,25 +232,29 @@ impl MtpRoots {
     }
 }
 
-/// Ask the readiness service to re-read the media views now; false when it is gone.
+/// Ask the readiness service to re-read the media views now; false when it ended just now.
 pub fn wake_service(root: &Root) -> bool {
-    let pid = root.integer("/run/y2/readiness.pid");
-    if let Some(pid) = pid.filter(|p| *p > 1) {
-        if root.is_real() {
-            let cmdline = root
-                .read(&format!("/proc/{pid}/cmdline"))
-                .unwrap_or_default();
-            if cmdline.contains("service-daemon") && cmdline.contains("y2-platform") {
-                let sent = libc::pid_t::try_from(pid)
-                    .map_err(|_| io::Error::from_raw_os_error(libc::ESRCH))
-                    .and_then(|pid| y2p_core::sys::kill(pid, libc::SIGUSR1));
-                if sent.is_err_and(|e| e.raw_os_error() == Some(libc::ESRCH)) {
-                    return false;
-                }
-            }
-        }
+    let pid = root.integer("/run/y2/readiness.pid").filter(|p| *p > 1);
+    let Some(pid) = pid.filter(|_| root.is_real()) else {
+        return true;
+    };
+    wake(pid, || {
+        let cmdline = root.read(&format!("/proc/{pid}/cmdline"));
+        cmdline.is_some_and(|c| c.contains("service-daemon") && c.contains("y2-platform"))
+    })
+}
+
+fn wake(pid: i64, is_the_service: impl FnOnce() -> bool) -> bool {
+    // Opened before the look: a process that gets the number later is not signalled.
+    let process = libc::pid_t::try_from(pid).map(y2p_core::sys::pidfd_open);
+    let Ok(Ok(process)) = process else {
+        return true;
+    };
+    if !is_the_service() {
+        return true;
     }
-    true
+    let sent = y2p_core::sys::pidfd_send_signal(process.as_fd(), libc::SIGUSR1);
+    !sent.is_err_and(|e| e.raw_os_error() == Some(libc::ESRCH))
 }
 
 /// Drop the responder's pins on the SD card before a device-side eject; never force an unmount.
@@ -316,6 +321,9 @@ pub fn maintenance(root: &Root) -> Result<crate::commands::workload::Lease, Fail
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::process::{Child, Command};
+
     #[test]
     fn timestamps_are_iso() {
         let stamp = y2p_core::devices_support::utc_isoformat_now();
@@ -323,5 +331,59 @@ mod tests {
             stamp.ends_with("+00:00") && stamp.as_bytes()[10] == b'T',
             "{stamp}"
         );
+    }
+
+    fn sleeper() -> Child {
+        Command::new("sleep").arg("60").spawn().unwrap()
+    }
+
+    /// The next process with the number `pid`; only the host's root can ask for one.
+    fn with_number(pid: u32) -> Option<Child> {
+        for _ in 0..100 {
+            fs::write("/proc/sys/kernel/ns_last_pid", (pid - 1).to_string()).ok()?;
+            let mut child = sleeper();
+            if child.id() == pid {
+                return Some(child);
+            }
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        panic!("the number {pid} is not free");
+    }
+
+    #[test]
+    fn a_process_that_got_the_number_of_the_service_is_not_signalled() {
+        let mut service = sleeper();
+        let pid = service.id();
+        let mut other = None;
+        let asked = wake(pid.into(), || {
+            // It was the service when it was looked at, and ends before the signal.
+            service.kill().unwrap();
+            service.wait().unwrap();
+            other = with_number(pid);
+            true
+        });
+        assert!(!asked, "the service is gone");
+        let Some(mut other) = other else {
+            eprintln!("did not run in full, not here: a chosen process number");
+            return;
+        };
+        thread::sleep(Duration::from_millis(50));
+        assert!(other.try_wait().unwrap().is_none(), "it was signalled");
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
+
+    #[test]
+    fn only_the_service_is_signalled() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut process = sleeper();
+        let pid = process.id().into();
+        assert!(wake(pid, || false));
+        thread::sleep(Duration::from_millis(50));
+        assert!(process.try_wait().unwrap().is_none());
+        assert!(wake(pid, || true));
+        assert_eq!(process.wait().unwrap().signal(), Some(libc::SIGUSR1));
+        assert!(wake(pid, || false), "no service runs");
     }
 }
