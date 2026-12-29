@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -15,7 +16,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 class Handover(unittest.TestCase):
-    def exercise(self, failure='', cmdline=''):
+    def exercise(self, failure='', cmdline='', ram=None):
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory)
             for d in ('sbin','bin','dev','proc','sys','run','tmp','newroot/etc/y2linux',
@@ -33,6 +34,10 @@ class Handover(unittest.TestCase):
             (p/'boot-modules/fixture/kernel').mkdir(parents=True)
             (p/'boot-modules/fixture/kernel/g_ncm.ko').write_bytes(b'NCM fixture')
             (p/'boot-modules/fixture/modules.dep').write_text('kernel/g_ncm.ko: kernel/usb_f_ncm.ko\n')
+            if ram is not None:   # what the start before left in the log in RAM
+                (p/'sys/fs/pstore').mkdir(parents=True)
+                (p/'sys/fs/pstore/pmsg-ramoops-0').write_text(ram)
+                (p/'dev/pmsg0').write_text('')
             if failure=='modules': (p/'run/y2').mkdir();(p/'run/y2/modules').write_text('')
             (p/'newdata/updates').mkdir()
             if failure.startswith('update-') or cmdline.endswith('y2.recovery=1'):
@@ -70,6 +75,8 @@ y2-offline-charge) [ "$FAILURE" != boot-metadata ] || exit 2;;
 y2-update-core)
   case "$1:$FAILURE" in
   boot-needed:*) exit 0;;
+  tries:tries-*) [ -n "$2" ] || echo "${FAILURE#tries-}";;
+  tries:*) [ -n "$2" ] || echo 1;;
   boot-check:update-recover*) exit 20;;
   boot-check:update-attention) exit 11;;
   boot-check:*) exit 10;;
@@ -299,6 +306,84 @@ y2_partition_problem() { echo 'named userdata'; }
         self.assertIn('power off', log)   # the fixture kmsg keeps the last line only
         # With a charger connected the count starts again: it never turns off.
         self.assertIn('if charger_online; then idle=0; else idle=$((idle+1)); fi', script)
+
+    RECOVERY = 'rdinit=/init y2.recovery=1'
+
+    def test_a_recovery_that_never_ends_is_tried_three_times(self):
+        result, events, _ = self.exercise('tries-3', self.RECOVERY)
+        self.assertEqual(result.returncode, 98, result.stderr)
+        self.assertLess(events.index('y2-update-core tries'), events.index('e2fsck -p'))
+        self.assertIn('y2-update-core recovery\n', events)
+        # The fourth start touches no file system: a screen, and after ten minutes on battery off.
+        result, events, _ = self.exercise('tries-4', self.RECOVERY)
+        self.assertEqual(result.returncode, 97, result.stderr)
+        for never in ('e2fsck', 'mount -t ext4', 'y2-update-core recovery\n', 'reboot'):
+            self.assertNotIn(never, events)
+        self.assertEqual(events.split('poweroff -f')[0].count('sleep 2\n'), 300)
+        # Power shows the screen again, it does not begin three more tries.
+        self.assertIn('y2-update-core tries 3\n', events)
+        self.assertTrue(events.rstrip().endswith('poweroff -f'))
+
+    def test_a_player_that_freezes_on_that_screen_too_goes_off_at_once(self):
+        result, events, _ = self.exercise('tries-7', self.RECOVERY)
+        self.assertEqual(result.returncode, 98, result.stderr)
+        self.assertNotIn('sleep 2\n', events)
+        self.assertIn('y2-update-core tries 3\n', events)
+        self.assertIn('poweroff -f', events)
+        self.assertNotIn('reboot', events)
+
+    def test_an_end_that_a_person_sees_begins_at_one_again(self):
+        for failure in ('recovery-low', 'recovery-stuck'):
+            _, events, _ = self.exercise(failure, self.RECOVERY)
+            self.assertIn('y2-update-core tries 0\n', events, failure)
+
+    def test_starts_that_froze_before_the_storage_are_counted_in_ram(self):
+        tries = '3 init recovery\nrecovery try 2\nrecovery step start\nrecovery try 3\n'
+        result, events, _ = self.exercise('', self.RECOVERY, ram=tries)
+        self.assertEqual(result.returncode, 97, result.stderr)
+        self.assertNotIn('y2-update-core tries', events)
+        self.assertNotIn('mount -t ext4', events)
+        self.assertIn('poweroff -f', events)
+        for before in ('', '9 init root_complete\n', tries.replace('try 3', 'try 0'), tries.replace('try 3', 'try 1')):
+            result, events, _ = self.exercise('', self.RECOVERY, ram=before)
+            self.assertEqual(result.returncode, 98, result.stderr)
+            self.assertIn('y2-update-core recovery\n', events, before)
+
+    def test_a_hang_too_early_to_be_counted_turns_off(self):
+        script = (ROOT/'initramfs/production/recovery.sh').read_text()
+        body = script[script.index('recovery_watchdog_start() {'):script.index('recovery_watchdog_stop() {')]
+        body = body.replace('while :; do sleep 60; done', 'echo starved; exit 0').replace('[ -c /dev/watchdog ]', 'true')
+        for step, ram, off in (('start', '', True), ('storage_discovery', '', True), ('count', '', True),
+                               ('start', '2', False), ('data_check', '', False), ('radio_firmware', '', False)):
+            with self.subTest(step=step, ram=ram), tempfile.TemporaryDirectory() as directory:
+                p = Path(directory)
+                (p/'step').write_text(step + '\n')
+                text = re.sub(r'/(?:dev|run/y2)/', f'{p}/', body)
+                text = (f'recovery_ram={ram}; sleep() {{ :; }}; sync() {{ :; }}; recovery_screen() {{ echo "$1"; }}\n'
+                        f'recovery_display_off() {{ :; }}; poweroff() {{ echo off; exit 0; }}\n{text}\n'
+                        f'recovery_watchdog_start {p}/step 300; wait')
+                said = subprocess.run(['busybox', 'sh', '-c', text.replace('/bin/busybox', 'busybox')],
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(said.stdout.split('\n')[-2], 'off' if off else 'starved', said.stderr)
+
+    def test_power_and_only_power_tries_again(self):
+        script = (ROOT/'initramfs/production/recovery.sh').read_text()
+        body = script[script.index('recovery_power_key() {'):script.index('\n}\n', script.index('recovery_power_key() {'))+3]
+        def event(kind, code, value):
+            return struct.pack('<IIHHi', 7, 8, kind, code, value)
+        for name, events, again in (
+                ('released', [event(1, 116, 0), event(0, 0, 0), event(1, 116, 2)], False),
+                ('another button', [event(1, 28, 1), event(0, 0, 0)], False),
+                ('pressed', [event(1, 116, 0), event(0, 0, 0), event(1, 116, 1), event(0, 0, 0)], True)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                (Path(directory)/'event0').write_bytes(b''.join(events))
+                (Path(directory)/'event1').write_bytes(b'')
+                text = body.replace('/dev/input', directory).replace('/bin/busybox', 'busybox')
+                text = ('recovery_log() { :; }; recovery_screen() { :; }\n'
+                        'recovery_off() { echo "again=$recovery_again restart=$recovery_restart"; exit 0; }\n'
+                        f'recovery_again=1\n{text}\nrecovery_power_key; wait')
+                said = subprocess.run(['busybox', 'sh', '-c', text], capture_output=True, text=True, timeout=60)
+                self.assertEqual(said.stdout, 'again= restart=1\n' if again else '', said.stderr)
 
     def test_recovery_screen_lines_fit_its_28_columns(self):
         # #55: the screen cuts every line after 28 characters ("This takes less than a minut").
