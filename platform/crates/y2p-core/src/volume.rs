@@ -267,12 +267,21 @@ pub fn answered_late(root: &Root, mount: &crate::mounts::Mount, answer: &command
 }
 
 /// The volume at `path` when it is verified: Ready, with its UUID and a generation this boot.
+/// Just written to, a volume answers late, which must not end the work that wrote: up to 21 s.
 pub fn verified(root: &Root, path: &str) -> Option<Volume> {
+    verified_within(root, path, &[command::TIMEOUT, 5.0, 15.0])
+}
+
+/// [`verified`] for work with a time limit of its own: a volume that answers late is not verified.
+pub fn verified_at_once(root: &Root, path: &str) -> Option<Volume> {
+    verified_within(root, path, &[command::TIMEOUT])
+}
+
+fn verified_within(root: &Root, path: &str, limits: &[f64]) -> Option<Volume> {
     let expected = expected_uuid(path);
-    // Just written to, a volume answers late: that must not end the work that wrote.
-    [command::TIMEOUT, 5.0, 15.0]
-        .into_iter()
-        .map(|limit| volume_within(root, path, limit))
+    limits
+        .iter()
+        .map(|limit| volume_within(root, path, *limit))
         .find(|v| v.state != VolumeState::Ready || expected.is_none() || v.uuid.is_some())
         .filter(|v| {
             v.state == VolumeState::Ready
