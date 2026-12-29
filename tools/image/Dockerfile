@@ -417,14 +417,15 @@ COPY --chown=1000:1000 --from=linux-source /src/Makefile $PROJECT/.cache/sources
 COPY helpers/versions.py helpers/jobs.sh helpers/rsync_guard.sh /usr/local/lib/
 COPY --chown=1000:1000 --from=programs /tmp/prog/ $OUT/
 COPY --chown=1000:1000 --from=observer /y2-observer $OUT/
-ARG GIT_COMMIT GIT_TIME GIT_DESCRIBE BUILD_ID REBORN_COMMIT PLATFORM_TREE JOBS=
+ARG GIT_COMMIT GIT_TIME GIT_DESCRIBE BUILD_ID REBORN_COMMIT PLATFORM_TREE JOBS= IMAGE_NUMBER=0
 RUN --network=none <<SH
 set -eu
 # The third-party step's list, printed there.
 rm -f /tmp/git-unknown
 export Y2_GIT_COMMIT=$GIT_COMMIT Y2_GIT_TIME=$GIT_TIME Y2_GIT_DESCRIBE=$GIT_DESCRIBE
 export Y2_REBORN_COMMIT=$REBORN_COMMIT Y2_PLATFORM_TREE=$PLATFORM_TREE
-python3 /usr/local/lib/versions.py $PROJECT $REBORN $OUT/versions.json $GIT_COMMIT $REBORN_COMMIT
+python3 /usr/local/lib/versions.py $PROJECT $REBORN $OUT/versions.json $GIT_COMMIT $REBORN_COMMIT \
+    $IMAGE_NUMBER
 echo $GIT_COMMIT > $OUT/kernel-source-commit
 export Y2_BUILD_ID=$BUILD_ID
 br() { nice make -C $BRSRC O=$OUT/buildroot BR2_EXTERNAL=$PROJECT/buildroot "$@"; }

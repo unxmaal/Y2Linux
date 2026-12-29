@@ -21,6 +21,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - The other projects' packages of an image are built in five layers, so a new or changed one no longer builds all of them again. (#131)
 - When music transfer gives up after five failures while the SD card is being lent to a computer, the player gets the card back at once. Before, it could not use the card until the cable was pulled. A card the computer still has is never taken from it. (#130)
 - Every image package holds the recovery image, so an update can be made from any image. Before, only the public package had it. (#133)
+- Each image can have an update number of its own (`build.py --image-number`), so the player takes it as newer than the image before. (#134)
 - `tools/update/over_ssh.py` asks a player over SSH which image runs, and whether it would take a finished image as an update. (#135)
 - One command on the computer with the signing key installs a finished image on a player over SSH and says which image runs afterwards. If the new image does not confirm itself, the old one comes back. (#136)
 - A test of the RTC alarm no longer hangs now and then, which would have stopped an image build. (#140)

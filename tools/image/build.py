@@ -217,6 +217,13 @@ def quiet(line):
     subprocess.run(line, check=False, capture_output=True)
 
 
+def image_number(value):
+    if not (value.isdecimal() and int(value) < 100):
+        raise argparse.ArgumentTypeError(f'{value} is not a number from 0 to 99: upstream counts its releases in '
+                                         'hundreds, and a higher one here would refuse its next')
+    return int(value)
+
+
 def empty(folder):
     for path in folder.iterdir():
         if path.is_dir() and not path.is_symlink():
@@ -283,6 +290,10 @@ def parser():
                    f"{JOBS}), and never more than processors. N is part of the stages' keys: another "
                    'one builds the kernel, our packages and the root once more and runs the checks '
                    'again (the same bytes)')
+    p.add_argument('--image-number', type=image_number, default=0, metavar='N', help='added to '
+                   "release.json's update_sequence (0 to 99, default 0). A player takes an update only "
+                   'with a higher one than it has: count up from image to image, and start again at 1 '
+                   'when release.json has a new one')
     p.add_argument('--public', action='store_true', help='public codec set (no aptX); with '
                    '--package also the public package (no SSH key, no local paths)')
     p.add_argument('--package', type=Path, help='also package into this new or empty folder')
@@ -332,6 +343,7 @@ def main(argv=None):
         args = arguments(a.linux, linux, a.reborn, reborn)
         args.update(jobs(a))
         args['VARIANT'] = 'public' if a.public else 'private'
+        args['IMAGE_NUMBER'] = str(a.image_number)
         if a.fresh_tests:
             args['TEST_RUN'] = f'{time.time_ns()}-{os.getpid()}'
         if a.docker_context:
