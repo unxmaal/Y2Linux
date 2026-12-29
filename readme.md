@@ -225,7 +225,8 @@ Tests on a computer do not cover display, sound, radio or power. Those need a Y2
 
 ### Contribute
 
-Read [CONTRIBUTING](CONTRIBUTING.md) and the [coding standard](docs/CODING-STANDARD.md). Documentation starts at
+Pull requests of any kind and size are welcome, without an issue or approval first. See [CONTRIBUTING](CONTRIBUTING.md)
+and the [coding standard](docs/CODING-STANDARD.md). Documentation starts at
 [docs/README.md](docs/README.md).
 
 ### Components
