@@ -111,6 +111,7 @@ fn a_request_runs_exactly_its_command_line() {
             "<update><stage><--sequence><7>",
         ),
         (json!({"op": "time_set", "epoch": -5}), "<time-set><-5>"),
+        (json!({"op": "rtc_alarm", "seconds": 0}), "<rtc-alarm><0>"),
         (
             json!({"op": "codec", "setting": {"sbc_abr": "on"}}),
             "<codec-settings><--sbc-abr><on>",
@@ -286,6 +287,18 @@ fn media_write_never_waits() {
         let request = json!({"op": "media_write", "release": release});
         assert_eq!(ask(&fixture, &request), ended(0, "media\n"));
     }
+}
+
+/// The player asks for it while its own sleep request still runs.
+#[test]
+fn rtc_alarm_never_waits() {
+    let fixture = service(&format!(
+        "case $1 in sleep) echo > $here/sleep; {WAIT};; esac; echo $1"
+    ));
+    let _sleep = sent(&fixture, &op("sleep"));
+    until_file(&fixture, "/sleep");
+    let request = json!({"op": "rtc_alarm", "seconds": 60});
+    assert_eq!(ask(&fixture, &request), ended(0, "rtc-alarm\n"));
 }
 
 #[test]

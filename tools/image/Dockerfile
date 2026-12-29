@@ -538,7 +538,7 @@ FROM test-base AS platform-test
 # The crates' tests read files all over the repository, and two of Reborn's.
 # Of tests only what the recorded cases are: a change of any other test does not run all this again.
 COPY --chown=1000:1000 --parents --from=proj platform tests/platform_golden.py \
-    tests/platform_recorded.py \
+    tests/platform_front.py tests/platform_recorded.py \
     tests/platform_goldens tests/platform_cases tests/test_platform_differential.py \
     tests/test_platform_argparse.py tests/test_platform_devices.py \
     tests/test_platform_observation.py tests/test_platform_power_rpc.py \

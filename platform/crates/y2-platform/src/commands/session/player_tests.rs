@@ -102,7 +102,10 @@ fn mode(player: &Player, path: &str) -> u32 {
 fn the_player_starts_after_its_files_were_put_right_and_as_itself() {
     let (mut player, stop) = own(PLAYS, "exit 0");
     player.start(stop);
-    player.wait("the player", |p| p.count("player-start") == 1);
+    // The record comes a moment after the start.
+    player.wait("the player", |p| {
+        p.count("player-start") == 1 && p.front().is_some()
+    });
     assert_eq!(
         player.log(),
         ["ready files", "ready copies", "player-start"]
