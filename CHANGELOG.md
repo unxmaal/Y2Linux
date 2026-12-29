@@ -22,6 +22,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - `tools/update/over_ssh.py` asks a player over SSH which image runs, and whether it would take a finished image as an update. (#135)
 - One command on the computer with the signing key installs a finished image on a player over SSH and says which image runs afterwards. If the new image does not confirm itself, the old one comes back. (#136)
 - A test of the RTC alarm no longer hangs now and then, which would have stopped an image build. (#140)
+- `tools/update/over_ssh.py` reports a finished update also when the player has no Internal Storage, and waits up to 40 minutes for a player that goes back. (#137)
 
 ## Image T, 28 December 2026
 
