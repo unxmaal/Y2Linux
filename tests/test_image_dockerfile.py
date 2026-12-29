@@ -326,6 +326,40 @@ class Variant(unittest.TestCase):
             self.assertEqual(found, [level], mode)
 
 
+class Comments(unittest.TestCase):
+    """A stage's key is its configuration: only what Kconfig reads may be in it."""
+
+    BASE = 'BR2_arm=y\n# A note.\n\n# BR2_PACKAGE_X is not set\nBR2_PACKAGE_ZLIB=y\n'
+    MENU = 'source "$BR2_EXTERNAL_Y2LINUX_PATH/package/libldac/Config.in"\n'
+    OURS = ('\n# Our own program, off until asked for.\nBR2_PACKAGE_Y2_MTP=y\n',
+            '\n# Its menu.\nsource "$BR2_EXTERNAL_Y2LINUX_PATH/package/y2-mtp/Config.in"\n')
+
+    def written(self, mode, config, menu):
+        with tempfile.TemporaryDirectory() as folder:
+            src, dst = Path(folder) / 'in', Path(folder) / 'out'
+            src.mkdir()
+            (src / 'Config.in').write_text(menu)
+            (src / 'y2_production_defconfig').write_text(config)
+            subprocess.run([sys.executable, str(IMAGE / 'helpers/cfg.py'), mode, str(src),
+                            str(dst), 'private'], check=True)
+            return ((dst / 'y2_production_defconfig').read_text(),
+                    (dst / 'Config.in').read_text() if (dst / 'Config.in').exists() else '')
+
+    def test_our_package_with_its_comment_changes_no_third_party_input(self):
+        for mode in ('third', 'codecs'):
+            with self.subTest(mode):
+                self.assertEqual(self.written(mode, self.BASE, self.MENU),
+                                 self.written(mode, self.BASE + self.OURS[0], self.MENU + self.OURS[1]))
+
+    def test_a_comment_reaches_no_stage_and_the_options_keep_their_order(self):
+        for mode in ('full', 'third', 'codecs', 'small', 'platform', 'reborn'):
+            with self.subTest(mode):
+                config, menu = self.written(mode, self.BASE, '# A menu.\n\n' + self.MENU)
+                self.assertEqual(config.splitlines()[:3],
+                                 ['BR2_arm=y', '# BR2_PACKAGE_X is not set', 'BR2_PACKAGE_ZLIB=y'])
+                self.assertIn(menu, ('', self.MENU))
+
+
 class Inputs(unittest.TestCase):
     def sources(self):
         out = []

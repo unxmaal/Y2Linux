@@ -14,12 +14,17 @@ OUR_DIRS = (r'package/(y2-connectivity|y2-gpu-check|reborn|y2-platform|y2-update
 # What our packages `select`, stated so both configurations hold the same third-party set.
 SELECTS = ['FFMPEG', 'FFMPEG_SWSCALE', 'SQLITE', 'ALSA_LIB', 'DBUS', 'UTIL_LINUX_LIBBLKID',
            'E2FSPROGS', 'LIBGLIB2', 'LIBSODIUM', 'JSON_C', 'ZLIB', 'LIBDRM']
-lines = [l for l in (src/'y2_production_defconfig').read_text().splitlines()
+# Only what Kconfig reads: a comment on one of our packages would build every third-party one again.
+NOTE = re.compile(r'\s*(#(?! BR2_\w+ is not set$)|$)')
+def read(name):
+    return [l for l in (src/name).read_text().splitlines() if not NOTE.match(l)]
+menu = [l + '\n' for l in read('Config.in')]
+lines = [l for l in read('y2_production_defconfig')
          if not re.match(r'(# )?BR2_(CCACHE%s)' % ('' if mode == 'full' else '|JLEVEL'), l)]
 if mode in ('third', 'codecs'):
     lines = [l for l in lines if not re.match(r'(# )?BR2_PACKAGE_' + OURS + r'[= ]', l)]
     lines += ['BR2_PACKAGE_%s=y' % s for s in SELECTS]
-    (dst/'Config.in').write_text(''.join(l for l in (src/'Config.in').read_text().splitlines(True)
+    (dst/'Config.in').write_text(''.join(l for l in menu
                                          if not re.search(OUR_DIRS, l)))
 BRANCH = {'small': r'(Y2_CONNECTIVITY|Y2_GPU_CHECK|Y2_UPDATE|Y2_MTP|Y2_TAILSCALE|Y2_FONT_\w+)',
           'platform': r'Y2_PLATFORM', 'reborn': r'REBORN'}
@@ -29,7 +34,7 @@ if mode in BRANCH:
     lines = [l for l in lines if not re.match(r'(# )?BR2_PACKAGE_' + OURS + r'[= ]', l)
              or re.match(r'(# )?BR2_PACKAGE_' + BRANCH[mode] + r'[= ]', l)]
     lines += ['BR2_PACKAGE_%s=y' % s for s in SELECTS]
-    (dst/'Config.in').write_text(''.join(l for l in (src/'Config.in').read_text().splitlines(True)
+    (dst/'Config.in').write_text(''.join(l for l in menu
                                          if not re.search(OUR_DIRS, l)
                                          or re.search(BRANCH_DIRS[mode], l)))
 if variant == 'public' and mode != 'third':
