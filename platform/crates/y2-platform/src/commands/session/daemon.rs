@@ -408,7 +408,7 @@ impl Session {
                             }
                         }
                         After::GiveUp => {
-                            attempts = 0;
+                            let failed = std::mem::take(&mut attempts);
                             if !self.is_default(&home) {
                                 self.failed(&home, &end, true);
                                 self.default_only = true;
@@ -416,6 +416,7 @@ impl Session {
                             }
                             let why = Why {
                                 refused: matches!(end, End::Refused),
+                                attempts: failed,
                                 status: match end {
                                     End::Exited(status) => status,
                                     _ => None,

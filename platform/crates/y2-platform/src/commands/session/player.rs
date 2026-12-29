@@ -298,6 +298,8 @@ pub fn old_log(root: &Root, logs: &str) -> Option<PathBuf> {
 /// Why the player does not run.
 pub struct Why {
     pub refused: bool,
+    /// Its starts, all of them failed.
+    pub attempts: u32,
     pub status: Option<ExitStatus>,
     /// The log of its last start.
     pub log: Option<PathBuf>,

@@ -175,16 +175,16 @@ fn write_text(root: &Root, (reason, error): &(&str, String), report: &str) {
     }
 }
 
-fn give_up(session: &Session, refused: bool, action: Option<&str>) {
+fn give_up(session: &Session, why: &Why, action: Option<&str>) {
     session.record(&Record {
-        event: if refused {
+        event: if why.refused {
             "start_refused"
         } else {
             "restart_budget_exhausted"
         },
         program: None,
         status: None,
-        attempts: (!refused).then_some(5),
+        attempts: (!why.refused).then_some(why.attempts),
         action,
     });
 }
@@ -192,7 +192,7 @@ fn give_up(session: &Session, refused: bool, action: Option<&str>) {
 /// Until the card is another than when the last start failed.
 pub fn show(session: &mut Session, why: &Why) -> Result<Failed, Failure> {
     let root = &session.root.clone();
-    give_up(session, why.refused, None);
+    give_up(session, why, None);
     let said = explain(why);
     session.report.save();
     let mut report = session.report.line();
@@ -229,7 +229,7 @@ pub fn show(session: &mut Session, why: &Why) -> Result<Failed, Failure> {
             && update::journal_state(root) != update::JournalState::PendingHealth
         {
             battery = 0;
-            give_up(session, why.refused, Some("poweroff"));
+            give_up(session, why, Some("poweroff"));
             let argv = [PLATFORM, "shutdown", "poweroff", "--reason", "service"];
             let _ = command::run(root, &argv, 5.0);
         }

@@ -139,6 +139,14 @@ fn only_the_first_start_repairs_and_wrong_rights_are_not_tried_again() {
     player.start(stop);
     shows(&player, "The app could not start.\n(exit 125)");
     assert_eq!(player.count("player-start"), 1);
+    let record = player
+        .fixture
+        .read("/data/logs/session/supervisor-last.json");
+    assert!(record.contains("restart_budget_exhausted"));
+    assert!(
+        record.replace(' ', "").contains("\"attempts\":1"),
+        "{record}"
+    );
 }
 
 #[test]
@@ -308,6 +316,7 @@ fn the_screen_names_the_reason() {
         player.fixture.put("/said", log);
         explain(&Why {
             refused: false,
+            attempts: 5,
             status: Some(ExitStatus::from_raw(raw)),
             log: Some(player.fixture.path("/said")),
         })
@@ -335,6 +344,7 @@ fn the_screen_names_the_reason() {
     assert_eq!(text, "(one two three four five\nsix seven eight nine ten)");
     let unknown = explain(&Why {
         refused: false,
+        attempts: 5,
         status: None,
         log: None,
     });
