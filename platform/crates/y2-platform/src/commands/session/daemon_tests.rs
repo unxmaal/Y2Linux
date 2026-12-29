@@ -190,7 +190,7 @@ fn an_app_is_opened_from_the_home_and_returns_to_it() {
     assert_eq!(player.ask("close", None).unwrap_err(), "no_app_open");
     player.ask("open", Some("hello")).unwrap();
     player.wait("the app runs", |p| p.count("hello") == 1);
-    assert_eq!(player.front().as_deref(), Some("hello"));
+    player.wait("it is in front", |p| p.front().as_deref() == Some("hello"));
     let gone = install::remove(&player.fixture.root, "hello");
     // The fixture's /proc has no such process, so nothing is "running" there: the real check is
     // y2p_core::front's own test.
