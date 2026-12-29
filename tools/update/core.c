@@ -51,6 +51,7 @@
 #define RECOVERY_OFFSET (93184ULL * 512)
 #define MISC_OFFSET (138240ULL * 512)
 #define MISC_BYTES 4096
+#define MISC_STAGE 832
 #define BOOT_NAME "Y2Linux-M1"
 #define RECOVERY_NAME "Y2Recovery-1"
 #define RECOVERY_API 1
@@ -1514,6 +1515,30 @@ static bool misc_operation(int disk, char *operation, size_t cap) {
     free(msg);
     return ok;
 }
+/* Starts of the recovery for this request, one more or as set. They stand in the message's stage
+ * field, so a new request and every outcome clear them, and no file system is needed to count. */
+static bool misc_tries(int disk, const char *set) {
+    unsigned char *msg = NULL;
+    if (set && (!*set || strspn(set, "0123456789") != strlen(set) || strlen(set) > 2))
+        return failure("tries are 0 to 99");
+    if (posix_memalign((void **)&msg, 4096, MISC_BYTES))
+        return failure("allocation");
+    bool ok = region_read(disk, MISC_OFFSET, msg, MISC_BYTES);
+    if (ok && strncmp((char *)msg, "boot-recovery", 32))
+        ok = failure("no recovery requested");
+    if (ok) {
+        char *stage = (char *)msg + MISC_STAGE;
+        stage[31] = 0;
+        int before = atoi(stage), tries = set ? atoi(set) : before < 0 || before > 98 ? 99 : before + 1;
+        memset(stage, 0, 32);
+        snprintf(stage, 32, "%d", tries);
+        ok = region_write(disk, MISC_OFFSET, msg, MISC_BYTES);
+        if (ok)
+            printf("%d\n", tries);
+    }
+    free(msg);
+    return ok;
+}
 /* LK must find a Y2 recovery image before we ask it to boot one. */
 static bool recovery_installed(int disk, unsigned char *mem, const char *raw_sha256, uint64_t raw_bytes) {
     if (!region_read(disk, RECOVERY_OFFSET, mem, IMAGE_BYTES))
@@ -2308,8 +2333,16 @@ int main(int argc, char **argv) {
     bool offline = !strcmp(argv[1], "recovery") || !strcmp(argv[1], "boot-check") ||
                    !strcmp(argv[1], "boot-needed");
 #ifndef Y2_UPDATE_TEST
-    recovery_env = !strcmp(argv[1], "recovery");
+    recovery_env = !strcmp(argv[1], "recovery") || !strcmp(argv[1], "tries");
 #endif
+    if (!strcmp(argv[1], "tries")) {
+        int disk = recovery_env && environment_writer() ? disk_device() : -1;
+        if (disk < 0 && !error_text[0])
+            failure("Y2 recovery environment required");
+        if (disk >= 0 && misc_tries(disk, argc == 3 ? argv[2] : NULL))
+            return 0;
+        goto output;
+    }
     if (recovery_env)
         progress_name = "/run/y2/recovery-progress";
     else if (!strcmp(argv[1], "check") || !strcmp(argv[1], "queue"))

@@ -355,6 +355,28 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(self.journal()['state'], 'RolledBack')
             self.assertEqual(self.misc(), (b'', b''))
 
+    def test_the_starts_of_the_recovery_are_counted_beside_the_request(self):
+        self.run_core('tries', expected=1, recovery=True)   # nobody asked for the recovery
+        self.assertEqual(self.region(MISC, 2048), bytes(2048))
+        self.run_core('queue')
+        self.run_core('prepare')
+        self.assertEqual([self.run_core('tries', recovery=True) for _ in range(4)], [1, 2, 3, 4])
+        self.assertEqual(self.misc(), (b'boot-recovery', b'recovery\n--y2-update\n'))
+        self.assertEqual(self.region(MISC + 0x20000, 64), self.env_block)
+        self.assertEqual(self.run_core('tries', '3', recovery=True), 3)
+        self.assertEqual(self.run_core('tries', recovery=True), 4)
+        # Counted without Y2DATA, which may be what hangs; only the recovery counts.
+        self.base.rename(self.root/'away')
+        self.assertEqual(self.run_core('tries', recovery=True), 5)
+        (self.root/'away').rename(self.base)
+        self.run_core('tries', expected=1)
+        for wrong in ('', '-1', '100', '2x'):
+            self.run_core('tries', wrong, expected=1, recovery=True)
+        # Ended: the count goes with the request, and the next request begins at one.
+        self.boot('recovery-1')
+        self.assertEqual(self.run_core('recovery', recovery=True)['outcome'], 'installed')
+        self.assertEqual(self.region(MISC, 2048), bytes(2048))
+
     def test_readback_failure_restores_and_bad_backup_requires_rescue_without_loop(self):
         self.run_core('queue')
         self.run_core('prepare')

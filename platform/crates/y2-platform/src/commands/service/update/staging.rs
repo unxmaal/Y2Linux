@@ -913,7 +913,11 @@ pub(super) fn stage_with(
             "exactly_one_local_package_or_HTTPS_manifest_required",
         ));
     }
-    let volume = storage::data_volume(root)?;
+    // A check's 100 s are for Wi-Fi, the clock and the network.
+    let volume = match check_only {
+        true => storage::data_volume_at_once(root)?,
+        false => storage::data_volume(root)?,
+    };
     if root
         .path("/data/system/platform/maintenance-pending")
         .exists()

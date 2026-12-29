@@ -313,6 +313,27 @@ mod tests {
         assert_eq!(fixture.read("/data/updates/download.json"), staging);
     }
 
+    /// A check has 100 s for Wi-Fi, the clock and the network: it does not wait for busy storage.
+    #[test]
+    fn only_a_download_waits_for_a_busy_storage() {
+        let _serial = test_serial();
+        for (check_only, limits) in [(true, &[1.0][..]), (false, &[1.0, 5.0, 15.0])] {
+            let fixture = data_ready();
+            let late = y2p_core::command::Scripted::responding(|_, _| command::Outcome {
+                ok: false,
+                reason: Some("command_timeout".into()),
+                output: None,
+            });
+            let root = fixture.root.clone().with_runner(std::sync::Arc::new(late));
+            let url = Some("https://updates.example/m.json");
+            let result = stage(&root, &Player, None, url, check_only, None);
+            let why = result.err().map(|e| e.text());
+            assert_eq!(why.as_deref(), Some("verified_data_unavailable"));
+            let asked: Vec<f64> = root.calls().iter().map(|(_, limit)| *limit).collect();
+            assert_eq!(asked, limits);
+        }
+    }
+
     #[test]
     fn auto_check_says_why_it_did_not_check() {
         let _serial = test_serial();

@@ -13,8 +13,16 @@ const RESERVE: i128 = 96 * 1024 * 1024;
 
 /// The verified Y2DATA volume (Ready, with a generation this boot).
 pub fn data_volume(root: &Root) -> Result<Volume, Failure> {
-    y2p_core::volume::verified(root, "/data")
-        .ok_or_else(|| Failure::value("verified_data_unavailable"))
+    y2p_core::volume::verified(root, "/data").ok_or_else(unavailable)
+}
+
+/// [`data_volume`] for a request with a short time limit: a busy volume is refused after 1 s.
+pub fn data_volume_at_once(root: &Root) -> Result<Volume, Failure> {
+    y2p_core::volume::verified_at_once(root, "/data").ok_or_else(unavailable)
+}
+
+fn unavailable() -> Failure {
+    Failure::value("verified_data_unavailable")
 }
 
 /// Whether `requested` bytes fit the volume and still leave the reserve: never on a volume at risk of

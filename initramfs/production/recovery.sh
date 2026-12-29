@@ -25,6 +25,55 @@ recovery_step() {
     [ ! -c /dev/pmsg0 ] || echo "recovery step $1" > /dev/pmsg0
 }
 
+# A recovery that never ends is not tried for ever. The third start that reached no
+# end was the last: then a screen, which Power or a computer leaves. MISC counts,
+# beside the request; before the storage is up only the log in RAM can, and only
+# where RAM outlives a restart (lines of the start before prove it).
+recovery_tries=3
+recovery_ram=
+recovery_counted=
+recovery_again=
+recovery_ram_tries() {
+    if mount -t pstore pstore /sys/fs/pstore 2>/dev/null; then
+        if [ -s /sys/fs/pstore/pmsg-ramoops-0 ]; then
+            recovery_ram=$(sed -n 's/^recovery try \([0-9]\{1,2\}\)$/\1/p' /sys/fs/pstore/pmsg-ramoops-0 | sed -n '$p')
+            recovery_ram=$((${recovery_ram:-0}+1))
+        fi
+        umount /sys/fs/pstore
+    fi
+    recovery_ram_note "${recovery_ram:-1}"
+}
+recovery_ram_note() {
+    [ ! -w /dev/pmsg0 ] || echo "recovery try $1" > /dev/pmsg0
+}
+# Frozen on that screen as well: the light goes out at once.
+recovery_check_tries() {
+    [ "${1:-0}" -gt "$recovery_tries" ] || return 0
+    recovery_again=1
+    if [ "$1" -gt $((2*recovery_tries)) ]; then
+        recovery_watchdog_stop
+        recovery_screen 'Update needs attention' 'It stopped three times.' '' 'Turning off to save power.' 'Press Power to see it again.'
+        recovery_off 8
+    fi
+    recovery_stuck 'It stopped three times.'
+}
+# A press of Power, from whichever input has that key: type 1, code 116, value 1.
+recovery_power_key() {
+    for event in /dev/input/event*; do
+        (
+            exec 3<"$event" || exit 0
+            while set -- $(/bin/busybox dd bs=16 count=1 <&3 2>/dev/null | /bin/busybox hexdump) && [ "$#" -ge 9 ]; do
+                [ "$6 $7 $8" = '0001 0074 0001' ] || continue
+                recovery_log 'Power pressed; trying again'
+                recovery_screen 'Trying again' '' "Don't turn off the player."
+                recovery_again=
+                recovery_restart=1
+                recovery_off 1
+            done
+        ) &
+    done
+}
+
 # Restart into the result (OTA-46 default). The owner's override
 # /data/updates/restart.json {"mode": "poweroff"}, read while Y2DATA is
 # mounted, turns off instead. Before Y2DATA is mounted nothing is restarted.
@@ -89,6 +138,13 @@ recovery_watchdog_start() {
             if [ "$still" -ge "$2" ]; then
                 echo "<3>Y2RECOVERY: no progress for $2 s (${now:-none}); watchdog restart" > /dev/kmsg
                 [ ! -c /dev/pmsg0 ] || echo "watchdog no progress ${now:-none}" > /dev/pmsg0
+                # Too early to be counted: off, or it would restart for ever.
+                case "$now:$recovery_ram" in start:|storage_discovery:|count:)
+                    recovery_screen 'Storage does not answer' '' 'Turning off.' 'Press Power to try again.'
+                    sleep 8
+                    recovery_display_off
+                    poweroff -f ;;
+                esac
                 sync
                 while :; do sleep 60; done
             fi
@@ -121,6 +177,14 @@ recovery_keep_previous_boot() {
 
 # Keep the evidence, then turn off or, with the owner's switch, restart.
 recovery_off() {
+    # An end that a person sees: the next start begins at one, or shows the screen again.
+    tries=0
+    [ -z "$recovery_again" ] || tries=$recovery_tries
+    if [ -n "$recovery_counted" ]; then
+        /sbin/y2-update-core tries "$tries" > /dev/null
+        tries=0
+    fi
+    recovery_ram_note "$tries"
     if [ -n "$recovery_data_mounted" ]; then
         recovery_evidence
         umount /newdata 2>/dev/null
@@ -146,7 +210,12 @@ recovery_stuck() {
     # A person decides from here: no watchdog restarts behind the screen.
     recovery_watchdog_stop
     recovery_log "$*; staying in recovery"
-    recovery_screen 'Update needs attention' "$1" '' 'Connect the player' 'to a computer.'
+    if [ -n "$recovery_again" ]; then
+        recovery_screen 'Update needs attention' "$1" '' 'Press Power to try again, or' 'connect it to a computer.'
+        recovery_power_key
+    else
+        recovery_screen 'Update needs attention' "$1" '' 'Connect the player' 'to a computer.'
+    fi
     [ -z "$recovery_data_mounted" ] || recovery_evidence
     (
         idle=0
@@ -206,12 +275,14 @@ recovery_keep_radio_firmware() {
 }
 
 y2_stage recovery
+recovery_ram_tries
 recovery_step start
 # e2fsck of a dirty Y2DATA is the slowest step before the install.
 recovery_watchdog_start /run/y2/recovery-step 300
 recovery_data_mounted=
 recovery_screen 'Installing Update' "Don't turn off the player." 'This takes under a minute.'
 if [ -x /sbin/y2-recovery-ui ]; then /sbin/y2-recovery-ui & recovery_ui=$!; fi
+recovery_check_tries "$recovery_ram"
 recovery_log "$(cat /sys/firmware/y2_boot/metadata 2>/dev/null)"
 echo 1 > /sys/firmware/y2_boot/normal_boot || recovery_stuck 'Storage did not start'
 if [ -w /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ]; then
@@ -231,6 +302,13 @@ while :; do
     [ $((${up%.*}-began)) -lt 40 ] || last=1
     sleep 0.05
 done
+recovery_step count
+if tries=$(/sbin/y2-update-core tries); then
+    recovery_log "start ${tries:-0} for this request"
+    recovery_counted=1
+    recovery_ram_note 0
+    recovery_check_tries "$tries"
+fi
 [ -n "$datadev" ] || recovery_stuck 'Storage not found'
 recovery_step data_check
 e2fsck -p "$datadev" > /dev/kmsg 2>&1
