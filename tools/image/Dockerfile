@@ -197,33 +197,73 @@ ffmpeg9(source, p/'.cache/buildroot-dl')
 PY
 SH
 
-FROM br-source AS third-party
-COPY helpers/git /usr/local/bin/git
+# The third-party packages, in layers on each other, so that a new or changed one builds its own
+# layer and those above again, and not all of them. layers.py divides them and proves that none
+# comes out otherwise than from the whole configuration.
+FROM br-source AS third-plan
 COPY --chown=1000:1000 --parents --from=proj buildroot/external.desc buildroot/external.mk \
     buildroot/package/libfreeaptx buildroot/package/libldac buildroot/package/y2-codec-experiments \
     buildroot/board/y2/busybox.fragment $PROJECT/
 COPY --chown=1000:1000 --from=br-config /third/Config.in $PROJECT/buildroot/
 COPY --chown=1000:1000 --from=br-config /third/y2_production_defconfig $PROJECT/buildroot/configs/
+COPY helpers/layers.py /usr/local/lib/
+RUN --network=none python3 /usr/local/lib/layers.py plan $BRSRC \
+    $PROJECT/.cache/downloads/buildroot-$BUILDROOT_VERSION.tar.xz $PROJECT/buildroot /tmp/plan
+
+FROM third-plan AS third-archives
+RUN --network=none --mount=type=bind,from=dl,target=/dl \
+    python3 /usr/local/lib/layers.py archives /tmp/plan /dl
+
+FROM base AS layer-base
+ARG SOURCE_DATE_EPOCH
+ENV SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH E2FSPROGS_FAKE_TIME=$SOURCE_DATE_EPOCH
+USER builder
+COPY helpers/git /usr/local/bin/git
+COPY helpers/layer.sh helpers/rsync_guard.sh /usr/local/lib/
+
+FROM layer-base AS layer-tools
+COPY --chown=1000:1000 --from=third-plan /tmp/plan/0/project/ $PROJECT/
+COPY --chown=1000:1000 --from=third-plan /tmp/plan/0/packages /tmp/plan/0/removed /tmp/
+RUN --network=none \
+    --mount=type=bind,rw,from=third-archives,source=/tmp/plan/0/dl,target=$BR2_DL_DIR \
+    sh /usr/local/lib/layer.sh 0
+
+FROM layer-tools AS layer-slow
+COPY --chown=1000:1000 --from=third-plan /tmp/plan/1/project/ $PROJECT/
+COPY --chown=1000:1000 --from=third-plan /tmp/plan/1/packages /tmp/plan/1/removed /tmp/
+RUN --network=none \
+    --mount=type=bind,rw,from=third-archives,source=/tmp/plan/1/dl,target=$BR2_DL_DIR \
+    sh /usr/local/lib/layer.sh 1
+
+FROM layer-slow AS layer-media
+COPY --chown=1000:1000 --from=third-plan /tmp/plan/2/project/ $PROJECT/
+COPY --chown=1000:1000 --from=third-plan /tmp/plan/2/packages /tmp/plan/2/removed /tmp/
+RUN --network=none \
+    --mount=type=bind,rw,from=third-archives,source=/tmp/plan/2/dl,target=$BR2_DL_DIR \
+    sh /usr/local/lib/layer.sh 2
+
+FROM layer-media AS layer-system
+COPY --chown=1000:1000 --from=third-plan /tmp/plan/3/project/ $PROJECT/
+COPY --chown=1000:1000 --from=third-plan /tmp/plan/3/packages /tmp/plan/3/removed /tmp/
+RUN --network=none \
+    --mount=type=bind,rw,from=third-archives,source=/tmp/plan/3/dl,target=$BR2_DL_DIR \
+    sh /usr/local/lib/layer.sh 3
+
+FROM layer-system AS layer-rest
+COPY --chown=1000:1000 --from=third-plan /tmp/plan/4/project/ $PROJECT/
+COPY --chown=1000:1000 --from=third-plan /tmp/plan/4/packages /tmp/plan/4/removed /tmp/
+RUN --network=none \
+    --mount=type=bind,rw,from=third-archives,source=/tmp/plan/4/dl,target=$BR2_DL_DIR \
+    sh /usr/local/lib/layer.sh 4
+
+FROM layer-rest AS third-party
+COPY --chown=1000:1000 --from=br-source --exclude=.cache/sources $PROJECT/ $PROJECT/
 COPY --chown=1000:1000 --from=dl --exclude=y2-* --exclude=ffmpeg . $BR2_DL_DIR/
-RUN --network=none <<SH
+RUN --network=none --mount=type=bind,from=third-plan,source=$PROJECT,target=/plan <<SH
 set -eu
-mkdir -p $OUT/logs
-br() { nice make -C $BRSRC O=$OUT/buildroot BR2_EXTERNAL=$PROJECT/buildroot "$@"; }
-run() {
-    log=$OUT/logs/$1.log; shift
-    br "$@" > $log 2>&1 || { tail -n 120 $log; exit 1; }
-}
-run third-configure y2_production_defconfig
-cp $OUT/buildroot/.config $OUT/config.third
-pkgs=$(br -s --no-print-directory printvars VARS=PACKAGES | sed -n 's/^PACKAGES=//p')
-echo "$pkgs" | tr ' ' '\n' | sed '/^$/d' | sort -u > $OUT/logs/third.packages
-run third-toolchain -j2 toolchain
-run third-packages -j2 $pkgs
-grep -h '>>> ' $OUT/logs/third-toolchain.log $OUT/logs/third-packages.log |
-    sed 's/\x1b\[[0-9;]*m//g;s/\x1b(B//g' | awk '{print $2}' | sort -u > $OUT/logs/third.built
-echo "third-party: built $(wc -l < $OUT/logs/third.built) packages"
-[ ! -e /tmp/git-unknown ] ||
-    { echo 'THIRD-PARTY GIT QUERIES WITHOUT ANSWER:'; sort /tmp/git-unknown | uniq -c; }
+diff -r --no-dereference /plan/${BRSRC#$PROJECT/} $BRSRC
+diff -r --no-dereference /plan/buildroot $PROJECT/buildroot
+sh /usr/local/lib/layer.sh end
 SH
 
 # The codec set. Third-party is the same for both; the public one is taken apart here.

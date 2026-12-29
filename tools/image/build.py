@@ -270,8 +270,6 @@ def parser():
     p.add_argument('--cache', type=Path, help="Y2Linux's .cache (default: in --linux)")
     p.add_argument('--rust-cache', type=Path, help='folder for the Rust archives (default: '
                    'rust-dist in --cache)')
-    p.add_argument('--work', help='folder inside the build that holds both source trees')
-    p.add_argument('--name', help='output folder name inside the build (Y2Linux/out/NAME)')
     p.add_argument('--target', help='build this one stage only')
     p.add_argument('--docker-context', help='build the --target, one of the checks '
                    f'{", ".join(CHECKS)}, in this docker, given only the host folders it reads; '
@@ -330,8 +328,6 @@ def main(argv=None):
         else:
             contexts.make(a.linux, linux, a.reborn, reborn, HERE, builder, a.contexts)
         args = arguments(a.linux, linux, a.reborn, reborn)
-        args.update({key: value for key, value in (('WORK', a.work), ('NAME', a.name))
-                     if value})
         args.update(jobs(a))
         args['VARIANT'] = 'public' if a.public else 'private'
         if a.fresh_tests:
