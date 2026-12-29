@@ -31,6 +31,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - `tools/update/over_ssh.py` reports a finished update also when the player has no Internal Storage, and waits up to 40 minutes for a player that goes back. (#137)
 - The player no longer accepts updates signed with upstream's development key, which could also install older versions. (#139)
 - `tools/update/over_ssh.py` no longer lends the player the SSH keys of the computer it runs on, whatever the owner's ssh settings say. Host names, jump commands and ports from those settings go on working. (#143)
+- The readme says that this is a fork and shows in one picture what both have and what only one of them has. (#145)
 
 ## Image T, 28 December 2026
 
