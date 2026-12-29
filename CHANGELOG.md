@@ -9,6 +9,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 ## Not in an image yet
 
 - An update, an upload or an export no longer stops because the player's storage is slow to answer once, just after much was written to it. It is asked again with more time. (#148)
+- When storage is changed or ejected, the service that is told of it is signalled so that no other program can get the signal. Before, one that had just taken over its process number could be ended by it. (#147)
 - The readme is rewritten: what the system is and what this fork adds, then installing, using, each feature, and development last. It says how an image of this fork is got and updated. (#146)
 - The power service is started again however often it fails, in the end once a minute. Before, five quick failures left the player without sleep and without its shutdown at a low battery until the next start. (#120)
 - The image carries the Tailscale program. Nothing starts it by itself. (#126)
