@@ -2,16 +2,21 @@
 # Rescue already validated and mounted Y2DATA before switch_root.
 [ "$1" = start ] || exit 0
 set -eu
+stuck=
 [ "$(cat /data/.y2data-schema)" = 1 ]
 # What the player needs as a user of its own. None of it stops a start.
 note() { echo "Y2: data: $*" >>/dev/kmsg || :; } 2>/dev/null
 # No user links a file that is not its own.
 { echo 1 >/proc/sys/fs/protected_hardlinks; } 2>/dev/null || note 'hard links are not protected'
-chmod 755 /data || note '/data keeps its mode'
+chmod 755 /data || { note '/data keeps its mode'; stuck=1; }
 { [ ! -L /data/.y2data-schema ] && chmod 644 /data/.y2data-schema; } ||
     note 'the schema file keeps its mode'
 # The 5% ext4 keeps for root: settings are still saved on a full player.
 mount -o remount,resgid=991 /data || note 'the reserve stays with root'
+# After a filesystem error nothing in /data can be changed; what is under /run is still needed.
+[ -z "$stuck" ] || ! ( : >/data/.y2-write && rm /data/.y2-write ) 2>/dev/null || stuck=
+[ -z "$stuck" ] || note '/data takes no changes; this start leaves it as it is'
+on_data() { [ -n "$stuck" ] || "$@"; }
 # Every user may open the ports from 80 up, for sharing files; the ones below stay root's.
 { echo 80 >/proc/sys/net/ipv4/ip_unprivileged_port_start; } 2>/dev/null ||
     note 'port 80 stays with root'
@@ -28,9 +33,9 @@ firmware() {
 }
 firmware 2>/dev/null || note 'the firmware folders keep their modes'
 for dir in settings apps y2player logs cache ssh/authorized_keys.d ssh/host-keys updates music; do
-    mkdir -p "/data/$dir"
+    on_data mkdir -p "/data/$dir"
 done
-chmod 700 /data/updates /data/ssh /data/ssh/authorized_keys.d /data/ssh/host-keys
+on_data chmod 700 /data/updates /data/ssh /data/ssh/authorized_keys.d /data/ssh/host-keys
 # The pairing of the program that syncs music; a folder that is there stays as it is.
 if [ -x /usr/bin/ponticello-pull ] && [ ! -e /data/ponticello ] && [ ! -L /data/ponticello ]; then
     { mkdir -p /data/ponticello.new && chmod 700 /data/ponticello.new &&
@@ -43,11 +48,11 @@ fi
 umask 077
 for dir in network bluetooth bluetooth/bluez bluetooth/bluealsa connectivity system system/dbus system/entropy; do
     [ ! -L "/data/$dir" ] || exit 1
-    mkdir -p "/data/$dir"
+    on_data mkdir -p "/data/$dir"
 done
-chmod 700 /data/network /data/bluetooth /data/bluetooth/bluez /data/bluetooth/bluealsa /data/connectivity /data/system
-chmod 755 /data/system/dbus
-chmod 700 /data/system/entropy
+on_data chmod 700 /data/network /data/bluetooth /data/bluetooth/bluez /data/bluetooth/bluealsa /data/connectivity /data/system
+on_data chmod 755 /data/system/dbus
+on_data chmod 700 /data/system/entropy
 mkdir -p /run/y2/factory /run/y2/leases /run/wpa_supplicant
 chmod 700 /run/y2/factory /run/y2/leases /run/wpa_supplicant
 mkdir -p /run/y2-live
@@ -61,13 +66,13 @@ chgrp 991 /run/y2 /run/y2/activity.lock /run/y2/suspend.lock
 chmod 710 /run/y2
 chmod 640 /run/y2/activity.lock /run/y2/suspend.lock
 for path in /data/network/enabled /data/bluetooth/enabled; do
-    [ -e "$path" ] || printf '0\n' > "$path"
-    chmod 600 "$path"
+    [ -n "$stuck" ] || [ -e "$path" ] || printf '0\n' > "$path"
+    on_data chmod 600 "$path"
 done
 # Empty: a joined network is never saved. Cut short: Wi-Fi does not start. Whole networks are kept.
 wifi=/data/network/wpa_supplicant.conf
-if ! grep -qs '^update_config=1$' "$wifi" ||
-    [ "$(grep -c '={$' "$wifi")" != "$(grep -c '^}$' "$wifi")" ]; then
+if [ -z "$stuck" ] && { ! grep -qs '^update_config=1$' "$wifi" ||
+    [ "$(grep -c '={$' "$wifi")" != "$(grep -c '^}$' "$wifi")" ]; }; then
     {
         printf '%s\n' 'ctrl_interface=/run/wpa_supplicant' 'update_config=1' 'country=00'
         block=
@@ -82,8 +87,9 @@ if ! grep -qs '^update_config=1$' "$wifi" ||
     sync
     mv "$wifi.new" "$wifi"
 fi
-chmod 600 /data/network/wpa_supplicant.conf
+on_data chmod 600 /data/network/wpa_supplicant.conf
 mkdir -p /var/lib/bluetooth /var/lib/bluealsa /tmp/dbus
-mountpoint -q /var/lib/bluetooth || mount --bind /data/bluetooth/bluez /var/lib/bluetooth
-mountpoint -q /var/lib/bluealsa || mount --bind /data/bluetooth/bluealsa /var/lib/bluealsa
-mountpoint -q /tmp/dbus || mount --bind /data/system/dbus /tmp/dbus
+no_folder() { [ -n "$stuck" ] && [ ! -d "$1" ]; }
+mountpoint -q /var/lib/bluetooth || no_folder /data/bluetooth/bluez || mount --bind /data/bluetooth/bluez /var/lib/bluetooth
+mountpoint -q /var/lib/bluealsa || no_folder /data/bluetooth/bluealsa || mount --bind /data/bluetooth/bluealsa /var/lib/bluealsa
+mountpoint -q /tmp/dbus || no_folder /data/system/dbus || mount --bind /data/system/dbus /tmp/dbus
