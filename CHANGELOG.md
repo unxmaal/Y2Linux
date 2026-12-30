@@ -8,6 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- A resumed image build makes every changed package of ours again. Until now a changed recipe of the launcher, of Tailscale or of the platform service, or a new launcher, could stay out of the image without a word. (#162)
 - Only the system and the player may talk to the Bluetooth service. Until now any program could, so an app could search for devices, pair or remove them without asking. In the emulator the player's own search and requests get through as before; pairing and sound still have to be tried on a Y2. (#155)
 - Card check: a healthy exFAT card could be called damaged when one file's name of 15, 30 or 45 characters is the beginning of another name in the same folder. The card then stayed read-only, and Repair renamed the good file to `FILE0000000.CHK`. exfatprogs goes from 1.4.3 to 1.4.5, which compares the whole name; real faults are found and repaired as before. (#153)
 - The readme says that the image is built in layers with Docker's buildx, on the building computer only. The contribution page is this fork's own: any pull request is welcome, without an issue, approval or size limit first. Issues are open, and their forms point to this fork. (#152)
