@@ -9,6 +9,7 @@ import fcntl
 import hashlib
 import json
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -207,11 +208,12 @@ def prepared(a, player):
     name = digest(folder / 'manifest.json')
     if waiting and facts['status'].get('manifest_sha256') != name:
         raise Refused('another package with this number waits on the player: y2-platform update cancel')
+    lost = [part for part in facts['carries'] if part not in manifest['carries']]
+    if lost and not a.accept_loss:
+        raise Refused(f'the player has {", ".join(LOST[part] for part in lost)}, this image has not.\n'
+                      f'To send it all the same, from {Path.cwd()}:\n'
+                      + shlex.join([sys.executable, *sys.argv, '--accept-loss']))
     if not waiting:
-        lost = [part for part in facts['carries'] if part not in manifest['carries']]
-        if lost and not a.accept_loss:
-            raise Refused(f'the player has {", ".join(LOST[part] for part in lost)}, this image has not; '
-                          '--accept-loss sends it all the same')
         # A system from before the question has no such option and does not ask.
         a.accept_loss = bool(lost) and 'carries' in facts['versions']
         check_space(facts, manifest)

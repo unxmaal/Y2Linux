@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -10,7 +11,9 @@ import tempfile
 import unittest
 
 from tests.ext4_fixture import ext4
-from tools.update import parts
+from tools.update import over_ssh, parts
+
+PROJECT = Path(__file__).resolve().parents[1]
 
 FILES = {'etc/passwd': b'root:x:0:0\nmogrix:x:990:990\n', 'usr/bin/player': b'\0MOGRIX_FB_FD\0',
          'usr/bin/freeaptxdec': b'x', 'usr/lib/libfreeaptx.so.0.2.2': b'x', 'usr/sbin/y2-platform': b'S89mogrix-appd',
@@ -28,6 +31,13 @@ class Parts(unittest.TestCase):
             (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
             (self.tree / name).write_bytes(body)
         self.tree.joinpath('usr/lib/libz.so').symlink_to('/nowhere')
+
+    def test_the_player_and_the_tools_look_for_the_same_files(self):
+        source = (PROJECT / 'platform/crates/y2-platform/src/commands/service/update/staging.rs').read_text()
+        table = source.split('const PARTS:', 1)[1].split('];', 1)[0]
+        self.assertEqual({name.lower(): path for name, path in re.findall(r'PrivatePart::(\w+),\s*"/([^"]+)"', table)},
+                         parts.PARTS)
+        self.assertEqual(set(over_ssh.LOST), set(parts.PARTS))
 
     def test_a_folder_a_tar_and_an_image_give_the_same(self):
         with tarfile.open(self.root / 'r.tar', 'w') as tar:

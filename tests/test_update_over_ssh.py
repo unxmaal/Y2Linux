@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -294,9 +295,26 @@ echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'; exit 1
         self.image(files=[path for path in PARTS if 'appd' not in path])
         self.refused('the player has the app launcher (installed apps can no longer be opened), this image has not')
         self.assertFalse((self.at / 'queued').exists())
+        # How to go on on purpose, as one line to copy: from the folder's own script no option gets through.
+        with mock.patch.object(sys, 'argv', ['tools/update/over_ssh.py', 'install', 'y2', 'my image', '--key', 'k']):
+            code, said = self.install()
+        self.assertEqual(code, 1, said)
+        line = f"{sys.executable} tools/update/over_ssh.py install y2 'my image' --key k --accept-loss"
+        self.assertIn(f'To send it all the same, from {os.getcwd()}:\n{line}\n', said)
         code, said = self.install('--accept-loss', '--yes')
         self.assertEqual(code, 0, said)
         self.assertIn(' --accept-loss >', (self.at / 'asked').read_text())
+
+    def test_a_loss_that_waits_on_the_player_needs_the_yes_too(self):
+        self.has(*PARTS, asks=False)
+        self.image()
+        self.assertEqual(self.command('check', '--accept-loss')[0], 0)
+        made, = self.root.rglob('manifest.json')
+        write(self.at / 'state', json.dumps({'state': 'Queued', 'sequence': 23101,
+                                             'manifest_sha256': over_ssh.digest(made)}))
+        self.refused('the player has the app launcher', action='install')
+        code, said = self.command('check', '--accept-loss')
+        self.assertEqual(code, 0, said)
 
     def test_an_image_from_before_the_list_is_looked_into(self):
         self.has(*PARTS)
