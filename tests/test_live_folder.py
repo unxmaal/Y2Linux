@@ -199,16 +199,20 @@ class WholeScript:
         for name in ('chmod', 'mkdir'):
             self.stand_in(name, 'case " $* " in *" DATA"[\\ /]*) echo "$0: Read-only file system" >&2; exit 1;; esac\n'
                                 'exec %s "$@"'.replace('DATA', str(self.root / 'data')) % shutil.which(name))
-        if os.geteuid() == 0:
-            # Root writes to any folder.
-            self.user = 65534
-            (self.root / 'log').touch()
-            for path in [self.root, *self.root.rglob('*')]:
-                os.chown(path, self.user, -1)
         for folder in [self.root / 'data', *(self.root / 'data').rglob('*')]:
             if folder.is_dir():
                 folder.chmod(0o555)
                 self.addCleanup(folder.chmod, 0o755)
+        try:
+            (self.root / 'data/probe').touch()
+        except PermissionError:
+            return
+        # Root writes to any folder, but not in the build container, which has no other user.
+        (self.root / 'data/probe').unlink()
+        self.user = 65534
+        (self.root / 'log').touch()
+        for path in [self.root, *self.root.rglob('*')]:
+            os.chown(path, self.user, -1)
 
     def saved(self):
         paths = sorted((self.root / 'data').rglob('*'))
