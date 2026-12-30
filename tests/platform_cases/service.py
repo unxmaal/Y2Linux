@@ -229,8 +229,10 @@ CASES = [
         **PENDING, '/run/y2/application-ready.json': '{"boot_id": "boot-a", "first_frame": true, "pid": 5000000}'}}),
     ('update-health-ack-generation', ['update', 'health-ack'], {'volatile': ['deadline_monotonic_s'], 'files': {
         **PENDING, **READY, '/proc/1234/stat': stat_line(778)}}),
-    ('update-health-ack-expired', ['update', 'health-ack'], {'volatile': ['deadline_monotonic_s'], 'files': {
-        **PENDING, '/run/y2/update-health.json': '{"boot_id": "boot-a", "deadline_monotonic_s": 0}'},
+    # The restart waits for a copy over USB; the restart itself: health_tests.rs.
+    ('update-health-ack-expired', ['update', 'health-ack'], {'volatile': ['monotonic_s', 'written_s'], 'files': {
+        **PENDING, '/run/y2/update-health.json': '{"boot_id": "boot-a", "deadline_monotonic_s": 0}',
+        '/run/y2/usb-transfer.json': '{"boot_id": "boot-a", "active": true}'},
         'commands': [core('rollback', {'state': 'RollbackPending'}, directory='health'), core('prepare', {'state': 'Prepared'})]}),
     ('update-health-ack-expired-refused', ['update', 'health-ack'], {'volatile': ['deadline_monotonic_s'], 'files': {
         **PENDING, '/run/y2/update-health.json': '{"boot_id": "boot-a", "deadline_monotonic_s": 1.5}'}}),
