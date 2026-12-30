@@ -9,6 +9,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 ## Not in an image yet
 
 - The Bluetooth service can tell the player how strongly each device nearby is heard, for an app that looks for something lost. Only while such a search runs, at most once a second; sound, a pairing, a connection, sleep and the end of the player's connection stop it. The usual search is as quiet as before. A Wi-Fi scan can leave out what an older scan had heard. Nothing uses either yet. (#159)
+- One of the tests of the player's Wi-Fi requests failed now and then on a busy computer; it now waits for what it means. Nothing changes on the player. (#165)
 - The built-in microphone can record: it is a sound device of its own, "Y2 Microphone". It has power only while something records, and it cannot run together with the FM radio. Apps get no access to it. Nothing uses it yet. (#161)
 - An image build leaves out, by name, two more app tests that need several users, which its container does not have; they run outside it. (#164)
 - A start from slow storage that goes on after the screen said "Couldn't Start (T1)" shows its progress again instead of the wrong failure. And when a first install broke off early, the screen no longer says that an update did not finish. (#157)
