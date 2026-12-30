@@ -301,7 +301,9 @@ release index (`--first-index` instead of `--previous-index` when the repository
 it signs it stops when a sum is wrong, a file is missing, or one is there that the list does not name.
 `sign` and `withdraw` also refuse what a player would: a `--key-id` that the trust file (`--trust`, default
 `tools/update/trust.json`) does not list as active, a key that is not the one listed under it, and a
-sequence outside that key's range. A key whose purpose there is not `release` is refused too.
+sequence outside that key's range. A key whose purpose there is not `release` is refused too. With this
+fork's key `sign` also needs `--highest-used`, the highest sequence any image has had so far, published or
+not, and refuses a sequence that is not above it: a player with that image would never take the release.
 
 A release holds no MediaTek file, no libfreeaptx and no Last.fm or report-upload key: `build` refuses to
 start while one of the key variables is set, and ends when one of these is in the root, naming its path.

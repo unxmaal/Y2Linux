@@ -93,11 +93,22 @@ release key by `tools/production/release.py sign` (`tools/update/package.py rele
 
 - **Check** fetches the index from `releases/latest/download/`, the core verifies it (`check-index`: an
   active trust-store key, this product, a safe tag, the sequence within the key's range, the offer not
-  withdrawn) and keeps the highest `serial` it accepted in `release-index.json`: an older index is
-  refused, so a withdrawal cannot be hidden by replaying one. The manifest is then fetched from that
+  withdrawn) and keeps the highest `serial` it accepted from that key: an older index is refused, so a
+  withdrawal cannot be hidden by replaying one. The record is `release-index.json` for upstream's key,
+  the only one older images know, and `release-index-<key id>.json` for any other. The manifest is then fetched from that
   release's **tag** (`releases/download/<tag>/`), and the core's `_manifest_sha256` must equal the
   index's (`update_release_index_mismatch` otherwise). download.json records the offer's `tag` and
   `manifest_sha256`.
+- **Sources**: `update-channel.json` may name several (`sources`), each with the `key_id` its index and
+  manifests must name (`update_source_other_key` otherwise), although the core trusts every active key.
+- **Editions**: `versions.json` and the signed manifest say `public` or `private`, and in `carries` which
+  private parts the root holds (`launcher`, `aptx`, `lastfm`, `reports`, `sync`). `tools/update/parts.py` reads the
+  list from the finished root; a package whose root differs from its list is not signed. An image offers a
+  release without parts it has with `loses` in download.json, and downloads it only with
+  `stage --accept-loss` (`update_loses_private_parts` otherwise); a manifest without the list carries
+  nothing. Going back to the kept system never asks. `check_root.py` keeps the parts out of a public root.
+- **Daily check**: off until the owner agreed to it once (`update daily-yes`; then `daily-on` and
+  `daily-off`, kept in `daily-check.json`). Check for Updates by hand always works.
 - **Update Now** (`stage --sequence N`) downloads the release it showed, from its tag, even when a newer
   one came out since (the next check offers that one). If the index lists N as withdrawn, nothing is
   downloaded: download.json offers the index's current release and the stage fails with
@@ -107,8 +118,13 @@ release key by `tools/production/release.py sign` (`tools/update/package.py rele
   is marked latest on GitHub (players before the index read `releases/latest/download/manifest.json`,
   which then refuses as a downgrade, i.e. up to date) and carries the new index. The release page gets
   a "Withdrawn" line. A player that already installed it stays on it; the next release replaces it.
-- A channel whose latest release has no `releases.json` yet (404), an owner's own `manifest_url` and
-  local packages are read as before.
+- **Without the index** (404) a source is not read (`update_release_index_missing`, and an earlier offer
+  no longer stands) when an index of its key was accepted before, or when its entry in `sources` says
+  `needs_index`, as the fork's own does from the start. Only a source with neither is read as before:
+  upstream before its first index. An owner's own `manifest_url` and local packages have no index.
+- **Going back**: the journal's `by` says who asked, `owner` or `health` (also an interrupted
+  installation), and stays through the restore and a power cut. Only `health` counts as a failed update;
+  a journal without `by` is an older core's.
 
 Network requests use standard Python/OpenSSL HTTPS verification, established
 platform clock/CSPRNG readiness, no proxies, credentials-in-URL, query tricks or

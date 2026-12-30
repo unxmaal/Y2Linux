@@ -118,7 +118,13 @@ fn service_spawns_the_check_only_when_due() {
         fixture.json("/run/y2/network.json")["state"],
         json!("Online")
     );
-    assert!(started(&run, &auto_check));
+    // Off as shipped.
+    assert!(!started(&run, &auto_check));
+    fixture.put_json(
+        "/data/updates/daily-check.json",
+        &json!({"on": true, "agreed": true}),
+    );
+    assert!(started(&tick(&fixture), &auto_check));
     // An attempt within the hour, a check that reached the server within the day: not due.
     fixture.put_json(
         "/data/updates/last-check.json",

@@ -547,6 +547,20 @@ int main(int argc,char **argv) {
         self.assertNotIn('splash_timeout', self.events(), 'a progressing startup is not a failure')
         self.wait(lambda: 'splash_timeout' in self.events())
 
+    def test_a_start_that_goes_on_after_the_timeout_is_no_failure_any_more(self):
+        # Slow storage: one milestone took over a minute, then the start went on.
+        self.write_phase('storage_discovery')
+        self.wait(lambda: self.state_is('timeout'))
+        self.write_phase('storage_preflight')
+        self.wait(lambda: self.state_is('loading'))
+        self.wait(lambda: self.state_is('timeout'))  # and it can stand still again
+        self.assertEqual(self.events().count('splash_timeout'), 2)
+        self.write_phase('rescue_s2')
+        self.wait(lambda: self.state_is('failed'))
+        self.write_phase('fsck_start')
+        time.sleep(.1)
+        self.assertTrue(self.state_is('failed'), 'a reported failure stays')
+
     def test_idle_splash_does_not_wake_up_to_animate(self):
         self.wait(lambda: 'splash_timeout' in self.events())
         def switches():

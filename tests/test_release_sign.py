@@ -1,14 +1,17 @@
 """A release is built without a key and signed by a second command, on any computer."""
 # SPDX-License-Identifier: GPL-2.0-only
+import argparse
 import json
 import os
 import shutil
+import types
 from unittest import mock
 import unittest
 
-from tests.release_fixture import KEY_ID, LINUX, REBORN, ReleaseCase, digest, names, write
+from tests.release_fixture import KEY_ID, LINUX, REBORN, VERSIONS, ReleaseCase, digest, names, write
+from tools.image.helpers import check_root
 from tools.production import release
-from tools.update import package
+from tools.update import package, parts
 
 INDEX = {'schema': package.INDEX_SCHEMA, 'product': 'Y2', 'key_id': 'k', 'serial': 5,
          'latest': {'tag': 'baseline-6', 'release_version': '1', 'sequence': 600, 'manifest_sha256': '0' * 64},
@@ -167,6 +170,31 @@ class Sign(ReleaseCase):
     def test_a_folder_of_another_label_is_refused(self):
         self.refused(['7', '8'], '--input', self.unsigned, label='8')
 
+    def test_only_the_public_edition_is_signed_as_a_release(self):
+        read = release.read_facts
+        for wrong in ({'edition': 'private'}, {'edition': None}, {'carries': ['aptx']}, {'carries': None}):
+            with self.subTest(wrong), mock.patch.object(
+                    release, 'read_facts', side_effect=lambda path, **kinds: {**read(path, **kinds), **wrong}):
+                self.refused(['public edition'])
+
+    def test_the_forks_key_needs_the_highest_number_any_image_used(self):
+        own = check_root.FORK_KEY + 'release-1'
+        self.write_trust({**self.trusted, 'id': own})
+        read = release.read_facts
+        with mock.patch.object(release, 'read_facts', side_effect=lambda path, **kinds: {
+                **read(path, **kinds), **({'update_sequence': 705} if 'update_sequence' in kinds else {})}):
+            for more, words in (((), '--highest-used'), (('--highest-used', '705'), 'above 705'),
+                                (('--highest-used', '800'), 'above 800')):
+                with self.subTest(more):
+                    self.refused([words], '--key-id', own, *more)
+        entry, args = {'minimum_sequence': 1, 'maximum_sequence': 999}, argparse.Namespace(
+            key_id=own, highest_used=704, trust=self.trust)
+        self.assertIsNone(release.check_sequence(entry, 705, args))
+
+    def test_a_root_that_carries_what_its_list_does_not_name_is_not_signed(self):
+        with mock.patch.object(parts, 'carried', lambda found: ['launcher']):
+            self.refused(["carries ['launcher']", 'says []'])
+
     def test_a_key_that_cannot_sign_leaves_no_assets(self):
         self.key.chmod(0o644)
         with self.assertRaisesRegex(SystemExit, str(self.key)):
@@ -257,6 +285,18 @@ class Trust(ReleaseCase):
             self.refused(KEY_ID, '700')
         self.write_trust({**self.trusted, 'minimum_sequence': 700, 'maximum_sequence': 700})
         self.sign()
+
+    def test_a_number_of_upstream_or_one_given_before_is_refused(self):
+        given = types.SimpleNamespace(trust='trust.json', key_id='unxmaal-release-1', highest_used=1)
+        entry = {'minimum_sequence': 1, 'maximum_sequence': 99999}
+        previous = {'latest': {'sequence': 24901}}
+        for number, before, why in ((24900, None, 'upstream'), (25000, previous, 'upstream'),
+                                    (24901, previous, '24901'), (24899, previous, '24901')):
+            with self.subTest(number), self.assertRaisesRegex(SystemExit, why):
+                release.check_sequence(entry, number, given, before)
+        release.check_sequence(entry, 24902, given, previous)
+        given.key_id = 'platform-v1-release'
+        release.check_sequence(entry, 24900, given)
 
     def test_a_key_that_is_not_for_releases_is_refused(self):
         # Stricter than the player, which asks for the purpose only when a manifest wants a downgrade.

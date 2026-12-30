@@ -160,8 +160,9 @@ class Main(unittest.TestCase):
         shutil.copy(PROJECT / 'tools/production/application.py', project / 'tools/production')
         for number in (0, 7):
             subprocess.run([sys.executable, PROJECT / 'tools/image/helpers/versions.py', project, project,
-                            project / 'v.json', '1' * 40, '2' * 40, str(number)], check=True)
-            self.assertEqual(json.loads((project / 'v.json').read_text())['update_sequence'], 23100 + number)
+                            project / 'v.json', '1' * 40, '2' * 40, str(number), 'public'], check=True)
+            versions = json.loads((project / 'v.json').read_text())
+            self.assertEqual((versions['update_sequence'], versions['edition']), (23100 + number, 'public'))
 
     def test_another_folder_or_name_does_not_change_what_the_cache_goes_by(self):
         def keys(*more):
