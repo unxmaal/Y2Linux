@@ -167,9 +167,9 @@ class BootOrder(unittest.TestCase):
         if before is not None:
             self.tree.put(name, before)
         source = (OVERLAY / 'etc/init.d/S02y2-data').read_text()
-        part = source[source.index('wifi=/data'):source.index('chmod 600 /data/network/wpa_supplicant.conf')]
+        part = source[source.index('wifi=/data'):source.index('on_data chmod 600 /data/network/wpa_supplicant.conf')]
         script = self.tree.path('wifi-part')
-        script.write_text('set -eu\numask 077\n' + rooted(part, self.tree.root))
+        script.write_text('set -eu\nstuck=\numask 077\n' + rooted(part, self.tree.root))
         result = subprocess.run([*SH, str(script)], capture_output=True, text=True, timeout=30)
         self.assertEqual((result.returncode, result.stderr), (0, ''))
         self.assertFalse(self.tree.path(name + '.new').exists())
