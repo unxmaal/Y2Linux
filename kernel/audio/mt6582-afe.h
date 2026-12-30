@@ -46,6 +46,7 @@
  * I2S-in word (CON bit31, slave, I2S format, 16-bit), ASRC 32k->48k words
  * (SetI2SASRCConfig, 48 kHz case), I00->O05 / I01->O06 in AFE_CONN2. */
 #define AWB_ON (1U << 6)
+#define VUL_ON (1U << 3) /* the microphone's memif, mt6582-mic.h */
 #define AWB_RATE_SHIFT 12
 #define AWB_MONO (1U << 24)
 #define I2S_IN_WORD ((1U << 31) | (1U << 3) | (1U << 2))

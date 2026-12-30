@@ -115,3 +115,5 @@ ln -s /data/firmware/mt6582 "$target/lib/firmware/mediatek/mt6582"
 # D-Bus identity and all radio state are generated/persisted on Y2DATA.
 [ ! -f "$target/var/lib/dbus/machine-id" ]
 [ ! -f "$target/etc/machine-id" ]
+# Last: what only a private image carries is read from the finished root.
+python3 "$project/tools/update/parts.py" "$target" "$Y2_ARTIFACT_DIR/versions.json"

@@ -1,0 +1,41 @@
+{
+ "argv": [
+  "update",
+  "daily-off"
+ ],
+ "calls": [],
+ "exit": 0,
+ "stdout": {
+  "channel": null,
+  "daily_check": {
+   "agreed": true,
+   "on": false
+  },
+  "download": null,
+  "failure": null,
+  "full_system": true,
+  "last_check": null,
+  "physical_qualification": false,
+  "schema": 1,
+  "state": "Idle"
+ },
+ "tree": {
+  "added": {},
+  "changed": {
+   "/data/updates": {
+    "mode": "0o700",
+    "type": "dir"
+   },
+   "/data/updates/daily-check.json": {
+    "content": {
+     "agreed": true,
+     "on": false,
+     "schema": 1
+    },
+    "mode": "0o600",
+    "type": "file"
+   }
+  },
+  "removed": []
+ }
+}

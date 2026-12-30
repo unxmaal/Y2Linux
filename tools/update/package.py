@@ -20,6 +20,9 @@ import subprocess
 import sys
 import zlib
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.update import parts  # noqa: E402
+
 
 def sodium_name():
     name = ctypes.util.find_library('sodium')
@@ -207,6 +210,10 @@ def build(image, versions, output, private, key_id, sequence, minimum_sequence=0
     boot_name(bootimg, b'Y2Linux-M1', b'ROOTFS')
     if recovery is not None:
         boot_name(recovery, b'Y2Recovery-1', b'RECOVERY')
+    # What it carries is read from the root itself, so an image from before the list has one too.
+    carries = parts.carried(parts.search(parts.ext4(image)))
+    if versions.get('carries', carries) != carries:
+        raise ValueError(f'the root carries {carries}, its versions.json says {versions["carries"]}')
     output.mkdir(mode=0o700, parents=True)
     payloads = dict(rootfs=compress_segmented(image, output / 'rootfs.ext4.gz', 820 * 1024**2),
                     bootimg=compress(bootimg, output / 'bootimg.img.gz', 16 * 1024**2))
@@ -221,7 +228,9 @@ def build(image, versions, output, private, key_id, sequence, minimum_sequence=0
                     reborn_version=versions.get('reborn_version', ''), notes=notes,
                     key_id=key_id, signature_format='Ed25519-detached-manifest.sig',
                     allow_downgrade=allow_downgrade, rollback_allowed=rollback_allowed,
-                    payloads=payloads)
+                    carries=carries, payloads=payloads)
+    if versions.get('edition'):
+        manifest['edition'] = versions['edition']
     raw = canonical(manifest)
     (output / 'manifest.json').write_bytes(raw)
     (output / 'manifest.sig').write_bytes(sign(raw, private))

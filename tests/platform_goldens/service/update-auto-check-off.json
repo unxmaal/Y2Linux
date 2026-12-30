@@ -1,0 +1,18 @@
+{
+ "argv": [
+  "update",
+  "auto-check"
+ ],
+ "calls": [],
+ "exit": 0,
+ "stdout": {
+  "reason": "off",
+  "result": "skipped",
+  "schema": 1
+ },
+ "tree": {
+  "added": {},
+  "changed": {},
+  "removed": []
+ }
+}

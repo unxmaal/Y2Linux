@@ -136,6 +136,7 @@ ABSOLUTE = re.compile(r'(?<![\w.$}*/-])/[^\s]*')
 class WholeScript:
     """All of S02y2-data on a copy: each path, /dev/null too, is below the test folder."""
     shell = ()
+    user = None
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='lf-')
@@ -160,7 +161,8 @@ class WholeScript:
         self.stand_in('mount', 'echo "mount $*" >> LOG')
         self.stand_in('mountpoint', 'exit 1')
         self.stand_in('sync', 'exit 0')
-        self.stand_in('chmod', 'exec %s "$@"' % shutil.which('chmod'))
+        for name in ('chmod', 'mkdir'):
+            self.stand_in(name, 'exec %s "$@"' % shutil.which(name))
 
     def put(self, name, text, mode=0o600):
         path = self.root / name
@@ -170,20 +172,20 @@ class WholeScript:
     def stand_in(self, name, body):
         self.put('stand/' + name, '#!/bin/sh\n%s\n' % body.replace('LOG', str(self.root / 'log')), 0o755)
 
-    def run_script(self):
+    def run_script(self, binds=BINDS, told=False):
         text = re.sub(r'(?<![\w.$}*/-])/(?=[a-z])', str(self.root) + '/', SCRIPT.read_text())
         for word in ABSOLUTE.findall(text):
             self.assertTrue(word.startswith(str(self.root) + '/'), 'a path of this machine: ' + word)
-        for name in ('chgrp', 'mount', 'mountpoint', 'sync', 'chmod'):
+        for name in ('chgrp', 'mount', 'mountpoint', 'sync', 'chmod', 'mkdir'):
             text = re.sub(r'(?<![\w/.-])%s(?=\s)' % name, str(self.root / 'stand' / name), text)
         self.assertNotIn('../', text)
-        self.put('copy', text)
+        self.put('copy', text, 0o644)
         (self.root / 'log').write_text('')
         result = subprocess.run([*self.shell, str(self.root / 'copy'), 'start'], capture_output=True,
-                                text=True, timeout=30)
-        self.assertEqual((result.returncode, result.stderr), (0, ''))
+                                text=True, timeout=30, user=self.user)
+        self.assertEqual((result.returncode, '' if told else result.stderr), (0, ''), result.stderr)
         log = (self.root / 'log').read_text().replace(str(self.root), '').splitlines()
-        self.assertEqual([line.partition('--bind ')[2] for line in log if '--bind' in line], BINDS)
+        self.assertEqual([line.partition('--bind ')[2] for line in log if '--bind' in line], binds)
         return log
 
     def mode(self, name):
@@ -191,6 +193,50 @@ class WholeScript:
 
     def kmsg(self):
         return (self.root / 'dev/kmsg').read_text().splitlines()
+
+    def not_writable(self):
+        """/data as after a filesystem error: nothing in it can be made or changed."""
+        for name in ('chmod', 'mkdir'):
+            self.stand_in(name, 'case " $* " in *" DATA"[\\ /]*) echo "$0: Read-only file system" >&2; exit 1;; esac\n'
+                                'exec %s "$@"'.replace('DATA', str(self.root / 'data')) % shutil.which(name))
+        for folder in [self.root / 'data', *(self.root / 'data').rglob('*')]:
+            if folder.is_dir():
+                folder.chmod(0o555)
+                self.addCleanup(folder.chmod, 0o755)
+        try:
+            (self.root / 'data/probe').touch()
+        except PermissionError:
+            return
+        # Root writes to any folder, but not in the build container, which has no other user.
+        (self.root / 'data/probe').unlink()
+        self.user = 65534
+        (self.root / 'log').touch()
+        for path in [self.root, *self.root.rglob('*')]:
+            os.chown(path, self.user, -1)
+
+    def saved(self):
+        paths = sorted((self.root / 'data').rglob('*'))
+        return [(str(p), p.stat().st_mode, p.is_file() and p.read_bytes()) for p in paths]
+
+    def test_a_data_disk_that_takes_nothing_still_gets_the_rest_of_the_start(self):
+        self.run_script()
+        (self.root / 'data/network/wpa_supplicant.conf').write_text('cut short')
+        shutil.rmtree(self.root / 'run')
+        (self.root / 'run').mkdir()
+        self.not_writable()
+        before = self.saved()
+        log = self.run_script(told=True)
+        self.assertEqual(self.saved(), before)
+        self.assertEqual((self.mode('run/y2-live'), self.mode('run/y2')), (0o2750, 0o710))
+        for name in ('activity.lock', 'suspend.lock'):
+            self.assertEqual(self.mode('run/y2/' + name), 0o640)
+        self.assertTrue([line for line in log if line.startswith('chgrp') and line.split()[-2].endswith('/run/y2-live')], log)
+        self.assertIn('Y2: data: %s/data takes no changes; this start leaves it as it is' % self.root, self.kmsg())
+
+    def test_folders_that_cannot_be_made_are_not_bound(self):
+        self.not_writable()
+        self.run_script(binds=[], told=True)
+        self.assertEqual(self.mode('run/y2-live'), 0o2750)
 
     def installed(self, mode):
         for name in (*FIRMWARE, 'data/firmware/inbox'):

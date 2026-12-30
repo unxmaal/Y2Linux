@@ -66,6 +66,31 @@ fn setup() -> Fixture {
     fixture
 }
 
+/// Restore Previous System is the owner's choice, not a failure; without a name it may be one.
+#[test]
+fn a_way_back_the_owner_chose_is_no_failure() {
+    for (state, by, reported) in [
+        ("RolledBack", json!("owner"), false),
+        ("RollbackPending", json!("owner"), false),
+        ("RescueRequired", json!("owner"), true),
+        ("RolledBack", json!("health"), true),
+        ("RolledBack", json!(null), true),
+    ] {
+        let fixture = setup();
+        fired(&fixture.root);
+        fixture.put_json(
+            "/data/updates/state.json",
+            &json!({"state": state, "sequence": 6901, "by": by}),
+        );
+        let found = fired(&fixture.root);
+        assert_eq!(
+            found.iter().any(|(t, _)| t == "update_failure"),
+            reported,
+            "{state} {by}"
+        );
+    }
+}
+
 #[test]
 fn triggers_fire_once_each() {
     let fixture = setup();
