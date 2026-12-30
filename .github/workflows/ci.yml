@@ -287,7 +287,9 @@ jobs:
           Y2_ALL_TESTS: '1'
           Y2_ROOT_TESTS: '1'
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
-        run: cargo test --offline --locked -p y2-platform -p y2p-core
+        run: |
+          cargo test --offline --locked -p y2-platform -p y2p-core
+          cargo test --offline --locked -p y2-radiod --test bluez_policy
       # The gate prints only "GATE FAIL Reborn contract" when that last stage fails; this shows why.
       - name: Reborn contract test, in full
         if: failure()
