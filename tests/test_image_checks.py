@@ -1,4 +1,5 @@
 """The checks inside the image build: their stages, their stamps and the root's own check."""
+import fnmatch
 import os
 import io
 import json
@@ -14,6 +15,7 @@ import unittest.mock
 from tests.release_fixture import NO_UPDATES as UPDATES
 from tests.test_image_dockerfile import IMAGE, stages, text_of
 from tools.image.helpers import check_root
+from tools.update import parts
 
 # Every stage that checks and the stamp it leaves; output and package keep them under these names.
 STAMPS = {
@@ -380,31 +382,51 @@ class Reborn(unittest.TestCase):
 NAMES = {'WIFI.defaults'}
 LINK = 'lib/firmware/mediatek/mt6582'
 APTX = 'usr/lib/libfreeaptx.so.0.2.2'
+INDEX = {'needs_index': True, 'index_url': 'https://x.invalid/i', 'release_url': 'https://x.invalid/{tag}'}
+PLAYER = {'usr/bin/reborn': '\0/run/mogrix/appd.sock\0'}
+
+
+def edition(variant, carries=()):
+    return {check_root.VERSIONS: json.dumps({'edition': variant, 'carries': list(carries)})}
 
 
 class Root(unittest.TestCase):
+    def test_the_script_that_ends_the_root_has_every_file_it_reads(self):
+        script = (IMAGE.parents[1] / 'buildroot/board/y2/post-build-production.sh').read_text()
+        read = sorted(set(re.findall(r'\$project/([\w./-]+)', script)))
+        self.assertIn('tools/production/codec_manifest.py', read)
+        copied = [word for line in re.findall(r'^COPY .*--from=proj (.*)$',
+                                              re.sub(r'\\\n\s*', '', text_of('rootfs')), re.MULTILINE)
+                  for word in line.split()]
+        self.assertEqual([name for name in read
+                          if not any(name == at or name.startswith(at + '/') for at in copied)], [])
+
     def failures(self, variant, files=(), link='/data/firmware/mt6582'):
+        carries = [part for part, path in parts.PARTS.items() if any(fnmatch.fnmatchcase(n, path) for n in files)]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'rootfs.tar'
             with tarfile.open(path, 'w') as tar:
-                for name, text in UPDATES.items():
+                for name, text in {**UPDATES, **edition(variant, carries)}.items():
                     entry = tarfile.TarInfo('./' + name)
                     entry.size = len(text)
                     tar.addfile(entry, io.BytesIO(text.encode()))
                 for name in files:
-                    tar.addfile(tarfile.TarInfo('./' + name), io.BytesIO())
+                    text = PLAYER[name] if name in PLAYER else ''
+                    entry = tarfile.TarInfo('./' + name)
+                    entry.size = len(text)
+                    tar.addfile(entry, io.BytesIO(text.encode()))
                 if link:
                     entry = tarfile.TarInfo('./' + LINK)
                     entry.type, entry.linkname = tarfile.SYMTYPE, link
                     tar.addfile(entry)
             return check_root.failures(path, variant, NAMES)
 
-    def root(self, contents):
+    def root(self, contents, variant='public'):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / 'rootfs.tar'
         with tarfile.open(path, 'w') as tar:
-            for name, text in {**UPDATES, **contents}.items():
+            for name, text in {**UPDATES, **edition(variant), **contents}.items():
                 if text is None:
                     continue
                 entry = tarfile.TarInfo('./' + name)
@@ -441,7 +463,8 @@ class Root(unittest.TestCase):
             # Whatever is in it: the file has no business there.
             for text in ('', 'MADE-UP-VALUE'):
                 with self.subTest(name, text=text):
-                    self.assertEqual(check_root.failures(self.root({name: text}), 'public', NAMES),
+                    root = {name: text, **edition('public', ['lastfm' if 'lastfm' in name else 'reports'])}
+                    self.assertEqual(check_root.failures(self.root(root), 'public', NAMES),
                                      [f'key file in the public variant: {name}'])
 
     def test_a_key_under_another_name_is_found_by_its_form(self):
@@ -462,7 +485,7 @@ class Root(unittest.TestCase):
         offers = [(capabilities, {'capabilities': {'ota': {'enabled': True}}})]
         offers += [(channel, {'name': 'none', field: value}) for field, value in (
             ('manifest_url', 'https://x.invalid/m'), ('index_url', 'https://x.invalid/i'),
-            ('release_url', 'https://x.invalid/{tag}'), ('sources', [{'id': 'fork'}]))]
+            ('release_url', 'https://x.invalid/{tag}'), ('sources', [{'id': 'fork', 'key_id': 'unxmaal-release-1', **INDEX}]))]
         for name, offer in offers:
             with self.subTest(name, offer=offer):
                 root = {name: json.dumps(offer)}
@@ -476,11 +499,79 @@ class Root(unittest.TestCase):
                 self.assertEqual(len(check_root.failures(
                     self.root({channel: '{"sources": [1]}', trust: other}), 'public', NAMES)), 1)
 
+    def test_every_source_of_updates_has_a_key_the_image_trusts(self):
+        capabilities, channel, trust = UPDATES
+        key = {'id': 'unxmaal-release-1', 'purpose': 'release', 'status': 'active'}
+        for wrong, source in ((False, {'id': 'fork', 'key_id': key['id'], **INDEX}), (True, {'id': 'fork'}),
+                              (True, {'id': 'fork', 'key_id': 'nobody'}), (True, {'id': 'fork', 'key_id': 'old'})):
+            root = {channel: json.dumps({'sources': [source]}),
+                    trust: json.dumps({'keys': [key, {**key, 'id': 'old', 'status': 'revoked'}]})}
+            self.assertEqual(check_root.failures(self.root(root), 'public', NAMES), [
+                f'{channel}: the source fork names no active key of {trust}'] * wrong)
+
+    def test_the_root_says_which_edition_it_is(self):
+        for said in ('{"edition": "private", "carries": []}', '{"carries": []}', '{"edition": true, "carries": []}'):
+            found = check_root.failures(self.root({check_root.VERSIONS: said}), 'public', NAMES)
+            self.assertEqual(found, [f'{check_root.VERSIONS} does not say that this is the public edition'])
+
+    def test_music_sync_is_not_for_the_public(self):
+        name = 'usr/bin/ponticello-pull'
+        self.assertEqual(self.failures('public', [name]), [f'music sync in the public variant: {name}'])
+        self.assertEqual(self.failures('private', [APTX, name]), [])
+
+    def test_the_forks_source_always_has_an_index(self):
+        _, channel, trust = UPDATES
+        keys = [{'id': 'unxmaal-release-1', 'purpose': 'release', 'status': 'active'},
+                {'id': 'platform-v1-release', 'purpose': 'release', 'status': 'active'}]
+        urls = {'index_url': 'https://x.invalid/releases.json', 'release_url': 'https://x.invalid/{tag}/manifest.json'}
+        for key, more, right in (('unxmaal-release-1', {'needs_index': True, **urls}, True),
+                                 ('unxmaal-release-1', urls, False), ('unxmaal-release-1', {'needs_index': 1, **urls}, False),
+                                 ('unxmaal-release-1', {'needs_index': True}, False), ('platform-v1-release', urls, True)):
+            with self.subTest(key, more=more):
+                root = {channel: json.dumps({'sources': [{'id': 'one', 'key_id': key, **more}]}),
+                        trust: json.dumps({'keys': keys})}
+                self.assertEqual(check_root.failures(self.root(root), 'public', NAMES), [
+                    f'{channel}: the source one does not say that it always has an index'] * (not right))
+
+    def test_the_root_says_what_it_carries(self):
+        launcher = 'usr/sbin/mogrix-appd'
+        for carries, right in ((['launcher', 'aptx'], True), (['aptx'], False), ([], False), (None, False),
+                               (['launcher', 'aptx', 'lastfm'], False)):
+            root = {check_root.VERSIONS: json.dumps({'edition': 'private', 'carries': carries}), APTX: '', launcher: '',
+                    **PLAYER}
+            self.assertEqual(check_root.failures(self.root(root), 'private', NAMES), [
+                f"{check_root.VERSIONS} does not say that this root carries ['launcher', 'aptx']"] * (not right))
+
+    def test_the_app_launcher_and_apps_are_not_for_the_public(self):
+        no = 'app launcher or app in the public variant: '
+        for name in ('usr/sbin/mogrix-appd', 'usr/share/Mogrix/app-key.pub', 'data/mogrix/apps/x/current/app.json'):
+            self.assertIn(no + name, self.failures('public', [name]))
+            self.assertEqual(self.failures('private', [APTX, name, *PLAYER]), [] if 'sbin' in name else [
+                'the player opens apps, but the root is without the app launcher'])
+        # The launcher's code in the player, a launcher under another name, a package of an app, an app itself.
+        for text in ('\0crates/mogrix-apphost/src/sys.rs\0', '\0/run/mogrix/appd.sock', '\0/usr/share/mogrix/k',
+                     '#!/bin/sh\ncommand -v mogrix-app >/dev/null || exit 1\n', '\x7fELF\0MOGRIX_FB_FD\0'):
+            with self.subTest(text):
+                self.assertEqual(check_root.failures(self.root({'usr/bin/other': text}), 'public', NAMES),
+                                 [no + 'usr/bin/other'])
+        users = {'etc/passwd': 'root:x:0:0::/root:/bin/sh\nmogrix:x:990:990::/:/bin/false\n'}
+        self.assertEqual(check_root.failures(self.root(users), 'public', NAMES), [no + 'etc/passwd'])
+
+    def test_what_the_platform_says_about_a_launcher_is_no_launcher(self):
+        # The full reset and the supervisor know the launcher's service by name, in every image.
+        plan = 'platform/crates/y2-platform/src/commands/reports/maintenance/plan.rs'
+        supervise = 'buildroot/board/y2/production-overlay/usr/libexec/y2/platform-supervise'
+        for source in (plan, supervise):
+            text = (IMAGE.parents[1] / source).read_text()
+            self.assertIn('mogrix-appd', text)
+            self.assertEqual(check_root.failures(self.root({'usr/bin/x': text.encode().decode('latin-1')}),
+                                                 'public', NAMES), [])
+
     def test_what_says_whether_there_are_updates_must_be_readable(self):
         for name in UPDATES:
             for text in (None, '', '[]', '{'):
                 with self.subTest(name, text=text):
-                    found = check_root.failures(self.root({name: text}), 'private', NAMES)
+                    found = check_root.failures(self.root({name: text}, 'private'), 'private', NAMES)
                     self.assertIn(f'{name} cannot be read, so it is not known whether the image '
                                   'offers updates', found)
 

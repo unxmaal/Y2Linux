@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -47,6 +48,8 @@ esac
 '''
 
 
+PARTS = ('usr/sbin/mogrix-appd', 'usr/lib/libfreeaptx.so.0', 'usr/share/reborn/lastfm-api.json',
+         'usr/share/y2linux/report-upload.json', 'usr/bin/ponticello-pull')
 OWNER = '''Host y2
     HostName 100.64.0.9
     Port 2222
@@ -135,8 +138,18 @@ class OverSsh(unittest.TestCase):
             'id': 'k', 'purpose': 'release', 'status': 'active', 'public_key_hex': public, 'minimum_sequence': 22901,
             'maximum_sequence': 2**31 - 1, 'allow_downgrade': False, **more}]}))
 
-    def image(self, sequence=23101):
-        files = {'Y2ROOT.img': root_image(os.urandom(300000)), 'BOOTIMG.img': pack(b'k' * 5000, b'r' * 5000),
+    def has(self, *paths, asks=True):
+        """Private parts on the player, whose system knows the question or is from before it."""
+        for path in paths:
+            write(self.at / path, 'x')
+        if asks:
+            write(self.at / 'etc/y2linux/versions.json', '{"release_version": "v", "carries": []}')
+
+    def image(self, sequence=23101, files=()):
+        inside = dict.fromkeys(files, b'x')
+        if 'usr/sbin/mogrix-appd' in inside:
+            inside['usr/bin/reborn'] = b'\0/run/mogrix/appd.sock\0'
+        files = {'Y2ROOT.img': root_image(os.urandom(300000), files=inside), 'BOOTIMG.img': pack(b'k' * 5000, b'r' * 5000),
                  'RECOVERY.img': pack(b'k' * 5000, b'r' * 5000, recovery=True),
                  'metadata/versions.json': json.dumps(dict(
                      release_version='v2', kernel_version='6', rootfs_version='r', build_git_commit='1' * 40,
@@ -279,6 +292,48 @@ echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'; exit 1
         write(state, '{"state": "Idle"}')
         write(self.at / 'data/updates/accepted.json', '{"sequence": 23101, "current_sequence": 23100}')
         self.refused('the player had 23101 already')
+
+    def test_a_loss_is_named_and_needs_a_yes(self):
+        self.has(*PARTS)
+        self.image(files=[path for path in PARTS if 'appd' not in path])
+        self.refused('the player has the app launcher (installed apps can no longer be opened), this image has not')
+        self.assertFalse((self.at / 'queued').exists())
+        # How to go on on purpose, as one line to copy: from the folder's own script no option gets through.
+        with mock.patch.object(sys, 'argv', ['tools/update/over_ssh.py', 'install', 'y2', 'my image', '--key', 'k']):
+            code, said = self.install()
+        self.assertEqual(code, 1, said)
+        line = f"{sys.executable} tools/update/over_ssh.py install y2 'my image' --key k --accept-loss"
+        self.assertIn(f'To send it all the same, from {os.getcwd()}:\n{line}\n', said)
+        code, said = self.install('--accept-loss', '--yes')
+        self.assertEqual(code, 0, said)
+        self.assertIn(' --accept-loss >', (self.at / 'asked').read_text())
+
+    def test_a_loss_that_waits_on_the_player_needs_the_yes_too(self):
+        self.has(*PARTS, asks=False)
+        self.image()
+        self.assertEqual(self.command('check', '--accept-loss')[0], 0)
+        made, = self.root.rglob('manifest.json')
+        write(self.at / 'state', json.dumps({'state': 'Queued', 'sequence': 23101,
+                                             'manifest_sha256': over_ssh.digest(made)}))
+        self.refused('the player has the app launcher', action='install')
+        code, said = self.command('check', '--accept-loss')
+        self.assertEqual(code, 0, said)
+
+    def test_an_image_from_before_the_list_is_looked_into(self):
+        self.has(*PARTS)
+        self.image(files=PARTS)
+        self.assertNotIn('carries', (self.folder / 'metadata/versions.json').read_text())
+        code, said = self.install('--yes')
+        self.assertEqual(code, 0, said)
+        self.assertNotIn('--accept-loss', (self.at / 'asked').read_text())
+        manifest = json.loads((self.at / 'queued/manifest.json').read_text())
+        self.assertEqual(manifest['carries'], ['launcher', 'aptx', 'lastfm', 'reports', 'sync'])
+
+    def test_a_player_that_does_not_know_the_question_is_not_given_the_answer(self):
+        self.has(*PARTS, asks=False)
+        code, said = self.install('--accept-loss', '--yes')
+        self.assertEqual(code, 0, said)
+        self.assertNotIn('--accept-loss', (self.at / 'asked').read_text())
 
     def test_a_player_that_does_not_say_how_updates_stand_is_left_alone(self):
         write(self.at / 'state', '')

@@ -22,6 +22,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import key_files  # noqa: E402
 
+VERSIONS = 'etc/y2linux/versions.json'
 PREFIX = 'BR2_TARGET_ROOTFS_'
 # fs/tar/tar.mk
 TAR = ('(cd "$1" && find -print0 | LC_ALL=C sort -z | tar '
@@ -78,15 +79,17 @@ def entries(archive):
     return found
 
 
-def check(old, new, rendered):
-    """The new root is the old one plus exactly the rendered files, root:root 0600."""
+def check(old, new, rendered, versions=None):
+    """The new root is the old one plus exactly the rendered files, root:root 0600, and versions.json
+    with this content."""
     before, after = entries(old), entries(new)
     if rendered.keys() & before.keys():
         raise SystemExit('keys: the root from the build already holds a key file')
     folders = {target.rsplit('/', 1)[0] for target in rendered} - before.keys()
     wrong = [f'gone: {name}' for name in before.keys() - after.keys()]
     wrong += [f'changed: {name}' for name in before.keys() & after.keys()
-              if before[name][:8] != after[name][:8] or before[name][9] != after[name][9]]
+              if before[name][:8] != after[name][:8] or after[name][9] != (
+                  hashlib.sha256(versions.encode()).hexdigest() if versions and name == VERSIONS else before[name][9])]
     wrong += [f'added: {name}' for name in
               after.keys() - before.keys() - rendered.keys() - folders]
     wrong += [f'not a folder of root with mode 755: {name}' for name in folders
@@ -119,9 +122,16 @@ def same(one, other):
     return subprocess.run(['cmp', '-s', str(one), str(other)]).returncode == 0
 
 
-def session(work, images, epoch, config, values):
+def parts_of(build):
+    """tools/update/parts.py of the project the build folder is in."""
+    sys.path.insert(0, str(Path(build).resolve().parents[1]))
+    from tools.update import parts
+    return parts
+
+
+def session(work, build, epoch, config, values):
     """Under fakeroot: unpack, make both images unchanged, add the files, make both again."""
-    rendered = key_files.render(values)
+    rendered, images = key_files.render(values), build / 'buildroot/images'
     tree = work / 'tree'
     tree.mkdir()
     subprocess.run(['tar', '-xpf', str(images / 'rootfs.tar'), '-C', str(tree),
@@ -130,6 +140,7 @@ def session(work, images, epoch, config, values):
     for step in ('same', 'keys'):
         if step == 'keys':
             add(tree, rendered)
+            parts_of(build).main(tree, build / 'versions.json')
         # As ROOTFS_REPRODUCIBLE does, for the new files and the folders they changed.
         subprocess.run(['sh', '-c', 'find "$1" -print0 | xargs -0 -r touch -hd "@$2"', 'sh',
                         str(tree), epoch], check=True)
@@ -161,7 +172,7 @@ def remake(build, values):
         subprocess.run([str(host / 'bin/fakeroot'), '--', sys.executable, __file__, '--session',
                         str(work), str(build), epoch], env=env, check=True,
                        input=json.dumps(values).encode())
-        check(images / 'rootfs.tar', work / 'keys.tar', rendered)
+        check(images / 'rootfs.tar', work / 'keys.tar', rendered, (build / 'versions.json').read_text())
         for target in rendered:
             said = subprocess.run(['debugfs', '-R', f'stat /{target}', str(work / 'keys.ext2')],
                                   capture_output=True, text=True, check=True).stdout
@@ -181,7 +192,7 @@ if __name__ == '__main__':
     if sys.argv[1] == '--session':
         work, build, epoch = sys.argv[2:]
         build = Path(build)
-        session(Path(work), build / 'buildroot/images', epoch,
+        session(Path(work), build, epoch,
                 (build / 'buildroot/.config').read_text(), given)
     else:
         remake(sys.argv[1], given)

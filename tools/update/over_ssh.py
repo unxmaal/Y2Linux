@@ -9,17 +9,21 @@ import fcntl
 import hashlib
 import json
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.update import package
+from tools.update import package, parts
 
 IMAGES = ('Y2ROOT.img', 'BOOTIMG.img', 'RECOVERY.img', 'metadata/versions.json')
 UPLOADS = '/media/internal/.y2-update'  # beside music/, so no computer and no scan sees it
 RESERVE, HALF = 96 * 1024 * 1024, 50  # RESERVE and MINIMUM_PERCENT of the player's update.rs
+LOST = {'launcher': 'the app launcher (installed apps can no longer be opened)', 'aptx': 'aptX',
+        'lastfm': 'the Last.fm key', 'reports': 'the key that uploads error reports',
+        'sync': 'Sync Music (what is synced stays)'}
 FACTS = {'trust': '/etc/y2linux/update-trust.json', 'compat': '/etc/y2linux/update-compat.json',
          'versions': '/etc/y2linux/versions.json', 'accepted': '/data/updates/accepted.json',
          'power': '/run/y2/power.json'}
@@ -66,19 +70,21 @@ class Player:
 
     def facts(self):
         script = ''.join(f'echo "@@{name}"; cat {self.at}{path} 2>/dev/null; echo; ' for name, path in FACTS.items())
+        script += 'echo @@carries; ' + ''.join(
+            f'[ -z "$(ls -d {self.at}/{path} 2>/dev/null)" ] || echo {part}; ' for part, path in parts.PARTS.items())
         script += ('echo @@status; y2-platform update status; echo; echo @@boot; cat /proc/sys/kernel/random/boot_id; '
                    f'for v in data media/internal; do echo "@@$v"; df -Pk {self.at}/$v | tail -n 1; done; echo @@old; '
                    f'cd {self.at}/data/updates && du -sk pending current previous.ext4.gz previous-bootimg.gz '
                    '2>/dev/null; :')
-        parts = dict(part.split('\n', 1) for part in self.run(script).split('@@')[1:])
-        found = {name: read(parts.get(name)) for name in (*FACTS, 'status')}
-        found['boot'] = parts['boot'].strip()
+        said = dict(part.split('\n', 1) for part in self.run(script).split('@@')[1:])
+        found = {name: read(said.get(name)) for name in (*FACTS, 'status')}
+        found['boot'], found['carries'] = said['boot'].strip(), said['carries'].split()
         for volume in ('data', 'media/internal'):
-            row = parts[volume].split()
+            row = said[volume].split()
             there = len(row) == 6 and row[3].isdigit()  # else only the heading: not mounted
             found[volume] = {'free': int(row[3]) * 1024 if there else 0,
                              'mounted': there and (self.at != '' or row[-1] == '/' + volume)}
-        found['old'] = sum(int(line.split()[0]) for line in parts['old'].splitlines() if line.strip()) * 1024
+        found['old'] = sum(int(line.split()[0]) for line in said['old'].splitlines() if line.strip()) * 1024
         return found
 
 
@@ -161,7 +167,7 @@ def check_space(facts, manifest):
 def signed(folder, versions, key, key_id, work, notes=''):
     """The package of this image in work; one made before from the same files is used again."""
     record = work / 'made-from'
-    made = f'{digest(folder / "SHA256SUMS")} {key_id} {package.public_half(key).hex()} {notes}'
+    made = f'carries {digest(folder / "SHA256SUMS")} {key_id} {package.public_half(key).hex()} {notes}'
     if not record.is_file() or record.read_text() != made:
         for name in ('package', 'made-from'):
             path = work / name
@@ -203,7 +209,14 @@ def prepared(a, player):
     name = digest(folder / 'manifest.json')
     if waiting and facts['status'].get('manifest_sha256') != name:
         raise Refused('another package with this number waits on the player: y2-platform update cancel')
+    lost = [part for part in facts['carries'] if part not in manifest['carries']]
+    if lost and not a.accept_loss:
+        raise Refused(f'the player has {", ".join(LOST[part] for part in lost)}, this image has not.\n'
+                      f'To send it all the same, from {Path.cwd()}:\n'
+                      + shlex.join([sys.executable, *sys.argv, '--accept-loss']))
     if not waiting:
+        # A system from before the question has no such option and does not ask.
+        a.accept_loss = bool(lost) and 'carries' in facts['versions']
         check_space(facts, manifest)
     return facts, folder, manifest, name, waiting
 
@@ -246,10 +259,10 @@ def upload(player, folder, name):
     return target
 
 
-def stage(player, target, pause=3, limit=900):
+def stage(player, target, pause=3, limit=900, accept_loss=False):
     """Checked and queued by the player itself, in its own session: a lost connection does not end it."""
-    answer = f'{player.at}/run/y2/over-ssh'
-    player.run(f'rm -f {answer}.*; setsid sh -c "y2-platform update stage --package {target} >{answer}.out 2>&1; '
+    answer, more = f'{player.at}/run/y2/over-ssh', ' --accept-loss' * accept_loss
+    player.run(f'rm -f {answer}.*; setsid sh -c "y2-platform update stage --package {target}{more} >{answer}.out 2>&1; '
                f'echo \\$? >{answer}.rc" </dev/null >/dev/null 2>&1 &')
     until = time.monotonic() + limit
     while time.monotonic() < until:
@@ -314,7 +327,7 @@ def install(a, player):
         else:
             target = upload(player, folder, name[:16])
             print('the player checks the package')
-            stage(player, target)
+            stage(player, target, accept_loss=a.accept_loss)
     except Refused:
         player.run(f'rm -rf {player.at}{UPLOADS}')
         raise
@@ -345,6 +358,8 @@ def main(argv=None):
     p.add_argument('--port', type=int)
     p.add_argument('--work', type=Path, help='folder for the signed package (default: FOLDER-update)')
     p.add_argument('--notes', default='', help='what is new, for the Software Update page')
+    p.add_argument('--accept-loss', action='store_true',
+                   help='send an image that lacks private parts the player has; without it they are named')
     p.add_argument('--yes', action='store_true', help='restart the player without asking')
     a = p.parse_args(argv)
     if a.action != 'status' and not (a.folder and a.key and a.key_id):

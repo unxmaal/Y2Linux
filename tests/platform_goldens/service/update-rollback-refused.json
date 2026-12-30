@@ -7,7 +7,8 @@
   {
    "argv": [
     "/usr/sbin/y2-update-core",
-    "rollback"
+    "rollback",
+    "owner"
    ],
    "timeout": 15.0
   }
