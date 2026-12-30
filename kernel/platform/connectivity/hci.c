@@ -18,6 +18,8 @@ static void controller_quirks(struct y2_conn *c)
 	 * false maximum if an earlier setup attempt already read it. */
 	hci_set_quirk(c->hdev, HCI_QUIRK_BROKEN_LOCAL_EXT_FEATURES_PAGE_2);
 	c->hdev->max_page = 1;
+	/* A filtered search asks for every report of a device, not one a round. */
+	hci_set_quirk(c->hdev, HCI_QUIRK_STRICT_DUPLICATE_FILTER);
 }
 static int command(struct hci_dev *hdev, u16 opcode, unsigned n, const void *data)
 {

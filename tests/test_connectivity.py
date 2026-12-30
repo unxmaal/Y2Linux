@@ -766,6 +766,7 @@ typedef unsigned char u8;
 #define HCI_MAX_PAGES 3
 #define HCI_OP_READ_LOCAL_EXT_FEATURES 0x1004
 #define HCI_QUIRK_BROKEN_LOCAL_EXT_FEATURES_PAGE_2 2
+#define HCI_QUIRK_STRICT_DUPLICATE_FILTER 3
 #define HCI_CMD_TIMEOUT 2000
 #define bt_dev_dbg(...) ((void)0)
 #define bt_dev_warn(...) ((void)0)
@@ -807,7 +808,7 @@ int main(void){
  for(unsigned previous=0;previous<=2;previous++){
   fresh(&h);h.max_page=previous;before=h;controller_quirks(&c);
   assert(h.max_page==1 && hci_test_quirk(&h,HCI_QUIRK_BROKEN_LOCAL_EXT_FEATURES_PAGE_2));
-  assert(h.quirks==5 && !memcmp(h.features,before.features,sizeof(h.features)));
+  assert(h.quirks==(5|8) && !memcmp(h.features,before.features,sizeof(h.features)));
   assert(!memcmp(h.le_features,before.le_features,8) && !memcmp(h.commands,before.commands,64));
   assert(!hci_cc_read_local_ext_features(&h,&reply,NULL));
   assert(h.max_page==1 && !hci_read_local_ext_features_all_sync(&h) && !page2_requests);
@@ -822,6 +823,20 @@ int main(void){
  }
 }
 """)
+
+    def test_strict_duplicates_change_only_a_filtered_search(self):
+        """Every reader of the quirk is behind the discovery filter; debugfs only shows it."""
+        net=ROOT/'.cache/sources/linux-6.18/net/bluetooth'
+        quirk='HCI_QUIRK_STRICT_DUPLICATE_FILTER'
+        readers={p.name:text.count('hdev, '+quirk) for p in net.glob('*.c')
+                 if quirk in (text:=p.read_text())}
+        self.assertEqual(readers,{'hci_sync.c':1,'mgmt.c':2,'hci_debugfs.c':0})
+        scan=' '.join(function((net/'hci_sync.c').read_text(),'hci_active_scan_sync').split())
+        self.assertIn(f'(hci_test_quirk(hdev, {quirk}) && hdev->discovery.result_filtering)',scan)
+        mgmt=(net/'mgmt.c').read_text()
+        self.assertEqual(function(mgmt,'is_filter_match').count('hdev, '+quirk),2)
+        calls=re.findall(r'if \(([^{;]*?)\)\s*\{[^{}]*?!is_filter_match\(',mgmt)
+        self.assertEqual(calls,['hdev->discovery.result_filtering']*mgmt.count('!is_filter_match('))
 
     def test_actual_hci_fragmentation_and_corrupt_lengths(self):
         source=(ROOT/'kernel/platform/connectivity/hci.c').read_text()
