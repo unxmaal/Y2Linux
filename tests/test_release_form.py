@@ -21,7 +21,7 @@ SERVED = {'schema': 'org.y2linux.release-index/v1', 'product': 'Y2', 'key_id': K
 # The form of upstream's e22623f8, written out. In canonical JSON the order is the alphabet's.
 PAYLOAD = {'bytes': int, 'encoding': str, 'name': str, 'raw_bytes': int, 'raw_sha256': str, 'sha256': str}
 MANIFEST = {
-    'allow_downgrade': bool, 'data_schema': int, 'hardware_revision': str, 'kernel': str, 'key_id': str,
+    'allow_downgrade': bool, 'carries': [], 'data_schema': int, 'edition': str, 'hardware_revision': str, 'kernel': str, 'key_id': str,
     'layout_schema': int, 'minimum_sequence': int, 'notes': str,
     'payloads': {'bootimg': PAYLOAD, 'recovery': PAYLOAD,
                  'rootfs': {'bytes': int, 'encoding': str, 'name': str, 'raw_bytes': int, 'raw_crc32': int,

@@ -263,7 +263,7 @@ pub(super) fn health_ack(root: &Root) -> Result<Value> {
     if root.clock().monotonic() >= deadline {
         // Ask LK for the recovery image now, so even a later hang before the rescue restores on the
         // next power-on. Never an automatic power-off.
-        core(root, "rollback", None, 15.0)?;
+        core(root, "rollback", Some("health"), 15.0)?;
         return Ok(Value::Object(core(root, "prepare", None, 120.0)?));
     }
     // A successful frame alone is insufficient: app must still answer, core mounts/devices must be

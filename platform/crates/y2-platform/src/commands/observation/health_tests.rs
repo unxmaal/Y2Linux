@@ -44,6 +44,29 @@ fn filesystem_errors(fixture: &Fixture) -> Value {
 }
 
 #[test]
+fn a_way_back_the_owner_chose_leaves_the_player_ready() {
+    for (state, by, readiness) in [
+        ("RolledBack", json!("owner"), "Ready"),
+        ("RollbackPending", json!("owner"), "Starting"),
+        ("RolledBack", json!("health"), "Degraded"),
+        ("RollbackPending", json!("health"), "Degraded"),
+        ("RolledBack", json!(null), "Degraded"),
+    ] {
+        let fixture = contract();
+        fixture.put_json(
+            "/data/updates/state.json",
+            &json!({"schema": 2, "state": state, "sequence": 7, "by": by}),
+        );
+        let result = snapshot(&unanswered(&fixture), &[], false, 0.0).unwrap();
+        assert_eq!(
+            json!(result.readiness.update.state),
+            readiness,
+            "{state} {by}"
+        );
+    }
+}
+
+#[test]
 fn record_corruption_and_no_devices_are_not_green() {
     let fixture = contract();
     fixture

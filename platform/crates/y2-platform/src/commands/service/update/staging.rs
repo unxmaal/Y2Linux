@@ -4,20 +4,37 @@
 use super::{
     atomic_json, channel, copy_stream, core, download, fs, installed_release, journal_state, json,
     lock, pathlib, private_directory, py, set_signal, shortened, signal_disposition, storage,
-    wait_for_clock, wait_online, Disposition, File, Handler, Io, Limit, ManifestUrl, Map, Net,
-    OpenOptions, Ordering, Path, PathBuf, Progress, Raise, Result, Root, Source, Value, BACKUPS,
-    CANCELLED, CHECK_PROGRESS, FILES, INDEX_MISMATCH, IN_PROGRESS, KEPT_LOGS, MANIFEST_ATTEMPTS,
-    RELEASE_CHANGED, RELEASE_WITHDRAWN, RESERVE,
+    wait_for_clock, wait_online, Approval, Disposition, File, Handler, Io, Limit, ManifestUrl, Map,
+    Net, OpenOptions, Ordering, Path, PathBuf, Progress, Raise, Result, Root, Source, Value,
+    BACKUPS, CANCELLED, CHECK_PROGRESS, FILES, INDEX_MISMATCH, INDEX_MISSING, IN_PROGRESS,
+    KEPT_LOGS, LOSES_PARTS, MANIFEST_ATTEMPTS, OTHER_KEY, RELEASE_CHANGED, RELEASE_WITHDRAWN,
+    RESERVE,
 };
+use serde::Deserialize;
 use std::ops::ControlFlow;
 use std::os::fd::AsFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
-use y2p_contract::update::{Download, DownloadPhase};
+use y2p_contract::update::{Download, DownloadPhase, PrivatePart};
 
 /// 8.7 KB/s: a release of 57 MiB takes two hours at most.
 const PAYLOAD_LIMIT: Limit = Limit::Progress(120.0, 1024 * 1024);
+/// The file without which a private part does not work, as tools/update/parts.py has it: that search
+/// writes a package's `carries`, and check_root.py keeps the parts out of a public root.
+const PARTS: [(PrivatePart, &str); 5] = [
+    (PrivatePart::Launcher, "/usr/sbin/mogrix-appd"),
+    (PrivatePart::Aptx, "/usr/lib/libfreeaptx.so*"),
+    (PrivatePart::Lastfm, "/usr/share/*/lastfm-api.json"),
+    (
+        PrivatePart::Reports,
+        "/usr/share/y2linux/report-upload.json",
+    ),
+    (PrivatePart::Sync, "/usr/bin/ponticello-pull"),
+];
+/// The key whose index serial the core keeps in release-index.json (its core.c has the same); every
+/// other key has release-index-ID.json.
+const FIRST_INDEX_KEY: &str = "platform-v1-release-20261015";
 const PENDING: &str = "update_already_pending";
 
 fn payload_file(key: &str) -> Option<&'static str> {
@@ -247,6 +264,7 @@ pub(super) struct Staging<'a> {
     /// The sequence of the release the owner approved (Update Now): a download of another one stops
     /// before any payload.
     approved: Option<i64>,
+    accept_loss: bool,
     live: Option<Progress>,
     /// What download.json says once the manifest is checked; a cancel restores it (`null` before).
     summary: Option<Download>,
@@ -344,9 +362,26 @@ impl Manifest {
         self.answer.get("notes").cloned().unwrap_or(json!(""))
     }
 
+    /// The private parts this image has and the signed manifest does not name in `carries`, whatever
+    /// its edition. Upstream's manifests and our older ones have no such list: they carry nothing.
+    fn loses(&self, root: &Root) -> Vec<PrivatePart> {
+        let carries = match self.answer.get("carries") {
+            Some(Value::Array(names)) => &names[..],
+            _ => &[],
+        };
+        PARTS
+            .into_iter()
+            .filter(|(part, pattern)| {
+                !root.glob(pattern).is_empty() && !carries.contains(&json!(part))
+            })
+            .map(|(part, _)| part)
+            .collect()
+    }
+
     /// download.json after a check: the release on offer (Update Now).
-    fn offer(&self) -> Download {
+    fn offer(&self, root: &Root) -> Download {
         Download {
+            loses: self.loses(root),
             release_version: Some(self.release.clone()),
             sequence: Some(self.sequence.clone()),
             download_bytes: Some(self.total),
@@ -381,11 +416,15 @@ impl Staging<'_> {
         if let ControlFlow::Break(up_to_date) = self.fetch_manifest(&source)? {
             return Ok(up_to_date);
         }
+        if url.is_some() {
+            self.signed_by(self.channel_key(url).as_deref(), "manifest.json")?;
+        }
         let manifest = match self.check_manifest()? {
             ControlFlow::Break(up_to_date) => return Ok(up_to_date),
             ControlFlow::Continue(manifest) => manifest,
         };
-        let mut offer = manifest.offer();
+        let mut offer = manifest.offer(self.root);
+        let loses = !offer.loses.is_empty();
         if let Some(target) = &target {
             let served = manifest
                 .answer
@@ -421,13 +460,18 @@ impl Staging<'_> {
                 RELEASE_CHANGED
             }));
         }
+        if loses && !self.accept_loss {
+            remove_package(&self.incoming)?;
+            return Err(Raise::value(LOSES_PARTS));
+        }
         self.download(file, &source, manifest, volume, cleaned)
     }
 
     /// The release to take from the shipped channel's signed index (none for an owner's manifest or
     /// a local package): Update Now keeps the release the page showed (its tag and manifest from the
     /// check), unless the index withdrew it since; a check, or a download nobody approved, takes the
-    /// release on offer. A channel whose newest release has no index yet is read as before.
+    /// release on offer. A channel that never had an index is read as before; one that has is not
+    /// read without it.
     fn pin(
         &mut self,
         url: Option<&str>,
@@ -436,6 +480,9 @@ impl Staging<'_> {
         let channel = channel(self.root);
         let shipped =
             matches!(&channel.manifest_url, ManifestUrl::Text(u) if Some(u.as_str()) == url);
+        if shipped && channel.needs_index && channel.index.is_none() {
+            return Err(Raise::value(INDEX_MISSING));
+        }
         let (Some(index), true, Source::Remote { hosts, .. }) = (&channel.index, shipped, &source)
         else {
             return Ok(ControlFlow::Continue((source, None)));
@@ -449,13 +496,20 @@ impl Staging<'_> {
         for (name, maximum) in [("releases.json", 16384), ("releases.sig", 64)] {
             match self.fetch_file(&listing, name, maximum) {
                 Ok(()) => {}
-                // No index published yet (a release made before it): the channel's manifest.
-                Err(Raise::Net(Net::Http { code: 404, .. })) if name == "releases.json" => {
+                Err(Raise::Net(Net::Http { code: 404, .. })) => {
+                    if name == "releases.sig"
+                        || channel.needs_index
+                        || self.index_seen(channel.key_id.as_deref())
+                    {
+                        return Err(Raise::value(INDEX_MISSING));
+                    }
+                    // No index published yet (a release made before it): the channel's manifest.
                     return Ok(ControlFlow::Continue((source, None)));
                 }
                 Err(error) => return Err(error),
             }
         }
+        self.signed_by(channel.key_id.as_deref(), "releases.json")?;
         let device = format!("/data/updates/{}", self.token);
         let answer = core(self.root, "check-index", Some(&device), 15.0)?;
         for name in ["releases.json", "releases.sig"] {
@@ -655,6 +709,41 @@ impl Staging<'_> {
         Err(Raise::value("update_fetch_attempts"))
     }
 
+    /// The key of the shipped source at `url`; none for another place the owner named.
+    fn channel_key(&self, url: Option<&str>) -> Option<String> {
+        let channel = channel(self.root);
+        let shipped =
+            matches!(&channel.manifest_url, ManifestUrl::Text(u) if Some(u.as_str()) == url);
+        channel.key_id.filter(|_| shipped)
+    }
+
+    /// Whether the core accepted an index of this key before (a channel without a key is upstream's).
+    fn index_seen(&self, key_id: Option<&str>) -> bool {
+        let name = match key_id {
+            Some(key) if key != FIRST_INDEX_KEY => format!("release-index-{key}.json"),
+            _ => "release-index.json".into(),
+        };
+        self.directory.join(name).symlink_metadata().is_ok()
+    }
+
+    /// Whether a fetched file names the source's own key. The core trusts every key the image holds,
+    /// so without this one source could serve what another one signed; it then proves the signature.
+    fn signed_by(&self, key_id: Option<&str>, name: &str) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Signed {
+            key_id: String,
+        }
+        let Some(wanted) = key_id else {
+            return Ok(());
+        };
+        let path = self.incoming.join(name);
+        let raw = fs::read(&path).map_err(|e| Raise::os(e, &path))?;
+        match serde_json::from_slice::<Signed>(&raw) {
+            Ok(signed) if signed.key_id == wanted => Ok(()),
+            _ => Err(Raise::value(OTHER_KEY)),
+        }
+    }
+
     /// The core's verdict on the signed manifest; to a check, a release no newer than this one is
     /// up to date.
     fn check_manifest(&self) -> Result<ControlFlow<Value, Manifest>> {
@@ -815,15 +904,31 @@ pub(super) fn stage_lock(directory: &Path) -> Result<File> {
     Ok(file)
 }
 
-/// Check the signed manifest, and unless `check_only` download the payloads and queue
-/// the package with the core; with `approved`, only the release of that sequence.
+#[cfg(test)]
 pub(super) fn stage(
     root: &Root,
     io: &dyn Io,
     source: Option<&str>,
     url: Option<&str>,
     check_only: bool,
-    approved: Option<i64>,
+    sequence: Option<i64>,
+) -> Result<Value> {
+    let approval = Approval {
+        sequence,
+        ..Approval::default()
+    };
+    stage_with(root, io, source, url, check_only, approval)
+}
+
+/// Check the signed manifest, and unless `check_only` download the payloads and queue
+/// the package with the core; with an approved sequence, only that release.
+pub(super) fn stage_with(
+    root: &Root,
+    io: &dyn Io,
+    source: Option<&str>,
+    url: Option<&str>,
+    check_only: bool,
+    approval: Approval,
 ) -> Result<Value> {
     let source = source.filter(|s| !s.is_empty());
     let url = url.filter(|u| !u.is_empty());
@@ -831,6 +936,9 @@ pub(super) fn stage(
         return Err(Raise::value(
             "exactly_one_local_package_or_HTTPS_manifest_required",
         ));
+    }
+    if url.is_some() && approval.accept_loss && approval.sequence.is_none() {
+        return Err(Raise::value("update_loss_without_sequence"));
     }
     // A check's 100 s are for Wi-Fi, the clock and the network.
     let volume = match check_only {
@@ -856,7 +964,8 @@ pub(super) fn stage(
         directory,
         token,
         check_only,
-        approved,
+        approved: approval.sequence,
+        accept_loss: approval.accept_loss,
         live: None,
         summary: None,
         previous: None,
@@ -866,11 +975,12 @@ pub(super) fn stage(
     let outcome = match result {
         Ok(value) => Ok(value),
         // A cancel leaves the release offered as before; another release than the approved one is
-        // offered instead (the summary of the manifest just checked).
+        // offered instead (the summary of the manifest just checked), and so is one that has less.
         Err(error)
             if error.cancelled()
                 || error.text() == RELEASE_CHANGED
-                || error.text() == RELEASE_WITHDRAWN =>
+                || error.text() == RELEASE_WITHDRAWN
+                || error.text() == LOSES_PARTS =>
         {
             let _ = remove_package(&staging.incoming);
             atomic_json(&download, &staging.summary, true)?;
@@ -892,7 +1002,9 @@ pub(super) fn stage(
                 // The record is the pending update's.
                 return Err(error);
             }
-            if let Some(mut kept) = staging.offered() {
+            // Without the index nobody can say whether the offer still stands.
+            let kept = staging.offered().filter(|_| text != INDEX_MISSING);
+            if let Some(mut kept) = kept {
                 // A check that couldn't reach the server keeps the release the page already offered
                 // (Update Now stays); the error goes to the caller.
                 kept.last_check_failure = Some(shortened(&text, 120));
