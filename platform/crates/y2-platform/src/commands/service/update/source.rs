@@ -22,6 +22,10 @@ pub(super) struct Channel {
     pub(super) name: Option<String>,
     pub(super) manifest_url: ManifestUrl,
     pub(super) allowed_redirect_hosts: Vec<String>,
+    /// The only key whose signature counts there; none for an owner's own manifest.
+    pub(super) key_id: Option<String>,
+    /// It has had an index from its first release on: without one it is not read.
+    pub(super) needs_index: bool,
     /// The shipped channel's signed release index, unless the owner names a manifest of their own.
     pub(super) index: Option<ReleaseIndex>,
 }
@@ -77,6 +81,10 @@ struct ChannelFile {
     index_url: Option<Value>,
     #[serde(deserialize_with = "lenient::present")]
     release_url: Option<Value>,
+    #[serde(deserialize_with = "lenient::text")]
+    key_id: Option<String>,
+    #[serde(skip)]
+    needs_index: bool,
     /// Several places instead of the one above, the preferred one first.
     #[serde(deserialize_with = "lenient::or_default")]
     sources: Vec<Place>,
@@ -87,11 +95,15 @@ struct ChannelFile {
 struct Place {
     id: String,
     title: String,
+    /// Without one the list does not read, and there is no channel.
+    key_id: String,
     manifest_url: String,
     index_url: Option<String>,
     release_url: Option<String>,
     #[serde(default)]
     one_way: bool,
+    #[serde(default)]
+    needs_index: bool,
 }
 
 /// The owner's choice among the shipped sources.
@@ -159,6 +171,8 @@ pub(super) fn channel(root: &Root) -> Channel {
         let place = places.swap_remove(chosen);
         shipped.name = Some(place.id.into());
         shipped.manifest_url = Some(place.manifest_url.into());
+        shipped.key_id = Some(place.key_id);
+        shipped.needs_index = place.needs_index;
         shipped.index_url = place.index_url.map(Value::from);
         shipped.release_url = place.release_url.map(Value::from);
     }
@@ -177,6 +191,8 @@ pub(super) fn channel(root: &Root) -> Channel {
         }
         _ => None,
     };
+    let key_id = shipped.key_id.filter(|_| owner.manifest_url.is_none());
+    let needs_index = shipped.needs_index && owner.manifest_url.is_none();
     let manifest_url = match owner.manifest_url.or(shipped.manifest_url) {
         None => ManifestUrl::Missing,
         Some(Value::String(url)) => ManifestUrl::Text(url),
@@ -188,6 +204,8 @@ pub(super) fn channel(root: &Root) -> Channel {
             _ => None,
         },
         manifest_url,
+        key_id,
+        needs_index,
         allowed_redirect_hosts: shipped
             .allowed_redirect_hosts
             .filter(|hosts| hosts.iter().all(|h| !h.is_empty()))

@@ -91,7 +91,7 @@ def main():
     if a.without_reborn and a.reuse_userspace:p.error('a reused root has its own home')
     application={} if a.without_reborn else reborn_identity(p)
     localversion=re.search(r'^CONFIG_LOCALVERSION="([^"]+)"$',(PROJECT/'kernel/config/production.config').read_text(),re.M).group(1)
-    versions={**json.loads((PROJECT/'tools/production/release.json').read_text()),'layout_version':1,'kernel_version':kernel_release_base(PROJECT)+localversion,'data_schema_version':1,'build_git_commit':commit,**application}
+    versions={**json.loads((PROJECT/'tools/production/release.json').read_text()),'layout_version':1,'kernel_version':kernel_release_base(PROJECT)+localversion,'data_schema_version':1,'build_git_commit':commit,**application,'edition':'public' if a.public else 'private'}
     # RELEASE-49: the MediaTek radio firmware never enters an image; each
     # player takes it from its owner's copy (y2_platform.radiofw).
     if a.owner_firmware:

@@ -15,7 +15,7 @@ mod wifi;
 use super::Command;
 use y2p_core::Root;
 
-const UPDATE_ACTIONS: [&str; 11] = [
+const UPDATE_ACTIONS: [&str; 14] = [
     "status",
     "check",
     "stage",
@@ -27,6 +27,9 @@ const UPDATE_ACTIONS: [&str; 11] = [
     "probe-recovery",
     "recovery-status",
     "source",
+    "daily-on",
+    "daily-yes",
+    "daily-off",
 ];
 
 /// The `time` command's record (clock and TLS readiness), as its fields.
@@ -43,6 +46,13 @@ fn update_route(args: &[&str]) -> Option<Command> {
     }
     let (mut url, mut package, mut sequence, mut source) = (None, None, None, None);
     let mut rest = rest;
+    let mut accept_loss = false;
+    if let Some(at) = rest.iter().position(|option| *option == "--accept-loss") {
+        if at + 1 != rest.len() {
+            return None;
+        }
+        (accept_loss, rest) = (true, &rest[..at]);
+    }
     while let [option, value, tail @ ..] = rest {
         match *option {
             "--url" if url.is_none() => url = Some(value.to_string()),
@@ -59,7 +69,11 @@ fn update_route(args: &[&str]) -> Option<Command> {
     let action = action.to_string();
     Some(Box::new(move |root| {
         let (url, package, source) = (url.as_deref(), package.as_deref(), source.as_deref());
-        update::run(root, &action, url, package, sequence, source)
+        let approval = update::Approval {
+            sequence,
+            accept_loss,
+        };
+        update::run_with(root, &action, url, package, approval, source)
     }))
 }
 

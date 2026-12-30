@@ -449,6 +449,11 @@ static int serve(int listener, int notify, unsigned timeout, bool test) {
                         if (!released && painted) { draw(&d,&progress,true); }
                     } else if (progress.phase!=before) {
                         tick=now; progressed=now;
+                        /* Slow, not stuck: the splash's own timeout was wrong. */
+                        if (failure && progress.failed && progress.failure==(unsigned)failure_find("timeout",true)) {
+                            failure=progress.failed=false; state("loading");
+                            if (!released && painted) draw(&d,&progress,false);
+                        }
                         if (!released && painted && !failure && label_changed(before,progress.phase))
                             status(&d,progress.phase);
                     }

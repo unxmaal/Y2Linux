@@ -150,8 +150,8 @@ pub(super) fn health_settled(answer: &command::Outcome) -> bool {
     }
 }
 
-/// Start the daily release check (update.automatic_check) in its own process when Wi-Fi is online and
-/// it is due; the download may take seconds and must never stall this loop. Returns the still-running
+/// Start the daily release check (update.automatic_check) in its own process when the owner
+/// switched it on, Wi-Fi is online and it is due; the download may take seconds and must never stall this loop. Returns the still-running
 /// child, if any.
 pub(super) fn daily_update_check(
     root: &Root,
@@ -163,7 +163,7 @@ pub(super) fn daily_update_check(
             return Some(child);
         }
     }
-    if network.state != "Online" {
+    if network.state != "Online" || !update::daily_on(root) {
         return None;
     }
     let last = update::read_last_check(root);
