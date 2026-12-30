@@ -642,6 +642,9 @@ static int mt6582_runtime_suspend(struct device *dev)
 
 	disable_irq(afe->irq); /* No handler may read the clock-gated domain. */
 
+	/* Slept while it recorded: the reader is told at once and may prepare again. */
+	if (afe->capture)
+		snd_pcm_stop_xrun(afe->capture);
 	spin_lock_irqsave(&afe->lock, flags);
 	mt6582_stop(afe);
 	mt6582_capture_stop(afe);
