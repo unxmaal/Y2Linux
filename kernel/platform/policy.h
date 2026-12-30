@@ -110,9 +110,20 @@ static inline unsigned y2_pmic_write_mask(unsigned reg)
 	case 0x102: return 0x8841; /* + 18 rg_clksq_en_aud (pmic-sleep-policy.h) */
 	/* POWER-FINAL-18 stock suspend fields (pmic-sleep-policy.h), written only
 	 * inside the SPM enter callback and restored exactly before any resume. */
-	case 0x108: return 0x1440; /* drv_2m, rtc_mclk, efuse clock PDN */
+	case 0x108: return 0x1540; /* drv_2m, rtc_mclk, efuse clock PDN; aud_26m PDN (recording) */
 	case 0x10e: return 0x0020; /* auxadc_ctl clock PDN */
 	case 0x70c: return 0x0010; /* rg_adacck_en */
+	/* Recording from the MT6323's analog inputs (vendor TurnOnADcPowerACC);
+	 * no driver here writes these yet. No supply or charger bit shares them. */
+	case 0x700: return 0x7fff; /* AUDULL: input, gain, PGA, ADC, references */
+	case 0x702: return 0x07f0; /* AUDULR: input, gain; not the left ADC's trim */
+	case 0x704: return 0x00ff; /* AUDULR: PGA, ADC, references */
+	case 0x706: return 0x0300; /* RG_AUD_RSV: third input left, first input right */
+	case 0x710: return 0x0008; /* RG_AUDPWDBMICBIAS */
+	case 0x4000: return 0x0002; /* ABB_AFE_CON0: uplink on */
+	case 0x4002: return 0x0010; /* ABB_AFE_CON1: uplink rate */
+	case 0x4016: return 0x0100; /* ABB_AFE_CON11: take over the new settings */
+	case 0x4028: return 0xffff; /* ABB_AFE_PMIC_NEWIF_CFG2: uplink interface, one word */
 	case 0x776: case 0x778: return 0x8000; /* rg_vref18_enb(_md) */
 	/* POWER-FINAL-27 VSYS buck sleep state (pmic-sleep-policy.h group 8); the
 	 * VSYS enable and every VSYS voltage selector (0x244..0x24a) stay closed. */

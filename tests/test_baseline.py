@@ -40,7 +40,7 @@ int main(void) {
         else if(r==0) assert(mask==0x18); /* only engine bits; safety predicates in charger owner */
         else if(r==0x00c) assert(mask==0xf); /* battery OVP */
         else if(r==0x102) assert(mask==0x8841); /* stock sleep fields (pmic-sleep-policy.h) */
-        else if(r==0x108) assert(mask==0x1440);
+        else if(r==0x108) assert(mask==0x1540); /* and the sound clock */
         else if(r==0x10e) assert(mask==0x20);
         else if(r==0x11a) assert(mask==0x40); /* long-press reset */
         else if(r==0x120) assert(mask==0x30);
@@ -61,6 +61,15 @@ int main(void) {
         else if(r==0x542) assert(mask==0x8004); /* VIBR enable, thermal shutdown */
         else if(r==0x544) assert(mask==0xe0); /* VIBR voltage */
         else if(r==0x70c) assert(mask==0x10);
+        else if(r==0x700) assert(mask==0x7fff); /* recording, see test_pmic_sound.py */
+        else if(r==0x702) assert(mask==0x7f0);
+        else if(r==0x704) assert(mask==0xff);
+        else if(r==0x706) assert(mask==0x300);
+        else if(r==0x710) assert(mask==0x8); /* microphone bias */
+        else if(r==0x4000) assert(mask==0x2);
+        else if(r==0x4002) assert(mask==0x10);
+        else if(r==0x4016) assert(mask==0x100);
+        else if(r==0x4028) assert(mask==0xffff);
         else if(r==0x776||r==0x778) assert(mask==0x8000);
         else if(r==0x002) assert(mask==0xf0);
         else if(r==0x004) assert(mask==0xa);

@@ -104,13 +104,18 @@ static int wrap_reg_write(void *context, unsigned reg, unsigned val)
 	writel(BIT(31) | ((reg >> 1) << 16) | (val & 0xffff), w->base + 0x9c);
 	return y2_pwrap_wait(&io, &state, 0);
 }
+static bool wrap_sound(unsigned reg)
+{
+	return reg >= 0x4000 && reg <= 0x402e; /* ABB_AFE */
+}
 static bool wrap_readable(struct device *dev, unsigned reg)
 {
-	return !(reg & 1) && (reg <= 0xffe || (reg >= 0x8000 && reg <= 0x803e));
+	return !(reg & 1) && (reg <= 0xffe || wrap_sound(reg) || (reg >= 0x8000 && reg <= 0x803e));
 }
 static bool wrap_precious(struct device *dev, unsigned reg)
 {
-	return reg == 0x8002; /* RTC_IRQ_STA clears on read; exclude debugfs dumps. */
+	/* Not in debugfs dumps: RTC_IRQ_STA clears on read, ABB_AFE's clock is mostly off. */
+	return reg == 0x8002 || wrap_sound(reg);
 }
 static const struct regmap_config wrap_config = {
     .reg_bits = 16,
