@@ -482,6 +482,9 @@ poweroff() { echo "poweroff $* after $n, light $(cat ROOT/sys/class/backlight/y2
                     self.assertLessEqual(max(map(len,shown)),columns)
                     self.assertIn('('+code.upper()+')',shown[0])
                     self.assertIn('('+reason+')',' '.join(shown))
+                    # A first install whose data part broke off never had an update.
+                    words={'s':'Storage could not be read.','u':'The update did not finish.','b':'The system did not start.'}
+                    self.assertEqual(shown[1],words[code[0]])
 
     def test_rescue_stays_on_with_a_charger(self):
         for kind in ('USB','Mains'):
