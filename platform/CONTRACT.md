@@ -164,6 +164,7 @@ choice. The player names what it wants (`y2p_contract::wifi::Request`), and `ser
   are named in the entries' `important_fields`.
 - **Boot and shell scripts** (production overlay): `S02y2-media` (internal-media setup --automatic, mount),
   `S03y2-platform` (boot-stage platform_start → kmsg), `S03y2-time` (time-bootstrap), `S05y2-cpu-idle`,
+  `S00y2-runtime` (volumes-release at the stop, the last before init unmounts),
   `platform-supervise` / `power-supervise` / `readiness-supervise` / `ssh-supervise` (a daemon's exit 0 ends its
   supervision for good), `connectivity` (connectivity-daemon), `wpa-event`, `dhcp-event`,
   `ntp-event`, `y2-media`, `y2-suspend` (sleep prepare). `y2-radiod` runs `codec-runtime --record` when it starts
@@ -260,6 +261,7 @@ golden cases, recorded from the Python platform before it was removed (see [belo
 | `wifi-event CONNECTED\|DISCONNECTED\|SERVICE_RESTART` | `network.rs` | network.lease_event |
 | `dhcp-event deconfig\|leasefail\|nak\|bound\|renew` | `network.rs` | network.dhcp_event |
 | `cpu-idle-policy start\|stop` | `cpu_idle.rs` | cpu_idle.apply |
+| `volumes-release` | `power/volumes.rs` | none (new): rcK's last stop, `S00y2-runtime`. Ends who still has a file on `/data` or the card open or mapped for writing, or a deleted one in use: SIGTERM, SIGKILL after 0.5 s, at most 0.9 s whatever happens. Never init, its own parents (rcK, its shell) or who has the watchdog open. One line with names and pids, nothing when nobody held one; always exit 0 |
 | every other subcommand, the four daemons, the sleep helper and the scripts (plan §5a groups) | `commands/<group>/` | the module named in each file's header |
 
 Known, accepted differences (none reachable from the platform's own records): JSON input with `NaN`,

@@ -289,6 +289,8 @@ pub const COMMANDS: &[Command] = &[
         positional("action").choices(&["poweroff", "reboot"]),
         option("--reason").choices(&["user", "service", "update"]).default(Default::Str("user")),
     ]),
+    command("volumes-release", &[])
+        .help("rcK's last stop: end who keeps /data or the card busy, within a second"),
     command("media", &[
         positional("action").choices(&[
             "mount", "unmount", "check", "status", "reconcile", "verify", "format", "grow", "repair", "write",

@@ -1,0 +1,70 @@
+Name the device whose button was pressed (Y2Linux y2r-ryzm).
+
+BlueZ passes a button of a car or headphones to the player as a bare MPRIS
+call. With two devices connected the player could not tell which one was
+used: Next on a steering wheel acted, and the sound stayed in headphones in
+a pocket. The call now has the device's object path as its argument. A
+player that does not read arguments sees no difference; mpris-proxy and
+players that check the signature are not in this image.
+
+--- a/profiles/audio/avrcp.c
++++ b/profiles/audio/avrcp.c
+@@ -1606,6 +1606,7 @@
+ {
+ 	struct avrcp *session = user_data;
+ 	const struct passthrough_handler *handler;
++	bool handled;
+ 
+ 	for (handler = session->passthrough_handlers; handler->func;
+ 								handler++) {
+@@ -1620,7 +1621,11 @@
+ 	if (!pressed)
+ 		return true;
+ 
+-	return handler->func(session);
++	local_player_pressed_on(device_get_path(session->dev));
++	handled = handler->func(session);
++	local_player_pressed_on(NULL);
++
++	return handled;
+ }
+ 
+ static uint8_t avrcp_handle_register_notification(struct avrcp *session,
+--- a/profiles/audio/media.c
++++ b/profiles/audio/media.c
+@@ -2238,6 +2238,14 @@
+ 	return mp->duration;
+ }
+ 
++/* The device whose button is being passed on, NULL for none */
++static const char *pressed_on;
++
++void local_player_pressed_on(const char *device)
++{
++	pressed_on = device;
++}
++
+ static bool local_player_send(struct local_player *mp, const char *name)
+ {
+ 	DBusMessage *msg;
+@@ -2248,6 +2256,10 @@
+ 		error("Couldn't allocate D-Bus message");
+ 		return false;
+ 	}
++
++	if (pressed_on)
++		dbus_message_append_args(msg, DBUS_TYPE_OBJECT_PATH,
++					&pressed_on, DBUS_TYPE_INVALID);
+ 
+ 	g_dbus_send_message(btd_get_dbus_connection(), msg);
+ 
+--- a/profiles/audio/media.h
++++ b/profiles/audio/media.h
+@@ -70,6 +70,7 @@
+ uint32_t local_player_get_duration(struct local_player *lp);
+ const char *local_player_get_player_name(struct local_player *lp);
+ bool local_player_have_track(struct local_player *lp);
++void local_player_pressed_on(const char *device);
+ bool local_player_play(struct local_player *lp);
+ bool local_player_stop(struct local_player *lp);
+ bool local_player_pause(struct local_player *lp);

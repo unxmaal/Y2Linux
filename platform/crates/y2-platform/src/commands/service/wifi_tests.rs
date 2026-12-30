@@ -129,6 +129,20 @@ impl Drop for Supplicant {
     }
 }
 
+/// Drops `server`, whose socket is at `path`, and waits for the socket's real end: a program that
+/// another test starts just then has a copy of it for a moment.
+fn end<T>(path: PathBuf, server: T) {
+    let probe = UnixDatagram::unbound().unwrap();
+    probe.connect(path).unwrap();
+    probe.set_nonblocking(true).unwrap();
+    drop(server);
+    until("the socket's end", || {
+        probe
+            .send(b"")
+            .is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused)
+    });
+}
+
 /// What a supplicant without networks says.
 fn usual(command: &str) -> Option<String> {
     let text = match command {
@@ -406,7 +420,13 @@ fn the_supplicants_end_is_an_error_and_not_a_wait() {
     let first = Supplicant::start(&fixture, WLAN, usual);
     let mut client = Client::new(&fixture);
     assert_eq!(client.ask(&op("status")), good("OK\n"));
-    drop(first);
+    let copy = first.socket.try_clone().unwrap();
+    let started = thread::spawn(move || {
+        thread::sleep(ms(200));
+        drop(copy);
+    });
+    end(fixture.path(WLAN), first);
+    started.join().unwrap();
     assert_eq!(client.ask(&op("status")), bad("unavailable"));
     assert!(client.ended());
     // Between the two, and with the next one.
@@ -422,7 +442,8 @@ fn a_supplicant_that_left_its_socket_file_is_unavailable() {
     let fixture = service_with(|l| l.command = |_| PATIENCE * 2);
     fixture.mkdir("/run/wpa_supplicant");
     for name in [WLAN, GLOBAL] {
-        drop(UnixDatagram::bind(fixture.path(name)).unwrap());
+        let path = fixture.path(name);
+        end(path.clone(), UnixDatagram::bind(path).unwrap());
     }
     assert_eq!(ask(&fixture, &op("status")), bad("unavailable"));
     assert_eq!(ask(&fixture, &op("ping")), bad("unavailable"));

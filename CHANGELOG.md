@@ -9,6 +9,12 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 ## Not in an image yet
 
 - An update that runs but does not pass its own check goes back without a hard reset. After three minutes the player restarts in order, at once if nothing plays and ten minutes later at most if something does. A write to the storage or the card is let finish; before, it could be cut off. A cable alone holds nothing up, and if the restart hangs the player is still reset. (#160)
+- Switching off or restarting ends every program that still writes to the card or to the player's storage, right before both are unmounted, and waits less than a second for it. Before, one such program, for example an open SSH session, left the card marked as in use and the storage to be repaired at the next start. (#167)
+- A resumed image build makes every changed package of ours again. Until now a changed recipe of the launcher, of Tailscale or of the platform service, or a new launcher, could stay out of the image without a word. (#163)
+- The image build stops when its own build files are of another version than the image it is to make, and names both. Until now it used them without a word, so a corrected file could be left out of the build. (#162)
+- With two Bluetooth devices connected, the player is told on which one a button was pressed. The player uses this to bring the sound to a car whose Next was pressed. (#166)
+- One of the tests of the player's Wi-Fi requests failed now and then on a busy computer; it now waits for what it means. Nothing changes on the player. (#165)
+- The built-in microphone can record: it is a sound device of its own, "Y2 Microphone". It has power only while something records, and it cannot run together with the FM radio. Apps get no access to it. Nothing uses it yet. (#161)
 - An image build leaves out, by name, two more app tests that need several users, which its container does not have; they run outside it. (#164)
 - A start from slow storage that goes on after the screen said "Couldn't Start (T1)" shows its progress again instead of the wrong failure. And when a first install broke off early, the screen no longer says that an update did not finish. (#157)
 - When Internal Storage takes no changes at the start, for example after a filesystem error, the rest of the start still gets what it needs: Bluetooth finds its saved pairings and the player its shared folder and locks. Before, the script for `/data` stopped half way. What is saved is left as it is. (#156)
