@@ -207,7 +207,7 @@ CASES = [
     # On a charger (the battery gate comes first since 2026-10-29): the core's own refusal.
     ('update-rollback-refused', ['update', 'rollback'], {'files': {
         '/run/y2/power.json': json.dumps({'boot_id': 'boot-a', 'battery': {'charging': True}})}}),
-    ('update-rollback-battery', ['update', 'rollback'], {'commands': [core('rollback', {'state': 'RollbackPending'})]}),
+    ('update-rollback-battery', ['update', 'rollback'], {'commands': [core('rollback', {'state': 'RollbackPending'}, directory='owner')]}),
     ('update-cancel', ['update', 'cancel'], {'commands': [core('cancel', {'state': 'Idle'})], 'files': {
         '/data/updates/pending/manifest.json': '{}', '/data/updates/pending/rootfs.ext4.gz': 'x'}}),
     ('update-cancel-refused', ['update', 'cancel'], {'commands': [
@@ -231,7 +231,7 @@ CASES = [
         **PENDING, **READY, '/proc/1234/stat': stat_line(778)}}),
     ('update-health-ack-expired', ['update', 'health-ack'], {'volatile': ['deadline_monotonic_s'], 'files': {
         **PENDING, '/run/y2/update-health.json': '{"boot_id": "boot-a", "deadline_monotonic_s": 0}'},
-        'commands': [core('rollback', {'state': 'RollbackPending'}), core('prepare', {'state': 'Prepared'})]}),
+        'commands': [core('rollback', {'state': 'RollbackPending'}, directory='health'), core('prepare', {'state': 'Prepared'})]}),
     ('update-health-ack-expired-refused', ['update', 'health-ack'], {'volatile': ['deadline_monotonic_s'], 'files': {
         **PENDING, '/run/y2/update-health.json': '{"boot_id": "boot-a", "deadline_monotonic_s": 1.5}'}}),
     # A health record of this boot whose deadline is no number: refused, nothing changed.
