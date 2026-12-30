@@ -411,7 +411,7 @@ COPY --chown=1000:1000 --parents --from=proj --exclude=**/busybox.fragment build
     tools/production/codec-sources.json tools/production/service_guards.py \
     tools/production/verify-ffmpeg.py tools/production/release.json \
     initramfs/production/storage.sh platform/capabilities.json tools/update/trust.json \
-    tools/update/channel.json kernel/config/production.config $PROJECT/
+    tools/update/channel.json tools/update/parts.py kernel/config/production.config $PROJECT/
 COPY --chown=1000:1000 --from=linux-source /src/Makefile $PROJECT/.cache/sources/linux-6.18/
 COPY helpers/versions.py helpers/jobs.sh helpers/rsync_guard.sh /usr/local/lib/
 COPY --chown=1000:1000 --from=programs /tmp/prog/ $OUT/

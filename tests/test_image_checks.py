@@ -391,6 +391,16 @@ def edition(variant, carries=()):
 
 
 class Root(unittest.TestCase):
+    def test_the_script_that_ends_the_root_has_every_file_it_reads(self):
+        script = (IMAGE.parents[1] / 'buildroot/board/y2/post-build-production.sh').read_text()
+        read = sorted(set(re.findall(r'\$project/([\w./-]+)', script)))
+        self.assertIn('tools/production/codec_manifest.py', read)
+        copied = [word for line in re.findall(r'^COPY .*--from=proj (.*)$',
+                                              re.sub(r'\\\n\s*', '', text_of('rootfs')), re.MULTILINE)
+                  for word in line.split()]
+        self.assertEqual([name for name in read
+                          if not any(name == at or name.startswith(at + '/') for at in copied)], [])
+
     def failures(self, variant, files=(), link='/data/firmware/mt6582'):
         carries = [part for part, path in parts.PARTS.items() if any(fnmatch.fnmatchcase(n, path) for n in files)]
         with tempfile.TemporaryDirectory() as folder:
