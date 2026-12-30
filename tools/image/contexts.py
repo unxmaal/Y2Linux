@@ -42,7 +42,7 @@ PROJECT = (
     ('tools/connectivity', 'small legal-run'),
     ('tools/graphics', 'programs small legal-run'),
     ('sdk', 'legal-run'),
-    ('tools/update', 'small rootfs legal-run'),
+    ('tools/update', 'small rootfs root-test package legal-run'),
     ('tools/usb', 'small legal-run'),
     ('tools/development/fbtest.c', 'programs'),
     ('tools/development/abi-check.c', 'programs'),

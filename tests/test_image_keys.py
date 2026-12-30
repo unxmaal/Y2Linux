@@ -18,6 +18,7 @@ from unittest import mock
 from tests.test_image_contexts import commit, git
 from tools.image import build, contexts, package
 from tools.image.helpers import key_files, keyroot
+from tools.update import parts
 
 HELPERS = Path(__file__).resolve().parents[1] / 'tools/image/helpers'
 VALUES = {'Y2_LASTFM_API_KEY': 'deadbeef' * 4, 'Y2_LASTFM_SHARED_SECRET': 'feedc0de' * 4,
@@ -161,6 +162,16 @@ class Root(Folder):
                 self.check(changed)
             no_values(self, str(refused.exception))
 
+    def test_versions_json_changes_only_to_what_it_should_say(self):
+        base = {**self.BASE, 'etc/y2linux/versions.json': (b'{}', 0o644, 0)}
+        tar_of(self.folder / 'old.tar', base)
+        for body, mode, right in ((b'{"carries": ["lastfm"]}', 0o644, True), (b'{"carries": []}', 0o644, False),
+                                  (b'{"carries": ["lastfm"]}', 0o600, False)):
+            tar_of(self.folder / 'new.tar', {**base, LASTFM: (b'x', 0o600, 0),
+                                             'etc/y2linux/versions.json': (body, mode, 0)})
+            with contextlib.nullcontext() if right else self.assertRaisesRegex(SystemExit, 'changed: etc/y2linux'):
+                keyroot.check(self.folder / 'old.tar', self.folder / 'new.tar', {LASTFM: 'x'}, '{"carries": ["lastfm"]}')
+
     def test_a_root_that_already_holds_a_key_file_is_refused(self):
         tar_of(self.folder / 'old.tar', {**self.BASE, LASTFM: (b'{}', 0o600, 0)})
         tar_of(self.folder / 'new.tar', {**self.BASE, LASTFM: (b'{}', 0o600, 0)})
@@ -176,6 +187,7 @@ class Root(Folder):
             self.assertEqual(path.stat().st_mode & 0o7777, 0o600)
             self.assertEqual(path.parent.stat().st_mode & 0o7777, 0o755)
 
+    UUID = '79324c69-6e75-4801-8000-000000000101'
     CONFIG = ('BR2_TARGET_ROOTFS_EXT2_SIZE="512M"\nBR2_TARGET_ROOTFS_EXT2_LABEL="Y2ROOT"\n'
               'BR2_TARGET_ROOTFS_EXT2_INODES=0\nBR2_TARGET_ROOTFS_EXT2_RESBLKS=5\n'
               'BR2_TARGET_ROOTFS_EXT2_INODE_SIZE=256\nBR2_TARGET_ROOTFS_EXT2_GEN="4"\n'
@@ -194,6 +206,36 @@ class Root(Folder):
                          'tree', 'out')
         with self.assertRaisesRegex(SystemExit, 'TAR_OPTIONS'):
             keyroot.mkfs(self.CONFIG.replace('TAR_OPTIONS=""', 'TAR_OPTIONS="-x"'), 'tree', 'out')
+
+    @unittest.skipUnless(shutil.which('mkfs.ext4') and shutil.which('debugfs') and os.geteuid() == 0,
+                         'needs e2fsprogs and root')
+    def test_a_remade_root_names_its_new_key_everywhere(self):
+        build_folder, tree = self.folder / 'out/name', self.folder / 'plain'
+        images, host = build_folder / 'buildroot/images', build_folder / 'buildroot/host/bin'
+        for name in (images, host, self.folder / 'buildroot', self.folder / 'tools/update',
+                     tree / 'usr/share/reborn', tree / 'etc/y2linux'):
+            name.mkdir(parents=True)
+        shutil.copy(HELPERS.parents[1] / 'update/parts.py', self.folder / 'tools/update')
+        (self.folder / 'buildroot/inputs.lock.json').write_text('{"source_date_epoch": 9}')
+        (host / 'fakeroot').write_text('#!/bin/sh\nshift\nexec "$@"\n')
+        (host / 'fakeroot').chmod(0o755)
+        config = (self.CONFIG.replace('512M', '16M').replace('-U u', f'-U {self.UUID}')
+                  .replace('hash_seed=u', f'hash_seed={self.UUID}').replace('a=0', 'lazy_itable_init=0'))
+        (build_folder / 'buildroot/.config').write_text(config)
+        for path in (build_folder / 'versions.json', tree / 'etc/y2linux/versions.json'):
+            path.write_text('{"edition": "private", "carries": []}')
+        env = dict(os.environ, SOURCE_DATE_EPOCH='9', E2FSPROGS_FAKE_TIME='9')
+        subprocess.run(f'find {tree} -print0 | xargs -0 touch -hd @9', shell=True, check=True)
+        subprocess.run(['sh', '-c', keyroot.TAR, 'sh', tree, images / 'rootfs.tar'], check=True, env=env)
+        subprocess.run(keyroot.mkfs(config, tree, images / 'rootfs.ext2'), check=True, env=env,
+                       stdout=subprocess.DEVNULL)
+        with contextlib.redirect_stdout(io.StringIO()):
+            keyroot.remake(build_folder, VALUES)
+        said = (build_folder / 'versions.json').read_text()
+        self.assertEqual(json.loads(said), {'edition': 'private', 'carries': ['lastfm', 'reports']})
+        inside = [read() for name, read in parts.ext4(images / 'rootfs.ext2') if name == parts.VERSIONS]
+        self.assertEqual(inside, [said.encode()])
+        self.assertEqual(parts.carried(parts.search(parts.ext4(images / 'rootfs.ext2'))), ['lastfm', 'reports'])
 
     def test_without_values_the_images_are_left_alone(self):
         with contextlib.redirect_stdout(io.StringIO()) as said, \
