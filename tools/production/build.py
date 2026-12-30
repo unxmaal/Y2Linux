@@ -260,6 +260,7 @@ def expensive_package_inputs(PROJECT,out,public,reborn=True):
         **{name:git(PROJECT,'HEAD:buildroot/package/'+name) for name in sorted(ours)},
         **player,
         'fdk-aac':key(variant),
+        'bluez5_utils':key(git(PROJECT,'HEAD:buildroot/patches/bluez5_utils')),
         'bluez-alsa':key(variant,git(PROJECT,'HEAD:buildroot/patches/bluez-alsa')),
         # Buildroot's stamps do not see a changed component list (the
         # lowshelf/highshelf filters were never compiled into a resumed

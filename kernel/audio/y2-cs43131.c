@@ -17,8 +17,8 @@
 
 struct y2_audio {
 	struct snd_soc_card card;
-	struct snd_soc_dai_link links[3];
-	struct snd_soc_dai_link_component cpus[3], codecs[3], platforms[3];
+	struct snd_soc_dai_link links[4];
+	struct snd_soc_dai_link_component cpus[4], codecs[4], platforms[4];
 	struct snd_soc_aux_dev amp;
 };
 static int y2_codec_params(struct snd_pcm_substream *s, struct snd_pcm_hw_params *params)
@@ -165,6 +165,7 @@ static int y2_audio_probe(struct platform_device *pdev)
 	struct device_node *afe, *codec, *amp;
 	struct regulator *vgp2;
 	struct y2_audio *y2;
+	static const char *const names[] = { "DL1", "I2S", "FM", "MIC" };
 	int ret, i;
 
 	if (IS_ENABLED(CONFIG_Y2_POWER) && !y2_normal_boot_enabled())
@@ -204,9 +205,9 @@ static int y2_audio_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	y2->amp.dlc.of_node = amp;
-	for (i = 0; i < 3; i++) {
+	for (i = 0; i < ARRAY_SIZE(y2->links); i++) {
 		y2->cpus[i].of_node = afe;
-		y2->cpus[i].dai_name = i == 2 ? "FM" : i ? "I2S" : "DL1";
+		y2->cpus[i].dai_name = names[i];
 		y2->platforms[i].of_node = afe;
 		y2->links[i].cpus = &y2->cpus[i];
 		y2->links[i].num_cpus = 1;
@@ -239,6 +240,12 @@ static int y2_audio_probe(struct platform_device *pdev)
 	y2->links[2].name = "Y2 FM Capture";
 	y2->links[2].stream_name = "Y2 FM Capture";
 	y2->links[2].capture_only = 1;
+	/* The built-in microphone: by way of the PMIC, no codec here either. */
+	y2->codecs[3].name = "snd-soc-dummy";
+	y2->codecs[3].dai_name = "snd-soc-dummy-dai";
+	y2->links[3].name = "Y2 Microphone";
+	y2->links[3].stream_name = "Y2 Microphone";
+	y2->links[3].capture_only = 1;
 	y2->card = (struct snd_soc_card) {
 		.name = "Y2Audio", .owner = THIS_MODULE, .dev = dev,
 		.dai_link = y2->links, .num_links = ARRAY_SIZE(y2->links),
