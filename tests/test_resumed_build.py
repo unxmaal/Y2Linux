@@ -9,6 +9,7 @@ from tests.test_image_contexts import commit
 from tools.production import build
 
 PROJECT = Path(__file__).resolve().parents[1]
+PATCHED = sorted(path.name for path in (PROJECT / 'buildroot/patches').iterdir() if path.is_dir())
 PACKAGES = sorted(path.parent.name for path in (PROJECT / 'buildroot/package').glob('*/*.mk'))
 CLEAN = '-dirclean'
 
@@ -21,8 +22,8 @@ class Resumed(unittest.TestCase):
         root = Path(temp.name)
         self.project, self.out, reborn = root / 'linux', root / 'linux/out/b', root / 'reborn'
         names = ['buildroot/inputs.lock.json', 'tools/production/modernize_buildroot.py',
-                 'tools/production/ffmpeg9.py', 'tools/production/build.py', 'buildroot/patches/bluez-alsa/a',
-                 'buildroot/patches/ffmpeg/a', *(f'buildroot/package/{name}/{name}.mk' for name in PACKAGES)]
+                 'tools/production/ffmpeg9.py', 'tools/production/build.py',
+                 *(f'buildroot/patches/{name}/a' for name in PATCHED), *(f'buildroot/package/{name}/{name}.mk' for name in PACKAGES)]
         commit(self.project, dict.fromkeys(names, 'x\n'))
         commit(reborn, {'a': 'a\n'})
         (self.out / 'buildroot').mkdir(parents=True)
@@ -38,7 +39,7 @@ class Resumed(unittest.TestCase):
         def run(line, log):
             cleaned.extend(word.removesuffix(CLEAN) for word in line if word.endswith(CLEAN))
             if line[-1] == 'all':
-                for name in [*PACKAGES, 'fdk-aac', 'bluez-alsa', 'ffmpeg']:
+                for name in [*PACKAGES, 'fdk-aac', 'bluez-alsa', 'bluez5_utils', 'ffmpeg']:
                     (self.out / f'buildroot/build/{name}-1').mkdir(parents=True, exist_ok=True)
         build.build_userspace(self.project, self.out, Path('/br'), run, False, reborn)
         return set(cleaned)
@@ -59,4 +60,4 @@ class Resumed(unittest.TestCase):
 
     def test_nothing_changed_builds_no_large_package(self):
         self.built()
-        self.assertFalse(self.built() & {'reborn', 'y2-platform', 'y2-tailscale', 'ffmpeg', 'fdk-aac'})
+        self.assertFalse(self.built() & {'reborn', 'y2-platform', 'y2-tailscale', 'ffmpeg', 'fdk-aac', 'bluez5_utils'})
