@@ -199,6 +199,12 @@ pub fn write_window_within(
     })
 }
 
+/// Whether a writer holds a window on the card now .
+pub fn writing(root: &Root) -> bool {
+    let mount = sd_state(root).1;
+    mount.is_some_and(|mount| writers(root, &mount).is_ok_and(|holders| !holders.is_empty()))
+}
+
 /// Whether `protect` has work: a protected card still mounted read-write with no live window. The
 /// service asks before it starts `media reconcile` (file reads only, no subprocess).
 pub fn window_expired(root: &Root) -> bool {
@@ -292,5 +298,15 @@ mod tests {
         ));
         // A record the reconcile fails on never restarts it every tick.
         assert!(!window_expired(&protected("rw", json!(["reborn"])).root));
+    }
+
+    #[test]
+    fn a_live_window_is_a_write() {
+        let write = |options, holders| writing(&protected(options, holders).root);
+        assert!(write("rw", json!({"usb": NOW + 60.0})));
+        assert!(!write("rw", json!({"usb": NOW - 1.0})));
+        assert!(!write("rw", json!({})));
+        // Nobody can end the window of a record that does not read.
+        assert!(!write("rw", json!(["reborn"])));
     }
 }

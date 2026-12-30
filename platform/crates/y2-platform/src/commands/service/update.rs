@@ -37,6 +37,7 @@ use y2p_core::{
 
 mod apply;
 mod check;
+mod go_back;
 mod health;
 mod journal;
 pub(crate) use journal::{state as journal_state, status as journal_status, JournalState, Status};
@@ -45,7 +46,7 @@ mod staging;
 
 pub(super) use self::check::{daily_on, read_last_check, within};
 pub(crate) use self::health::{radios_starting, ApplicationReady};
-use self::{apply::*, check::*, health::*, journal::*, source::*, staging::*};
+use self::{apply::*, check::*, go_back::*, health::*, journal::*, source::*, staging::*};
 
 /// What a staging directory may hold (and its cleanup removes): a package, and the release index a
 /// check reads before the manifest.
@@ -444,7 +445,9 @@ mod tests {
             .put_json(
                 "/data/updates/state.json",
                 &json!({"schema": 2, "state": "PendingHealth"}),
-            );
+            )
+            // The restart itself: health_tests.rs.
+            .put_json("/run/y2/awake.json", &json!({"reason": "playing"}));
         // This boot's first pass sets the deadline 180 s on.
         let waiting = health_ack(&fixture.root).ok().unwrap();
         assert_eq!(waiting["reason"], json!("application_first_frame_missing"));

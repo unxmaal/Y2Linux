@@ -33,7 +33,7 @@ use check::{fallback_filesystem, read_only_check, remember_admission, CHECK_SECO
 pub use own::own;
 pub use repair::repair;
 use window::{protect, PROTECT_OFF};
-pub use window::{window_expired, write_window, write_window_within};
+pub use window::{window_expired, write_window, write_window_within, writing};
 
 /// Whether the SD card takes writes now or on a window: our mount of this boot, read-write or a
 /// protected card (never a damaged one or one being checked).

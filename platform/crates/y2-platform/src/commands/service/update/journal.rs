@@ -82,7 +82,7 @@ pub fn status(root: &Root) -> Status {
 }
 
 /// Whether any live process holds a flock on `path` (/proc/locks names the device and inode).
-fn lock_held(root: &Root, path: &Path) -> bool {
+pub(super) fn lock_held(root: &Root, path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| !y2p_core::lock::flock_pids(root, &meta).is_empty())
 }
 

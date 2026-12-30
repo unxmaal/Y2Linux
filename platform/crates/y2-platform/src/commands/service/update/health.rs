@@ -1,9 +1,9 @@
 //! `update health-ack`: the first boot of an installed update confirms itself once Reborn draws and
-//! answers, or asks for the rollback after 180 s.
+//! answers, or asks for the rollback after 180 s and restarts into it (go_back.rs).
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
-    atomic_json, command, core, fs, journal_state, json, private_directory, py, remove_package,
-    status, JournalState, Raise, Result, Root, Value, RUNNING_PANIC_SECONDS,
+    atomic_json, command, core, fs, go_back, journal_state, json, private_directory, py,
+    remove_package, status, JournalState, Raise, Result, Root, Value, RUNNING_PANIC_SECONDS,
 };
 use serde::Deserialize;
 use y2p_core::lenient::{self, BootId};
@@ -231,6 +231,13 @@ struct Progress {
     deadline_monotonic_s: Option<f64>,
 }
 
+/// When this boot's own check gave up; `None` for another boot's and for the owner's way back.
+fn gave_up(root: &Root) -> Option<f64> {
+    let progress: Progress = lenient::read(root.json_object("/run/y2/update-health.json"));
+    let ours = progress.boot_id.is(root.boot_id().as_deref()) && !status(root).journal.by_owner();
+    progress.deadline_monotonic_s.filter(|_| ours)
+}
+
 /// Whether a number read from /proc (or none) is the recorded one (none equals null).
 fn same_number(read: Option<i64>, recorded: Option<&Value>) -> bool {
     match (read, recorded) {
@@ -241,10 +248,17 @@ fn same_number(read: Option<i64>, recorded: Option<&Value>) -> bool {
 }
 
 /// The first boot of an installed update confirms itself once Reborn draws and
-/// answers, or asks for the rollback after 180 s.
+/// answers, or asks for the rollback after 180 s and restarts into it.
 pub(super) fn health_ack(root: &Root) -> Result<Value> {
-    if journal_state(root) != JournalState::PendingHealth {
-        return Ok(json!(status(root)));
+    match journal_state(root) {
+        JournalState::PendingHealth => {}
+        JournalState::RollbackPending => {
+            return match gave_up(root) {
+                Some(deadline) => go_back(root, deadline),
+                None => Ok(json!(status(root))),
+            }
+        }
+        _ => return Ok(json!(status(root))),
     }
     let runtime = root.path("/run/y2");
     private_directory(&runtime)?;
@@ -262,9 +276,10 @@ pub(super) fn health_ack(root: &Root) -> Result<Value> {
     let deadline = deadline.ok_or_else(|| Raise::value("update_health_record_unreadable"))?;
     if root.clock().monotonic() >= deadline {
         // Ask LK for the recovery image now, so even a later hang before the rescue restores on the
-        // next power-on. Never an automatic power-off.
+        // next power-on.
         core(root, "rollback", Some("health"), 15.0)?;
-        return Ok(Value::Object(core(root, "prepare", None, 120.0)?));
+        core(root, "prepare", None, 120.0)?;
+        return go_back(root, deadline);
     }
     // A successful frame alone is insufficient: app must still answer, core mounts/devices must be
     // usable, and the same boot/process must own readiness.
@@ -327,3 +342,7 @@ fn core_health_ok(root: &Root) -> Result<bool> {
     .iter()
     .all(|name| state(name) == Some(y2p_contract::CheckState::Ok)))
 }
+
+#[cfg(test)]
+#[path = "health_tests.rs"]
+mod health_tests;
