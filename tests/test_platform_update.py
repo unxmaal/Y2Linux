@@ -352,7 +352,7 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(self.run_core('recovery', recovery=True)['outcome'], 'rolled_back')
             self.assertEqual((self.root/'root.img').read_bytes(), self.old)
             self.assertTrue(self.span(BOOTIMG, self.old_boot))
-            self.assertEqual(self.journal()['state'], 'RolledBack')
+            self.assertEqual((self.journal()['state'], self.journal()['by']), ('RolledBack', 'health'))
             self.assertEqual(self.misc(), (b'', b''))
 
     def test_the_starts_of_the_recovery_are_counted_beside_the_request(self):
@@ -495,6 +495,34 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.root/'root.img').read_bytes(), self.new)
         self.assertTrue(self.span(BOOTIMG, self.new_boot))
         self.assertEqual(sorted(self.journal()['timings']), ['restore', 'restore_boot', 'restore_check'])
+
+    def test_the_journal_says_who_went_back(self):
+        def back(*by):
+            self.run_core('queue')
+            self.run_core('prepare')
+            self.boot('recovery-1')
+            self.run_core('recovery', recovery=True)
+            self.boot('new-1')
+            for wrong in (('',), ('me',)):
+                self.run_core('rollback', *wrong, expected=1)
+            self.assertEqual(self.run_core('rollback', *by)['state'], 'RollbackPending')
+            self.run_core('prepare')
+            self.boot('recovery-2')
+        for by in ('owner', 'health'):
+            back(by)
+            self.assertEqual(self.journal()['by'], by)
+            # The power goes during the restore; the next start of the recovery goes on.
+            self.run_core('recovery', expected=93, fault='restore_interrupt', recovery=True)
+            self.assertEqual((self.journal()['state'], self.journal()['by']), ('RollingBack', by))
+            self.boot('recovery-3')
+            self.assertEqual(self.run_core('recovery', recovery=True)['outcome'], 'rolled_back')
+            self.assertEqual((self.journal()['state'], self.journal()['by']), ('RolledBack', by))
+        # A caller from before the word: nobody is named, not the one of last time either.
+        back()
+        self.assertNotIn('by', self.journal())
+        self.run_core('recovery', recovery=True)
+        self.assertNotIn('by', self.journal())
+        self.assertNotIn('by', self.run_core('queue'))
 
     def test_going_back_asks_nothing_about_what_the_kept_system_lacks(self):
         self.next_release()

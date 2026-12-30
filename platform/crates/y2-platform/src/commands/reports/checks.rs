@@ -388,12 +388,20 @@ pub(super) struct UpdateJournal {
     pub state: Option<String>,
     #[serde(deserialize_with = "lenient::or_none")]
     pub sequence: Option<i64>,
+    /// Who went back: `owner` or `health`.
+    #[serde(deserialize_with = "lenient::text")]
+    pub by: Option<String>,
 }
 
-/// An update that failed or was rolled back.
+/// An update that failed or was rolled back, unless the owner chose the way back.
 fn update_failure(root: &Root, value: &mut Reports) -> Result<Fired, Failure> {
     let update: UpdateJournal = read_as(json_dict(root, "/data/updates/state.json"));
     let update_state = update.state.unwrap_or_default();
+    if update.by.as_deref() == Some("owner")
+        && ["RolledBack", "RollbackPending"].contains(&update_state.as_str())
+    {
+        return Ok(None);
+    }
     if ["Failed", "RolledBack", "RescueRequired", "RollbackPending"]
         .contains(&update_state.as_str())
     {

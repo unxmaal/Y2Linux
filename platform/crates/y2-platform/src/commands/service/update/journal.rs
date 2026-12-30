@@ -86,15 +86,15 @@ fn lock_held(root: &Root, path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| !y2p_core::lock::flock_pids(root, &meta).is_empty())
 }
 
-/// One action of the native core; its refusal becomes the error text.
+/// One action of the native core (with a folder, or for `rollback` who asks); its refusal becomes the error text.
 pub fn core(
     root: &Root,
     action: &str,
-    directory: Option<&str>,
+    argument: Option<&str>,
     timeout: f64,
 ) -> Result<Map<String, Value>> {
     let mut argv = vec!["/usr/sbin/y2-update-core", action];
-    argv.extend(directory);
+    argv.extend(argument);
     let result = command::run_with(root, &argv, timeout, 20000, true);
     if !result.ok {
         let refusal = serde_json::from_str::<Value>(

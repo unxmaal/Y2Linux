@@ -1648,6 +1648,15 @@ bad:
     closedir(dir);
     return -1;
 }
+/* Who went back to the kept system: "owner" or "health"; nobody for a caller that does not say. */
+static bool gone_back_by(json_object *j, const char *who) {
+    if (who && strcmp(who, "owner") && strcmp(who, "health"))
+        return failure("rollback by whom");
+    json_object_object_del(j, "by");
+    if (who)
+        setstr(j, "by", who);
+    return true;
+}
 static bool state(json_object *j, const char *value, const char *why) {
     setstr(j, "state", value);
     setstr(j, "failure", why ? why : "");
@@ -1997,6 +2006,10 @@ static bool restore(int root, int disk, unsigned char *mem, json_object *j, cons
     if (ok) {
         progress_span("restore", 5, 75, (uint64_t)num(r, "raw_bytes"));
         ok = stream_image(rf, root, NULL, r, ROOT, rflags, &crc) && fsync(root) == 0;
+#ifdef Y2_UPDATE_TEST
+        if (ok && getenv("Y2_TEST_FAULT") && !strcmp(getenv("Y2_TEST_FAULT"), "restore_interrupt"))
+            _exit(93);
+#endif
     }
     timing(j, "restore");
     if (ok) {
@@ -2119,6 +2132,8 @@ static bool recover(json_object *j) {
     timing(j, NULL);
     if (!strcmp(s, "Installing") || !strcmp(s, "RollingBack") || !strcmp(s, "RollbackPending")) {
         json_object_object_del(j, "timings");
+        if (!strcmp(s, "Installing"))
+            gone_back_by(j, "health");
         ok = restore(root, disk, mem, j,
                      !strcmp(s, "RollbackPending") && *str(j, "failure") ? str(j, "failure")
                                                                           : "interrupted update");
@@ -2205,6 +2220,7 @@ static bool recover(json_object *j) {
     } else {
         char why[192];
         snprintf(why, sizeof(why), "%s", error_text);
+        gone_back_by(j, "health");
         ok = restore(root, disk, mem, j, why);
         outcome(j, ok ? "rolled_back" : "rescue_required");
     }
@@ -2296,7 +2312,8 @@ static int boot_check(json_object *j) {
             setnum(j, "health_boots", boots + 1);
             return save("state.json", j) ? 10 : 11;
         }
-        if (!state(j, "RollbackPending", "new system did not confirm health"))
+        if (!gone_back_by(j, "health") ||
+            !state(j, "RollbackPending", "new system did not confirm health"))
             return 11;
         s = str(j, "state");
     }
@@ -2513,14 +2530,15 @@ int main(int argc, char **argv) {
             failure("only queued updates can be cancelled");
         else
             ok = state(j, "Failed", "owner cancelled before installation");
-    } else if (!strcmp(argv[1], "rollback") && argc == 2) {
+    } else if (!strcmp(argv[1], "rollback")) {
         json_object *saved = field(j, "backup");
         if (!field(saved, "root") || !field(saved, "bootimg") ||
             !(yes(j, "rollback_allowed") || !strcmp(str(j, "state"), "PendingHealth")) ||
             !(!strcmp(str(j, "state"), "Acknowledged") || !strcmp(str(j, "state"), "PendingHealth")))
             failure("rollback policy/backup unavailable");
         else
-            ok = state(j, "RollbackPending", "owner/health requested restore");
+            ok = gone_back_by(j, argc == 3 ? argv[2] : NULL) &&
+                 state(j, "RollbackPending", "owner/health requested restore");
     } else
         failure("unknown command");
     if (ok) {

@@ -1585,10 +1585,145 @@ fn an_update_short_of_space_keeps_the_players_log_folder() {
     assert_eq!(fixture.read(kept), "why");
 }
 
+/// A source whose index is gone is not read without it: withdrawals and the pinned hash would not
+/// count. Only one that never had an index is, which is upstream before its first.
+#[test]
+fn a_source_that_has_an_index_is_not_read_without_it() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    let upstream = "release-index-upstream-key.json";
+    for (source, record, gone, goes_on) in [
+        ("own", None, "releases.json", false),
+        ("own", None, "releases.sig", false),
+        ("upstream", None, "releases.json", true),
+        ("upstream", None, "releases.sig", false),
+        ("upstream", Some(upstream), "releases.json", false),
+        // Another key's record says nothing about this source.
+        (
+            "upstream",
+            Some("release-index.json"),
+            "releases.json",
+            true,
+        ),
+        // One channel without a key is upstream's.
+        ("one", None, "releases.json", true),
+        ("one", Some("release-index.json"), "releases.json", false),
+    ] {
+        for check in [true, false] {
+            let fixture = policy();
+            let mut url =
+                format!("https://github.com/{source}/r/releases/latest/download/manifest.json");
+            if source == "one" {
+                indexed(&fixture);
+                url = URL.into();
+            } else {
+                two_sources(&fixture);
+                fixture.put_json("/data/updates/source.json", &json!({"id": source}));
+            }
+            fixture.put_json("/run/y2/network.json", &json!({"state": "Online"}));
+            volume(&fixture);
+            if let Some(name) = record {
+                fixture.put_json(
+                    &format!("/data/updates/{name}"),
+                    &json!({"schema": 1, "serial": 5}),
+                );
+            }
+            fixture.put_json(
+                "/data/updates/download.json",
+                &json!({"schema": 1, "state": "Checked", "sequence": 1, "tag": "baseline-1",
+                        "release_version": "test-v1", "manifest_sha256": SHA_1}),
+            );
+            let package = package(&fixture, "test-v1", 4096);
+            let directory = package.directory.clone();
+            let key = format!("{{\"key_id\": \"{source}-key\", ");
+            let named = package.manifest.replacen('{', &key, 1);
+            fs::write(directory.join("manifest.json"), named).unwrap();
+            fs::write(directory.join("releases.json"), format!("{key}\"a\": 1}}")).unwrap();
+            let asked_for = Rc::new(RefCell::new(Vec::new()));
+            let log = asked_for.clone();
+            io.remote(move |url| {
+                let name = url.rsplit('/').next().unwrap();
+                log.borrow_mut().push(name.to_owned());
+                if name == gone {
+                    return Err(Raise::Net(Net::Http {
+                        code: 404,
+                        text: "HTTP Error 404: Not Found".into(),
+                    }));
+                }
+                Ok(Stream::File(File::open(directory.join(name)).unwrap()))
+            });
+            let answers = vec![blkid(), package.check(), queued()];
+            let (result, calls) = answering(&fixture, answers, |root| {
+                stage(root, &io, None, Some(&url), check, (!check).then_some(1))
+            });
+            let case = format!("{source} {record:?} {gone} {check}");
+            let why = result.err().map(|e| e.text());
+            assert_eq!(
+                why.as_deref(),
+                (!goes_on).then_some(INDEX_MISSING),
+                "{case}"
+            );
+            let fetched = asked_for.borrow().iter().any(|n| n == "manifest.json");
+            assert_eq!(fetched, goes_on, "{case}");
+            assert_eq!(asked(&calls, "queue"), goes_on && !check, "{case}");
+            if !goes_on {
+                // The offer of before may be the withdrawn one: it does not stand any longer.
+                let record = fixture.json("/data/updates/download.json");
+                assert_eq!(
+                    record,
+                    json!({"schema": 1, "state": "Failed", "failure": INDEX_MISSING}),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+/// A list that says the source always has an index but not where is no way around it.
+#[test]
+fn a_source_that_needs_an_index_and_names_none_is_refused() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    io.remote(|url| panic!("{url}"));
+    let fixture = policy();
+    two_sources(&fixture);
+    let list = fixture.read(CHANNEL).replace("index_url", "no_url");
+    fixture.put(CHANNEL, &list);
+    fixture.put_json("/run/y2/network.json", &json!({"state": "Online"}));
+    volume(&fixture);
+    let url = "https://github.com/own/r/releases/latest/download/manifest.json";
+    let (result, _) = answering(&fixture, vec![blkid()], |root| {
+        stage(root, &io, None, Some(url), true, None)
+    });
+    assert_eq!(result.unwrap_err().text(), INDEX_MISSING);
+}
+
+/// Over the network a yes to a loss belongs to one release; the computer's own package is one.
+#[test]
+fn a_yes_to_a_loss_without_a_release_is_refused_over_the_network() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    io.remote(|url| panic!("{url}"));
+    let fixture = policy();
+    indexed(&fixture);
+    volume(&fixture);
+    let approval = Approval {
+        sequence: None,
+        accept_loss: true,
+    };
+    let (result, _) = answering(&fixture, vec![blkid()], |root| {
+        stage_with(root, &io, None, Some(URL), false, approval)
+    });
+    assert_eq!(result.unwrap_err().text(), "update_loss_without_sequence");
+}
+
 /// An image that names two sources, as the fork's: its own first, upstream as the choice.
 fn two_sources(fixture: &Fixture) {
     let place = |id: &str, one_way: bool| {
-        json!({"id": id, "title": id.to_uppercase(), "one_way": one_way,
+        json!({"id": id, "title": id.to_uppercase(), "one_way": one_way, "needs_index": !one_way,
                "key_id": format!("{id}-key"),
                "manifest_url": format!("https://github.com/{id}/r/releases/latest/download/manifest.json"),
                "index_url": format!("https://github.com/{id}/r/releases/latest/download/releases.json"),
@@ -1685,15 +1820,16 @@ fn what_another_sources_key_signed_is_refused() {
     let _serial = serial();
     let mut io = Fake::default();
     io.clock(true, true);
-    for (index_key, manifest_key, taken) in [
-        (Some("own-key"), "own-key", true),
-        (Some("own-key"), "upstream-key", false),
-        (Some("upstream-key"), "upstream-key", false),
-        (None, "upstream-key", false),
-        (None, "own-key", true),
+    for (source, index_key, manifest_key, taken) in [
+        ("own", Some("own-key"), "own-key", true),
+        ("own", Some("own-key"), "upstream-key", false),
+        ("own", Some("upstream-key"), "upstream-key", false),
+        ("upstream", None, "own-key", false),
+        ("upstream", None, "upstream-key", true),
     ] {
         let fixture = policy();
         two_sources(&fixture);
+        fixture.put_json("/data/updates/source.json", &json!({"id": source}));
         fixture.put_json("/run/y2/network.json", &json!({"state": "Online"}));
         volume(&fixture);
         let package = package(&fixture, "test-v1", 4096);
@@ -1725,9 +1861,9 @@ fn what_another_sources_key_signed_is_refused() {
             index_answer("baseline-2", 2, SHA_2, &[]),
             check_as(&package, 2, SHA_2),
         ];
-        let url = "https://github.com/own/r/releases/latest/download/manifest.json";
+        let url = format!("https://github.com/{source}/r/releases/latest/download/manifest.json");
         let (result, calls) = answering(&fixture, answers, |root| {
-            stage(root, &io, None, Some(url), true, None)
+            stage(root, &io, None, Some(&url), true, None)
         });
         let why = result.err().map(|e| e.text());
         assert_eq!(why.as_deref(), (!taken).then_some(OTHER_KEY));
@@ -1833,19 +1969,22 @@ fn private_parts_are_given_up_only_with_the_owners_word() {
         ("aptx", "/usr/lib/libfreeaptx.so.0"),
         ("lastfm", "/usr/share/reborn/lastfm-api.json"),
         ("reports", "/usr/share/y2linux/report-upload.json"),
+        ("sync", "/usr/bin/ponticello-pull"),
     ];
-    let all = json!(["launcher", "aptx", "lastfm", "reports"]);
-    let but_launcher = json!(["aptx", "lastfm", "reports"]);
+    let all = json!(["launcher", "aptx", "lastfm", "reports", "sync"]);
+    let but_launcher = json!(["aptx", "lastfm", "reports", "sync"]);
+    let but_sync = json!(["launcher", "aptx", "lastfm", "reports"]);
     let private = json!("private");
     for (has, edition, carries, loses) in [
         // Private without the launcher over one with it.
-        (4, &private, &but_launcher, json!(["launcher"])),
-        (4, &private, &all, json!(null)),
+        (5, &private, &but_launcher, json!(["launcher"])),
+        (5, &private, &but_sync, json!(["sync"])),
+        (5, &private, &all, json!(null)),
         (3, &private, &but_launcher, json!(["launcher"])),
         // Without a list, or with one that is none: nothing is carried.
-        (4, &private, &json!(null), all.clone()),
-        (4, &json!(null), &json!("launcher"), all.clone()),
-        (4, &json!("public"), &json!([]), all.clone()),
+        (5, &private, &json!(null), all.clone()),
+        (5, &json!(null), &json!("launcher"), all.clone()),
+        (5, &json!("public"), &json!([]), all.clone()),
         (0, &json!("public"), &json!([]), json!(null)),
         (0, &json!(null), &json!(null), json!(null)),
     ] {
@@ -1900,7 +2039,12 @@ fn going_back_never_asks_about_private_parts() {
         &json!({"carries": []}),
     );
     let answers = vec![
-        core_answer("rollback", None, true, r#"{"state": "RollbackPending"}"#),
+        core_answer(
+            "rollback",
+            Some("owner"),
+            true,
+            r#"{"state": "RollbackPending"}"#,
+        ),
         core_answer("prepare", None, true, "{}"),
     ];
     let (result, calls) = answering(&fixture, answers, |root| apply(root, true));

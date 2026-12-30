@@ -71,6 +71,9 @@ const INDEX_MISMATCH: &str = "update_release_index_mismatch";
 /// `update stage` of a release that lacks private parts this image has, without `--accept-loss`:
 /// nothing is downloaded, and download.json names them (`loses`).
 const LOSES_PARTS: &str = "update_loses_private_parts";
+/// A source that has a signed release index serves none (or no signature): neither withdrawals nor
+/// the pinned manifest would count.
+const INDEX_MISSING: &str = "update_release_index_missing";
 /// A source served an index or a manifest that names another key than the source's own.
 const OTHER_KEY: &str = "update_source_other_key";
 const RESERVE: i128 = 96 * 1024 * 1024;
@@ -427,14 +430,14 @@ mod tests {
     #[test]
     fn health_ack_asks_for_the_rollback_once_its_deadline_passed() {
         let clock = std::sync::Arc::new(y2p_core::clock::Manual::at(50_000_000_000, 0));
-        let core = |action: &str| {
+        let core = |action: &[&str]| {
             ok(
-                &["/usr/sbin/y2-update-core", action],
+                &[&["/usr/sbin/y2-update-core"], action].concat(),
                 r#"{"state": "RollbackPending"}"#,
             )
         };
         let fixture = Fixture::new()
-            .with_answers(vec![core("rollback"), core("prepare")])
+            .with_answers(vec![core(&["rollback", "health"]), core(&["prepare"])])
             .with_clock(clock.clone());
         fixture
             .put("/proc/sys/kernel/random/boot_id", "boot-a\n")
