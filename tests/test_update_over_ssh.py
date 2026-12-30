@@ -49,7 +49,7 @@ esac
 
 
 PARTS = ('usr/sbin/mogrix-appd', 'usr/lib/libfreeaptx.so.0', 'usr/share/reborn/lastfm-api.json',
-         'usr/share/y2linux/report-upload.json')
+         'usr/share/y2linux/report-upload.json', 'usr/bin/ponticello-pull')
 OWNER = '''Host y2
     HostName 100.64.0.9
     Port 2222
@@ -146,7 +146,10 @@ class OverSsh(unittest.TestCase):
             write(self.at / 'etc/y2linux/versions.json', '{"release_version": "v", "carries": []}')
 
     def image(self, sequence=23101, files=()):
-        files = {'Y2ROOT.img': root_image(os.urandom(300000), files=dict.fromkeys(files, b'x')), 'BOOTIMG.img': pack(b'k' * 5000, b'r' * 5000),
+        inside = dict.fromkeys(files, b'x')
+        if 'usr/sbin/mogrix-appd' in inside:
+            inside['usr/bin/reborn'] = b'\0/run/mogrix/appd.sock\0'
+        files = {'Y2ROOT.img': root_image(os.urandom(300000), files=inside), 'BOOTIMG.img': pack(b'k' * 5000, b'r' * 5000),
                  'RECOVERY.img': pack(b'k' * 5000, b'r' * 5000, recovery=True),
                  'metadata/versions.json': json.dumps(dict(
                      release_version='v2', kernel_version='6', rootfs_version='r', build_git_commit='1' * 40,
@@ -324,7 +327,7 @@ echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'; exit 1
         self.assertEqual(code, 0, said)
         self.assertNotIn('--accept-loss', (self.at / 'asked').read_text())
         manifest = json.loads((self.at / 'queued/manifest.json').read_text())
-        self.assertEqual(manifest['carries'], ['launcher', 'aptx', 'lastfm', 'reports'])
+        self.assertEqual(manifest['carries'], ['launcher', 'aptx', 'lastfm', 'reports', 'sync'])
 
     def test_a_player_that_does_not_know_the_question_is_not_given_the_answer(self):
         self.has(*PARTS, asks=False)

@@ -22,7 +22,8 @@ IMAGES = ('Y2ROOT.img', 'BOOTIMG.img', 'RECOVERY.img', 'metadata/versions.json')
 UPLOADS = '/media/internal/.y2-update'  # beside music/, so no computer and no scan sees it
 RESERVE, HALF = 96 * 1024 * 1024, 50  # RESERVE and MINIMUM_PERCENT of the player's update.rs
 LOST = {'launcher': 'the app launcher (installed apps can no longer be opened)', 'aptx': 'aptX',
-        'lastfm': 'the Last.fm key', 'reports': 'the key that uploads error reports'}
+        'lastfm': 'the Last.fm key', 'reports': 'the key that uploads error reports',
+        'sync': 'Sync Music (what is synced stays)'}
 FACTS = {'trust': '/etc/y2linux/update-trust.json', 'compat': '/etc/y2linux/update-compat.json',
          'versions': '/etc/y2linux/versions.json', 'accepted': '/data/updates/accepted.json',
          'power': '/run/y2/power.json'}

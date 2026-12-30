@@ -1,5 +1,6 @@
 """A release is built without a key and signed by a second command, on any computer."""
 # SPDX-License-Identifier: GPL-2.0-only
+import argparse
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ from unittest import mock
 import unittest
 
 from tests.release_fixture import KEY_ID, LINUX, REBORN, VERSIONS, ReleaseCase, digest, names, write
+from tools.image.helpers import check_root
 from tools.production import release
 from tools.update import package, parts
 
@@ -175,6 +177,20 @@ class Sign(ReleaseCase):
                     release, 'read_facts', side_effect=lambda path, **kinds: {**read(path, **kinds), **wrong}):
                 self.refused(['public edition'])
 
+    def test_the_forks_key_needs_the_highest_number_any_image_used(self):
+        own = check_root.FORK_KEY + 'release-1'
+        self.write_trust({**self.trusted, 'id': own})
+        read = release.read_facts
+        with mock.patch.object(release, 'read_facts', side_effect=lambda path, **kinds: {
+                **read(path, **kinds), **({'update_sequence': 705} if 'update_sequence' in kinds else {})}):
+            for more, words in (((), '--highest-used'), (('--highest-used', '705'), 'above 705'),
+                                (('--highest-used', '800'), 'above 800')):
+                with self.subTest(more):
+                    self.refused([words], '--key-id', own, *more)
+        entry, args = {'minimum_sequence': 1, 'maximum_sequence': 999}, argparse.Namespace(
+            key_id=own, highest_used=704, trust=self.trust)
+        self.assertIsNone(release.check_sequence(entry, 705, args))
+
     def test_a_root_that_carries_what_its_list_does_not_name_is_not_signed(self):
         with mock.patch.object(parts, 'carried', lambda found: ['launcher']):
             self.refused(["carries ['launcher']", 'says []'])
@@ -271,7 +287,7 @@ class Trust(ReleaseCase):
         self.sign()
 
     def test_a_number_of_upstream_or_one_given_before_is_refused(self):
-        given = types.SimpleNamespace(trust='trust.json', key_id='unxmaal-release-1')
+        given = types.SimpleNamespace(trust='trust.json', key_id='unxmaal-release-1', highest_used=1)
         entry = {'minimum_sequence': 1, 'maximum_sequence': 99999}
         previous = {'latest': {'sequence': 24901}}
         for number, before, why in ((24900, None, 'upstream'), (25000, previous, 'upstream'),

@@ -15,11 +15,11 @@ from tools.update import over_ssh, parts
 
 PROJECT = Path(__file__).resolve().parents[1]
 
-FILES = {'etc/passwd': b'root:x:0:0\nmogrix:x:990:990\n', 'usr/bin/player': b'\0MOGRIX_FB_FD\0',
+FILES = {'etc/passwd': b'root:x:0:0\nmogrix:x:990:990\n', 'usr/bin/other': b'\0MOGRIX_FB_FD /run/mogrix/appd.sock\0',
          'usr/bin/freeaptxdec': b'x', 'usr/lib/libfreeaptx.so.0.2.2': b'x', 'usr/sbin/y2-platform': b'S89mogrix-appd',
          'usr/share/reborn/lastfm-api.json': b'{}', 'etc/y2linux/versions.json': b'{"a": 1}'}
-FOUND = {'launcher': ['etc/passwd', 'usr/bin/player'], 'aptx': ['usr/bin/freeaptxdec', 'usr/lib/libfreeaptx.so.0.2.2'],
-         'lastfm': ['usr/share/reborn/lastfm-api.json'], 'reports': []}
+FOUND = {'launcher': ['etc/passwd', 'usr/bin/other'], 'aptx': ['usr/bin/freeaptxdec', 'usr/lib/libfreeaptx.so.0.2.2'],
+         'lastfm': ['usr/share/reborn/lastfm-api.json'], 'reports': [], 'sync': [], 'player': []}
 
 
 class Parts(unittest.TestCase):
@@ -39,6 +39,11 @@ class Parts(unittest.TestCase):
                          parts.PARTS)
         self.assertEqual(set(over_ssh.LOST), set(parts.PARTS))
 
+    def test_the_player_and_the_core_name_the_record_of_upstreams_index_alike(self):
+        core = (PROJECT / 'tools/update/core.c').read_text().split('FIRST_INDEX_KEY "', 1)[1].split('"', 1)[0]
+        self.assertIn(f'FIRST_INDEX_KEY: &str = "{core}";', (
+            PROJECT / 'platform/crates/y2-platform/src/commands/service/update/staging.rs').read_text())
+
     def test_a_folder_a_tar_and_an_image_give_the_same(self):
         with tarfile.open(self.root / 'r.tar', 'w') as tar:
             tar.add(self.tree, '.')
@@ -46,8 +51,28 @@ class Parts(unittest.TestCase):
         with tarfile.open(self.root / 'r.tar') as tar:
             for files in (parts.folder(self.tree), parts.tar(tar), parts.ext4(self.root / 'r.img')):
                 self.assertEqual(parts.search(files), FOUND)
-        # The launcher's code in the player is a trace; the launcher itself is not there.
+        # A trace elsewhere is no launcher.
         self.assertEqual(parts.carried(FOUND), ['aptx', 'lastfm'])
+
+    def test_the_launcher_and_the_player_that_uses_it_come_together(self):
+        appd, player = 'usr/sbin/mogrix-appd', 'usr/bin/reborn'
+        socket, public = b'\0/run/mogrix/appd.sock\0', b'\0/run/mogrix/other MOGRIX_FB_FD\0'
+
+        def carried(files):
+            return parts.carried(parts.search((name, lambda body=body: body) for name, body in files.items()))
+        self.assertEqual(carried({appd: b'x', player: socket}), ['launcher'])
+        self.assertEqual(carried({player: public}), [])
+        for files, words in (({appd: b'x', player: public}, 'its player cannot open apps'),
+                             ({appd: b'x'}, 'its player cannot open apps'),
+                             ({player: socket}, 'without the app launcher')):
+            with self.subTest(files), self.assertRaisesRegex(ValueError, words):
+                carried(files)
+
+    def test_music_sync_is_a_part_of_its_own(self):
+        found = parts.search([('usr/bin/ponticello-pull', None), ('usr/share/ponticello/x', None)])
+        self.assertEqual(found['sync'], ['usr/bin/ponticello-pull', 'usr/share/ponticello/x'])
+        self.assertEqual(parts.carried(found), ['sync'])
+        self.assertEqual(parts.carried(parts.search([('usr/share/ponticello/x', None)])), [])
 
     @unittest.skipUnless(shutil.which('mkfs.ext4'), 'needs e2fsprogs')
     def test_an_image_of_mkfs_reads_as_the_folder(self):

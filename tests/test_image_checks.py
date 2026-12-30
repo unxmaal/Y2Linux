@@ -1,4 +1,5 @@
 """The checks inside the image build: their stages, their stamps and the root's own check."""
+import fnmatch
 import os
 import io
 import json
@@ -381,6 +382,8 @@ class Reborn(unittest.TestCase):
 NAMES = {'WIFI.defaults'}
 LINK = 'lib/firmware/mediatek/mt6582'
 APTX = 'usr/lib/libfreeaptx.so.0.2.2'
+INDEX = {'needs_index': True, 'index_url': 'https://x.invalid/i', 'release_url': 'https://x.invalid/{tag}'}
+PLAYER = {'usr/bin/reborn': '\0/run/mogrix/appd.sock\0'}
 
 
 def edition(variant, carries=()):
@@ -389,7 +392,7 @@ def edition(variant, carries=()):
 
 class Root(unittest.TestCase):
     def failures(self, variant, files=(), link='/data/firmware/mt6582'):
-        carries = parts.carried(parts.search((name, None) for name in files))
+        carries = [part for part, path in parts.PARTS.items() if any(fnmatch.fnmatchcase(n, path) for n in files)]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'rootfs.tar'
             with tarfile.open(path, 'w') as tar:
@@ -398,7 +401,10 @@ class Root(unittest.TestCase):
                     entry.size = len(text)
                     tar.addfile(entry, io.BytesIO(text.encode()))
                 for name in files:
-                    tar.addfile(tarfile.TarInfo('./' + name), io.BytesIO())
+                    text = PLAYER[name] if name in PLAYER else ''
+                    entry = tarfile.TarInfo('./' + name)
+                    entry.size = len(text)
+                    tar.addfile(entry, io.BytesIO(text.encode()))
                 if link:
                     entry = tarfile.TarInfo('./' + LINK)
                     entry.type, entry.linkname = tarfile.SYMTYPE, link
@@ -469,7 +475,7 @@ class Root(unittest.TestCase):
         offers = [(capabilities, {'capabilities': {'ota': {'enabled': True}}})]
         offers += [(channel, {'name': 'none', field: value}) for field, value in (
             ('manifest_url', 'https://x.invalid/m'), ('index_url', 'https://x.invalid/i'),
-            ('release_url', 'https://x.invalid/{tag}'), ('sources', [{'id': 'fork', 'key_id': 'unxmaal-release-1'}]))]
+            ('release_url', 'https://x.invalid/{tag}'), ('sources', [{'id': 'fork', 'key_id': 'unxmaal-release-1', **INDEX}]))]
         for name, offer in offers:
             with self.subTest(name, offer=offer):
                 root = {name: json.dumps(offer)}
@@ -486,7 +492,7 @@ class Root(unittest.TestCase):
     def test_every_source_of_updates_has_a_key_the_image_trusts(self):
         capabilities, channel, trust = UPDATES
         key = {'id': 'unxmaal-release-1', 'purpose': 'release', 'status': 'active'}
-        for wrong, source in ((False, {'id': 'fork', 'key_id': key['id']}), (True, {'id': 'fork'}),
+        for wrong, source in ((False, {'id': 'fork', 'key_id': key['id'], **INDEX}), (True, {'id': 'fork'}),
                               (True, {'id': 'fork', 'key_id': 'nobody'}), (True, {'id': 'fork', 'key_id': 'old'})):
             root = {channel: json.dumps({'sources': [source]}),
                     trust: json.dumps({'keys': [key, {**key, 'id': 'old', 'status': 'revoked'}]})}
@@ -498,19 +504,40 @@ class Root(unittest.TestCase):
             found = check_root.failures(self.root({check_root.VERSIONS: said}), 'public', NAMES)
             self.assertEqual(found, [f'{check_root.VERSIONS} does not say that this is the public edition'])
 
+    def test_music_sync_is_not_for_the_public(self):
+        name = 'usr/bin/ponticello-pull'
+        self.assertEqual(self.failures('public', [name]), [f'music sync in the public variant: {name}'])
+        self.assertEqual(self.failures('private', [APTX, name]), [])
+
+    def test_the_forks_source_always_has_an_index(self):
+        _, channel, trust = UPDATES
+        keys = [{'id': 'unxmaal-release-1', 'purpose': 'release', 'status': 'active'},
+                {'id': 'platform-v1-release', 'purpose': 'release', 'status': 'active'}]
+        urls = {'index_url': 'https://x.invalid/releases.json', 'release_url': 'https://x.invalid/{tag}/manifest.json'}
+        for key, more, right in (('unxmaal-release-1', {'needs_index': True, **urls}, True),
+                                 ('unxmaal-release-1', urls, False), ('unxmaal-release-1', {'needs_index': 1, **urls}, False),
+                                 ('unxmaal-release-1', {'needs_index': True}, False), ('platform-v1-release', urls, True)):
+            with self.subTest(key, more=more):
+                root = {channel: json.dumps({'sources': [{'id': 'one', 'key_id': key, **more}]}),
+                        trust: json.dumps({'keys': keys})}
+                self.assertEqual(check_root.failures(self.root(root), 'public', NAMES), [
+                    f'{channel}: the source one does not say that it always has an index'] * (not right))
+
     def test_the_root_says_what_it_carries(self):
         launcher = 'usr/sbin/mogrix-appd'
         for carries, right in ((['launcher', 'aptx'], True), (['aptx'], False), ([], False), (None, False),
                                (['launcher', 'aptx', 'lastfm'], False)):
-            root = {check_root.VERSIONS: json.dumps({'edition': 'private', 'carries': carries}), APTX: '', launcher: ''}
+            root = {check_root.VERSIONS: json.dumps({'edition': 'private', 'carries': carries}), APTX: '', launcher: '',
+                    **PLAYER}
             self.assertEqual(check_root.failures(self.root(root), 'private', NAMES), [
                 f"{check_root.VERSIONS} does not say that this root carries ['launcher', 'aptx']"] * (not right))
 
     def test_the_app_launcher_and_apps_are_not_for_the_public(self):
         no = 'app launcher or app in the public variant: '
         for name in ('usr/sbin/mogrix-appd', 'usr/share/Mogrix/app-key.pub', 'data/mogrix/apps/x/current/app.json'):
-            self.assertEqual(self.failures('public', [name]), [no + name])
-            self.assertEqual(self.failures('private', [APTX, name]), [])
+            self.assertIn(no + name, self.failures('public', [name]))
+            self.assertEqual(self.failures('private', [APTX, name, *PLAYER]), [] if 'sbin' in name else [
+                'the player opens apps, but the root is without the app launcher'])
         # The launcher's code in the player, a launcher under another name, a package of an app, an app itself.
         for text in ('\0crates/mogrix-apphost/src/sys.rs\0', '\0/run/mogrix/appd.sock', '\0/usr/share/mogrix/k',
                      '#!/bin/sh\ncommand -v mogrix-app >/dev/null || exit 1\n', '\x7fELF\0MOGRIX_FB_FD\0'):

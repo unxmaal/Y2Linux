@@ -16,18 +16,27 @@ import sys
 VERSIONS = 'etc/y2linux/versions.json'
 # Each part and the file without which it does not work; the platform's staging.rs has the same.
 PARTS = {'launcher': 'usr/sbin/mogrix-appd', 'aptx': 'usr/lib/libfreeaptx.so*',
-         'lastfm': 'usr/share/*/lastfm-api.json', 'reports': 'usr/share/y2linux/report-upload.json'}
+         'lastfm': 'usr/share/*/lastfm-api.json', 'reports': 'usr/share/y2linux/report-upload.json',
+         'sync': 'usr/bin/ponticello-pull'}
+# The launcher works only with a player that knows its socket.
+PLAYER, SOCKET = 'usr/bin/reborn', b'/run/mogrix/appd.sock'
 # What only the launcher, a player built with it and its apps hold. The platform names the service
 # mogrix-appd in its reset plan and supervisor: that is no launcher.
 LAUNCHER = re.compile(rb'MOGRIX_[A-Z]|mogrix-app(?!d)|/(?:run|usr/share)/mogrix|^mogrix:', re.MULTILINE)
 
 
 def search(files):
-    """{part: every path that belongs to it} from (path, function that reads it or None) pairs."""
-    found = {part: [] for part in PARTS}
+    """{part: every path that belongs to it} from (path, function that reads it or None) pairs, and under
+    `player` the player if it knows the launcher."""
+    found = {part: [] for part in (*PARTS, 'player')}
     for name, read in files:
-        if 'mogrix' in name.lower() or read and LAUNCHER.search(read()):
+        body = read() if read else b''
+        if 'mogrix' in name.lower() or LAUNCHER.search(body):
             found['launcher'].append(name)
+        if name == PLAYER and SOCKET in body:
+            found['player'].append(name)
+        if 'ponticello' in name:
+            found['sync'].append(name)
         if 'freeaptx' in name.rsplit('/', 1)[-1]:
             found['aptx'].append(name)
         for part in ('lastfm', 'reports'):
@@ -38,7 +47,11 @@ def search(files):
 
 def carried(found):
     """The parts that work: traces alone (the launcher's code in the player, say) are none."""
-    return [part for part, names in found.items() if any(fnmatch.fnmatchcase(n, PARTS[part]) for n in names)]
+    there = [part for part, path in PARTS.items() if any(fnmatch.fnmatchcase(n, path) for n in found[part])]
+    if ('launcher' in there) != bool(found['player']):
+        raise ValueError('the root has the app launcher, but its player cannot open apps' if 'launcher' in there else
+                         'the player opens apps, but the root is without the app launcher')
+    return there
 
 
 def tar(stream):
