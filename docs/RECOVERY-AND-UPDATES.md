@@ -124,10 +124,11 @@ has read the update's record. Such a start is not counted, and the loader opens 
 asked to.
 
 **A new version that runs but does not confirm itself goes back too.** After three minutes the platform
-gives the check up, ends the guard, asks for the recovery and restarts in order. Sound or work of the player
-puts that off for ten minutes at most; a connected computer and a check, repair or write of the storage for
-as long as they last. Until the restart the player refuses sleep. It happens once, in the start whose
-check failed.
+gives the check up, asks for the recovery and restarts in order. Sound or work of the player puts that off
+for ten minutes at most. A card a computer has as a USB stick, a copy over USB and a check or repair of the
+storage put it off while they write, and for five minutes after the last write; a cable alone puts nothing
+off. It happens once, in the start whose check failed. The guard above stays until the shutdown takes the
+watchdog over: if the restart does not come within five minutes, it resets the player.
 
 **A frozen install restarts by itself (since Beta 8.23).** Some players stood at *Checking the update
 (Step 1 of 4)* for hours ([#56](https://github.com/SchulzCode/Y2Linux/issues/56)); the cause is not

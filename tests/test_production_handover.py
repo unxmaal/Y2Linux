@@ -231,6 +231,13 @@ y2_partition_problem() { echo 'named userdata'; }
         # The health check's beginning counts once.
         self.assertIn('after "rescue_update" health', self.trial('sleep 0.2; echo > update-health.json; sleep 2')[1])
 
+    @unittest.skipUnless(shutil.which('busybox'), 'needs busybox')
+    def test_a_restart_put_off_is_no_hang_until_nobody_puts_it_off_any_more(self):
+        wait = ('n=0; while [ $n -lt 40 ]; do n=$((n+1)); echo "{\\"monotonic_s\\":$n}" > wait.new; '
+                'mv wait.new update-wait.json; sleep 0.05; done')
+        self.assertEqual(self.trial(wait)[1], '')
+        self.assertIn('nothing new for 300 s', self.trial(wait + '; sleep 2')[1])
+
     def test_the_watch_begins_with_a_counted_start_and_ends_no_other_way(self):
         init = (ROOT/'initramfs/production/init').read_text()
         self.assertEqual(init.count('trial_watchdog &'), 1)

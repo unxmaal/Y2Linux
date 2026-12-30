@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::{fs::MetadataExt, net::UnixListener};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
-use y2p_core::clock::Manual;
+use y2p_core::clock::{Clock, Manual};
 
 const SECOND: u64 = 1_000_000_000;
 
@@ -41,8 +41,7 @@ fn failed_with(answer: &'static str) -> Failed {
         .with_clock(clock.clone());
     fixture
         .put("/proc/sys/kernel/random/boot_id", "boot-a\n")
-        .put("/run/y2/health-debug.json", r#"{"printk": "4 4 1 7"}"#)
-        .put("/proc/sys/kernel/printk", "7\n")
+        .put("/run/y2/health-debug.json", "{}")
         .put_json(
             "/data/updates/state.json",
             &json!({"schema": 2, "state": "PendingHealth"}),
@@ -115,16 +114,6 @@ fn a_failed_update_restarts_at_once_when_nothing_plays() {
         player.awake(reason);
         assert_eq!(player.pass()["state"], json!("RollbackPending"));
         assert_eq!(player.restart().as_deref(), Some(RESTART), "{reason}");
-        // The guard of the start ends: no reset by the watchdog beside the restart.
-        assert!(!player.fixture.exists("/run/y2/health-debug.json"));
-        assert_eq!(
-            player
-                .fixture
-                .root
-                .read("/proc/sys/kernel/printk")
-                .as_deref(),
-            Some("4 4 1 7")
-        );
     }
 }
 
@@ -134,7 +123,6 @@ fn sound_and_work_put_the_restart_off_for_ten_minutes_at_most() {
         let player = failed();
         player.awake(reason);
         assert_eq!(player.pass()["reason"], json!("player_in_use"));
-        assert!(!player.fixture.exists("/run/y2/health-debug.json"));
         player.clock.advance(599 * SECOND);
         assert_eq!(player.pass()["reason"], json!("player_in_use"));
         assert_eq!(player.restart(), None, "{reason}");
@@ -152,48 +140,126 @@ fn sound_and_work_put_the_restart_off_for_ten_minutes_at_most() {
     assert_eq!(player.restart().as_deref(), Some(RESTART));
 }
 
-#[test]
-fn a_write_or_a_computer_puts_the_restart_off_for_as_long_as_it_lasts() {
-    for (path, reason) in [
-        ("/run/y2/media.lock", "storage_in_use"),
-        ("/run/y2/internal-media.lock", "storage_in_use"),
-        ("/data/system/platform/.maintenance.lock", "storage_in_use"),
-    ] {
-        let player = failed();
-        player.locked(path);
-        assert_eq!(player.pass()["reason"], json!(reason), "{path}");
-        player.clock.advance(7200 * SECOND);
-        assert_eq!(player.pass()["reason"], json!(reason), "{path}");
-        assert_eq!(player.restart(), None, "{path}");
-        player.fixture.put("/proc/locks", "");
-        player.pass();
-        assert_eq!(player.restart().as_deref(), Some(RESTART), "{path}");
+/// What the computer or the player does with the storage.
+const IN_USE: [(&str, &str); 6] = [
+    ("/run/y2/media.lock", LOCKED),
+    ("/run/y2/internal-media.lock", LOCKED),
+    ("/data/system/platform/.maintenance.lock", LOCKED),
+    ("/run/y2/sd-lent.json", r#"{"stage": "Lent"}"#),
+    ("/run/y2/sd-lent.json", "damaged"),
+    (
+        "/run/y2/usb-transfer.json",
+        r#"{"boot_id": "boot-a", "active": true}"#,
+    ),
+];
+const LOCKED: &str = "";
+
+impl Failed {
+    fn uses(&self, (path, text): (&str, &str)) {
+        if text == LOCKED {
+            self.locked(path);
+        } else {
+            self.fixture.put(path, text);
+        }
     }
-    for (path, there, gone) in [
-        (
-            "/sys/class/udc/musb/state",
-            "configured\n",
-            "not attached\n",
-        ),
-        ("/run/y2/sd-lent.json", "{}", ""),
-    ] {
-        let player = failed();
-        player.fixture.put(path, there);
-        assert_eq!(
-            player.pass()["reason"],
-            json!("computer_connected"),
-            "{path}"
+
+    /// `sectors` written to the card so far; the system's own disk is written to all the time.
+    fn written(&self, sectors: u64) {
+        let now = self.clock.monotonic_ns();
+        self.fixture.put(
+            "/proc/self/mountinfo",
+            "30 22 179:9 / /data rw,noatime - ext4 /dev/mmcblk0p9 rw\n",
         );
-        player.clock.advance(7200 * SECOND);
-        player.pass();
-        assert_eq!(player.restart(), None, "{path}");
-        let _ = match gone {
-            "" => player.fixture.remove(path),
-            gone => player.fixture.put(path, gone),
-        };
-        player.pass();
-        assert_eq!(player.restart().as_deref(), Some(RESTART), "{path}");
+        for (name, dev, sectors) in [
+            ("mmcblk0", "179:0", now),
+            ("mmcblk0p9", "179:9", now),
+            ("mmcblk0p10", "179:10", 0),
+            ("mmcblk1p1", "179:33", sectors),
+        ] {
+            self.fixture
+                .put(&format!("/sys/class/block/{name}/dev"), &format!("{dev}\n"))
+                .put(
+                    &format!("/sys/class/block/{name}/stat"),
+                    &format!("  5 0 40 9 7 0 {sectors} 11 0 20 20\n"),
+                );
+        }
     }
+}
+
+#[test]
+fn a_write_puts_the_restart_off_for_as_long_as_it_writes() {
+    for used in IN_USE {
+        let player = failed();
+        player.uses(used);
+        for minute in 0..120 {
+            player.written(minute * 8);
+            assert_eq!(player.pass()["reason"], json!("storage_in_use"), "{used:?}");
+            player.clock.advance(60 * SECOND);
+        }
+        assert_eq!(player.restart(), None, "{used:?}");
+        player.fixture.remove(used.0).put("/proc/locks", "");
+        player.pass();
+        assert_eq!(player.restart().as_deref(), Some(RESTART), "{used:?}");
+    }
+}
+
+/// Left lying: a card the computer still has, a copy that stands still.
+#[test]
+fn a_transfer_that_writes_nothing_puts_it_off_for_five_minutes() {
+    for used in IN_USE {
+        let player = failed();
+        player.uses(used);
+        player.written(800);
+        player.pass();
+        player.clock.advance(299 * SECOND);
+        player.written(800);
+        assert_eq!(player.pass()["reason"], json!("storage_in_use"), "{used:?}");
+        assert_eq!(player.restart(), None, "{used:?}");
+        player.clock.advance(SECOND);
+        player.written(800);
+        player.pass();
+        assert_eq!(player.restart().as_deref(), Some(RESTART), "{used:?}");
+    }
+}
+
+/// The player hangs on a computer or a charger while the owner updates it.
+#[test]
+fn a_cable_alone_puts_nothing_off() {
+    let player = failed();
+    player
+        .fixture
+        .put("/sys/class/udc/musb/state", "configured\n")
+        .put("/sys/class/power_supply/y2-usb-presence/online", "1\n")
+        .put_json(
+            "/run/y2/usb-transfer.json",
+            &json!({"boot_id": "boot-a", "state": "Ready", "cable": "configured", "active": false}),
+        );
+    player.pass();
+    assert_eq!(player.restart().as_deref(), Some(RESTART));
+}
+
+/// The guard of the start stays: a wait shows it a new line each time, a restart that does not come
+/// shows it none, so it resets the player.
+#[test]
+fn the_guard_sees_a_wait_go_on_and_a_restart_that_hangs() {
+    let player = failed();
+    let line = || player.fixture.root.read("/run/y2/update-wait.json");
+    player.awake("playing");
+    player.pass();
+    let first = line().unwrap();
+    assert!(!first.trim_end().contains('\n'), "{first}");
+    player.clock.advance(30 * SECOND);
+    player.pass();
+    let second = line().unwrap();
+    assert_ne!(first, second);
+    player.awake("requested");
+    for _ in 0..10 {
+        player.clock.advance(30 * SECOND);
+        player.pass();
+        assert_eq!(player.restart().as_deref(), Some(RESTART));
+    }
+    assert_eq!(line().unwrap(), second);
+    assert!(player.fixture.exists("/run/y2/health-debug.json"));
 }
 
 /// The owner's switch turns off instead; the next press of Power goes on.

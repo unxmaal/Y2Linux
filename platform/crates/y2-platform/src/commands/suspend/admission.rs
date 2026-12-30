@@ -145,7 +145,7 @@ fn admission_facts(root: &Root) -> Admission {
 }
 
 /// True while any host has configured the gadget (SSH/MTP in use).
-pub(crate) fn usb_host_configured(root: &Root) -> bool {
+fn usb_host_configured(root: &Root) -> bool {
     root.glob("/sys/class/udc/*/state")
         .iter()
         .any(|p| read(p, y2p_core::root::READ_LIMIT).as_deref() == Some("configured"))

@@ -199,10 +199,13 @@ pub fn write_window_within(
     })
 }
 
-/// Whether a writer holds a window on the card now .
-pub fn writing(root: &Root) -> bool {
+/// Whether the player itself holds a window on the card now. The one for `usb` says only that a
+/// computer is connected.
+pub(crate) fn player_writes(root: &Root) -> bool {
     let mount = sd_state(root).1;
-    mount.is_some_and(|mount| writers(root, &mount).is_ok_and(|holders| !holders.is_empty()))
+    mount.is_some_and(|mount| {
+        writers(root, &mount).is_ok_and(|holders| holders.keys().any(|holder| holder != "usb"))
+    })
 }
 
 /// Whether `protect` has work: a protected card still mounted read-write with no live window. The
@@ -301,10 +304,15 @@ mod tests {
     }
 
     #[test]
-    fn a_live_window_is_a_write() {
-        let write = |options, holders| writing(&protected(options, holders).root);
-        assert!(write("rw", json!({"usb": NOW + 60.0})));
-        assert!(!write("rw", json!({"usb": NOW - 1.0})));
+    fn a_live_window_of_the_player_is_a_write() {
+        let write = |options, holders| player_writes(&protected(options, holders).root);
+        assert!(write(
+            "rw",
+            json!({"reborn": NOW + 60.0, "usb": NOW + 60.0})
+        ));
+        assert!(!write("rw", json!({"reborn": NOW - 1.0})));
+        // A cable alone.
+        assert!(!write("rw", json!({"usb": NOW + 60.0})));
         assert!(!write("rw", json!({})));
         // Nobody can end the window of a record that does not read.
         assert!(!write("rw", json!(["reborn"])));
