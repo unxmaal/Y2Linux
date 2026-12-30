@@ -63,11 +63,11 @@ BUMPS = (
      "1e6371862cc31999b368c3b89b49994f0677e1bab5f1b2b85ae3741f5d803051", ()),
     # 1.4 needs libblkid; undeclared, a serial build only worked because
     # util-linux happened to come first (the parallel build found it).
-    ("exfatprogs", (("EXFATPROGS_VERSION = 1.2.9", "EXFATPROGS_VERSION = 1.4.3"),
+    ("exfatprogs", (("EXFATPROGS_VERSION = 1.2.9", "EXFATPROGS_VERSION = 1.4.5"),
                     ("$(eval $(autotools-package))",
                      "EXFATPROGS_DEPENDENCIES = host-pkgconf util-linux\n$(eval $(autotools-package))")),
-     "exfatprogs-1.2.9.tar.xz", "exfatprogs-1.4.3.tar.xz",
-     "57226a8ec1bfbce06d68a42cde8cd980414a9457882e691fbce4a4f86c8d5f08", ()),
+     "exfatprogs-1.2.9.tar.xz", "exfatprogs-1.4.5.tar.xz",
+     "68464a07d90e9fda5475df68800b88eac2bc76076d157fd13cd8d936e0c369b0", ()),
     ("iperf3", (("IPERF3_VERSION = 3.21", "IPERF3_VERSION = 3.22"),),
      "iperf-3.21.tar.gz", "iperf-3.22.tar.gz",
      "1c0d0fb02c52626111d6e132db80edfbf27bbaff8bd9245df2a371dcb0b35a92", ()),
