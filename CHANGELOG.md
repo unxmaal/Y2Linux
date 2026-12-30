@@ -8,6 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- Software updates know whose releases they are: each source has its own key, the daily check stays off until you agree to it once, and a version that lacks something your image has is only installed after a yes. Updates over Wi-Fi remain switched off, there is no release of this fork yet. (#154)
 - Card check: a healthy exFAT card could be called damaged when one file's name of 15, 30 or 45 characters is the beginning of another name in the same folder. The card then stayed read-only, and Repair renamed the good file to `FILE0000000.CHK`. exfatprogs goes from 1.4.3 to 1.4.5, which compares the whole name; real faults are found and repaired as before. (#153)
 - The readme says that the image is built in layers with Docker's buildx, on the building computer only. The contribution page is this fork's own: any pull request is welcome, without an issue, approval or size limit first. Issues are open, and their forms point to this fork. (#152)
 - Upstream's 1.0.0-beta.9.3.74 to 9.3.81 are in: its kernel, fixes for sleep without radio firmware, and the session service that starts the player. The player keeps its own user, a service that starts again takes over the player that still runs, and the failure screen keeps its reasons. Upstream's apps, which replace the player while they run, are switched off. (#149)
