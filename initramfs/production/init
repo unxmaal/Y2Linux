@@ -111,8 +111,8 @@ charger_online() {
 # What went wrong, in words, then as init says it: for a photo. 28 columns.
 rescue_words() {
     case "$1" in
-        update*) echo 'The update did not finish.' ;;
-        missing*|root*|data*|filesystem*|preflight*) echo 'Storage could not be read.' ;;
+        u*) echo 'The update did not finish.' ;;
+        s*) echo 'Storage could not be read.' ;;
         *) echo 'The system did not start.' ;;
     esac
 }
@@ -120,7 +120,7 @@ rescue_screen() {
     {
         # The code stands here: the reason needs both of its lines.
         echo "Couldn't Start ($(echo "$1" | /bin/busybox tr a-z A-Z))"
-        rescue_words "$2"
+        rescue_words "$1"
         echo "($2)" | /bin/busybox fold -s -w 28 | sed 's/ *$//' | /bin/busybox head -n 2
         echo 'Connect the player'
         echo 'to a computer.'
