@@ -14,6 +14,9 @@ PROJECT=Path(__file__).resolve().parents[2]
 REBORN=PROJECT.parent/'Y2Reborn'
 JOBS=str(os.cpu_count() or 4)
 
+# Small C programs from folders beside their package's own, built in under a second each.
+ALWAYS_REBUILT=('y2-session','y2-connectivity','y2-gpu-check','y2-update','y2-mtp')
+
 def dirty_source(path):
     """Return reviewed source changes, excluding reference-only inputs."""
     reference_only = {
@@ -207,7 +210,7 @@ def build_userspace(PROJECT,out,source,run,public=False,reborn=True):
     except (OSError,ValueError): previous={}
     stale=[name for name,key in inputs.items() if previous.get(name)!=key or not any((out/'buildroot/build').glob(name+'-*'))]
     stamp.unlink(missing_ok=True) # A failed build below must not look current.
-    rebuild=['y2-session','y2-connectivity','y2-gpu-check','y2-update','y2-mtp',*stale]
+    rebuild=[*ALWAYS_REBUILT,*([] if reborn else ['y2-home']),*stale]
     if ppd and (out/'buildroot/build').is_dir():
         # Each package's view holds copies of its dependencies: a rebuilt
         # package must also rebuild everything that depends on it.
@@ -250,7 +253,11 @@ def expensive_package_inputs(PROJECT,out,public,reborn=True):
     # REBORN_BUILD_ID is the Reborn commit; the package's install files
     # live in this repository.
     player={'reborn':key(git(REBORN,'HEAD'),git(PROJECT,'HEAD:buildroot/package/reborn'))} if reborn else {}
+    # Every other package of ours goes by its own folder. The rest is in its version: a download's, and
+    # the git tree of platform/ (y2-platform.mk).
+    ours={path.parent.name for path in (PROJECT/'buildroot/package').glob('*/*.mk')}-{'reborn',*ALWAYS_REBUILT}
     return {
+        **{name:git(PROJECT,'HEAD:buildroot/package/'+name) for name in sorted(ours)},
         **player,
         'fdk-aac':key(variant),
         'bluez5_utils':key(git(PROJECT,'HEAD:buildroot/patches/bluez5_utils')),
