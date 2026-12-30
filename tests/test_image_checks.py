@@ -332,7 +332,9 @@ class Reborn(unittest.TestCase):
                  'state_folder_belongs_to_user_990_when_root', 'a_full_disk_does_not_stop_the_app',
                  'app_runs_as_user_990_and_nothing_more', 'limits_apply_as_user_990',
                  'app_as_user_990_dies_with_the_thread_that_started_it',
-                 'a_file_can_be_given_to_user_990']
+                 'a_file_can_be_given_to_user_990',
+                 'install_as_root_gives_state_to_a_user_of_its_own',
+                 'state_folder_belongs_to_a_user_of_its_own_when_root']
         # The last is one cargo cannot start as it needs: run by itself, and must have run.
         self.assertEqual(re.findall(r'--skip (\w+)', text),
                          ['playback', *card, *users, 'no_signal_is_ignored_or_blocked'])

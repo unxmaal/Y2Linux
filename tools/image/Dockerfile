@@ -627,7 +627,7 @@ COPY --link --from=ffmpeg-host /ffmpeg /ffmpeg
 
 # Reborn: format, clippy, its tests and the Wi-Fi Share page's. REBORN_ALL_TESTS makes a test that
 # lacks something fail instead of passing without a word. Left out by name, with --skip below: three
-# that want a mounted card, and mogrix's seven that need newuidmap and a range of users.
+# that want a mounted card, and mogrix's nine that need newuidmap and a range of users.
 FROM test-base AS reborn-test
 COPY --from=ffmpeg-host /ffmpeg /ffmpeg
 COPY --chown=1000:1000 --from=reborn . $REBORN/
@@ -671,6 +671,8 @@ BESIDE=4 RUST_TEST_THREADS=4 tests --skip playback:: \
     --skip app_runs_as_user_990_and_nothing_more --skip limits_apply_as_user_990 \
     --skip app_as_user_990_dies_with_the_thread_that_started_it \
     --skip a_file_can_be_given_to_user_990 \
+    --skip install_as_root_gives_state_to_a_user_of_its_own \
+    --skip state_folder_belongs_to_a_user_of_its_own_when_root \
     --skip no_signal_is_ignored_or_blocked
 if [ -e crates/mogrix-apphost/tests/spawn.rs ]; then
     test=$(find target/debug/deps -name 'spawn-*' -type f -perm -u+x)
