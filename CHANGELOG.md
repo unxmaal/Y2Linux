@@ -8,6 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- A start from slow storage that goes on after the screen said "Couldn't Start (T1)" shows its progress again instead of the wrong failure. And when a first install broke off early, the screen no longer says that an update did not finish. (#157)
 - When Internal Storage takes no changes at the start, for example after a filesystem error, the rest of the start still gets what it needs: Bluetooth finds its saved pairings and the player its shared folder and locks. Before, the script for `/data` stopped half way. What is saved is left as it is. (#156)
 - Software updates know whose releases they are: each source has its own key, the daily check stays off until you agree to it once, and a version that lacks something your image has is only installed after a yes. Updates over Wi-Fi remain switched off, there is no release of this fork yet. (#154)
 - Only the system and the player may talk to the Bluetooth service. Until now any program could, so an app could search for devices, pair or remove them without asking. In the emulator the player's own search and requests get through as before; pairing and sound still have to be tried on a Y2. (#155)
