@@ -24,7 +24,7 @@ const PAYLOAD_LIMIT: Limit = Limit::Progress(120.0, 1024 * 1024);
 const PARTS: [(PrivatePart, &str); 4] = [
     (PrivatePart::Launcher, "/usr/sbin/mogrix-appd"),
     (PrivatePart::Aptx, "/usr/lib/libfreeaptx.so*"),
-    (PrivatePart::Lastfm, "/usr/share/reborn/lastfm-api.json"),
+    (PrivatePart::Lastfm, "/usr/share/*/lastfm-api.json"),
     (
         PrivatePart::Reports,
         "/usr/share/y2linux/report-upload.json",

@@ -16,7 +16,7 @@ import sys
 VERSIONS = 'etc/y2linux/versions.json'
 # Each part and the file without which it does not work; the platform's staging.rs has the same.
 PARTS = {'launcher': 'usr/sbin/mogrix-appd', 'aptx': 'usr/lib/libfreeaptx.so*',
-         'lastfm': 'usr/share/reborn/lastfm-api.json', 'reports': 'usr/share/y2linux/report-upload.json'}
+         'lastfm': 'usr/share/*/lastfm-api.json', 'reports': 'usr/share/y2linux/report-upload.json'}
 # What only the launcher, a player built with it and its apps hold. The platform names the service
 # mogrix-appd in its reset plan and supervisor: that is no launcher.
 LAUNCHER = re.compile(rb'MOGRIX_[A-Z]|mogrix-app(?!d)|/(?:run|usr/share)/mogrix|^mogrix:', re.MULTILINE)
@@ -31,7 +31,7 @@ def search(files):
         if 'freeaptx' in name.rsplit('/', 1)[-1]:
             found['aptx'].append(name)
         for part in ('lastfm', 'reports'):
-            if name == PARTS[part]:
+            if fnmatch.fnmatchcase(name, PARTS[part]):
                 found[part].append(name)
     return {part: sorted(names) for part, names in found.items()}
 
