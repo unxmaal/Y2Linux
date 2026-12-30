@@ -60,6 +60,20 @@ def resolved(repo, commit):
     return text(repo, 'rev-parse', '--verify', commit + '^{commit}')
 
 
+def builder_of(linux, commit, named):
+    """The commit of our tools/image to build with. Not named, it is HEAD, and the image's commit
+    must have the same files: a fix there that nobody uses looks like a fix that does not work."""
+    builder = resolved(HERE, named or 'HEAD')
+    if not named:
+        ours, wanted = (text(repo, 'ls-tree', '-d', at, 'tools/image')
+                        for repo, at in ((HERE, builder), (linux, commit)))
+        if ours != wanted:
+            raise SystemExit(f'tools/image differs: {HERE} is at {builder[:12]}, the image is of '
+                             f'{commit[:12]}. Start build.py in a checkout of {commit[:12]}, or '
+                             'name the one to use with --builder-commit')
+    return builder
+
+
 def committed(repo, commit, path):
     return text(repo, 'show', f'{commit}:{path}')
 
@@ -270,8 +284,8 @@ def parser():
     p.add_argument('--linux-commit', default='HEAD')
     p.add_argument('--reborn', type=Path, required=True, help='Y2Reborn repository')
     p.add_argument('--reborn-commit', default='HEAD')
-    p.add_argument('--builder-commit', default='HEAD', help="commit of this checkout's "
-                   'tools/image')
+    p.add_argument('--builder-commit', help="commit of this checkout's tools/image, the Dockerfile "
+                   'and its helpers (default: HEAD, refused if --linux-commit has other ones)')
     p.add_argument('--contexts', type=Path, required=True, help='folder to make them in')
     p.add_argument('--reuse-contexts', action='store_true', help='build the folder as it is; '
                    'refused if it is of other commits')
@@ -333,8 +347,8 @@ def main(argv=None):
     elif keys:
         print(f'{", ".join(keys)}: set, but without --package nothing gets them', flush=True)
     # Each name is looked up once: a commit made while this runs must not name the build.
-    linux, reborn, builder = (resolved(repo, commit) for repo, commit in (
-        (a.linux, a.linux_commit), (a.reborn, a.reborn_commit), (HERE, a.builder_commit)))
+    linux, reborn = resolved(a.linux, a.linux_commit), resolved(a.reborn, a.reborn_commit)
+    builder = builder_of(a.linux, linux, a.builder_commit)
     try:
         if a.reuse_contexts:
             contexts.check_stamp(a.contexts, linux, reborn, builder)

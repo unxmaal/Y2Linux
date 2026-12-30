@@ -353,14 +353,13 @@ def apply(buildroot_source: Path) -> None:
     # A Y2 patch removed from buildroot/patches leaves the tree too: the copy
     # below only adds, and a resumed build kept applying BlueALSA 0005/0007/0008
     # after they were dropped (test build 224, 2026-11-06).
-    for package in ('dropbear', 'openssh', 'bluez-alsa', 'python3', 'ffmpeg'):
-        policies = sorted((Path(__file__).resolve().parents[2] / 'buildroot/patches' / package).glob('*.patch'))
-        names = {policy.name for policy in policies}
-        for stale in (buildroot_source / 'package' / package).glob('*-y2-*.patch'):
-            if stale.name not in names:
-                stale.unlink()
-        for policy in policies:
-            (buildroot_source / 'package' / package / policy.name).write_bytes(policy.read_bytes())
+    ours = Path(__file__).resolve().parents[2] / 'buildroot/patches'
+    policies = {policy.relative_to(ours): policy for policy in ours.glob('*/*.patch')}
+    for stale in (buildroot_source / 'package').glob('*/*-y2-*.patch'):
+        if stale.relative_to(buildroot_source / 'package') not in policies:
+            stale.unlink()
+    for name, policy in policies.items():
+        (buildroot_source / 'package' / name).write_bytes(policy.read_bytes())
 
 
 if __name__ == "__main__":

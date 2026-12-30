@@ -258,6 +258,36 @@ class Main(unittest.TestCase):
             self.assertIn(f'GIT_COMMIT={self.first}', line)
             self.assertIn(f'REBORN_COMMIT={self.first}', line)
 
+    def test_other_build_files_than_the_images_are_refused_unless_they_are_named(self):
+        fixed = commit(self.repo, {'tools/image/Dockerfile': 'fixed\n'})
+        self.run_main('--linux-commit', fixed)
+        git(self.repo, 'checkout', '-q', self.first)
+        self.lines.clear()
+        with self.assertRaises(SystemExit) as refused:
+            self.run_main('--linux-commit', fixed)
+        for word in (self.first[:12], fixed[:12], '--builder-commit'):
+            self.assertIn(word, str(refused.exception))
+        self.assertEqual(self.lines, [])
+        self.asked.assert_called_once()
+        for named in (self.first, fixed, 'HEAD'):
+            self.lines.clear()
+            self.run_main('--linux-commit', fixed, '--builder-commit', named)
+            self.assertEqual(len(self.lines), len(TARGETS))
+
+    def test_a_commit_with_the_same_build_files_needs_no_name(self):
+        other = commit(self.repo, {'platform/a': 'b\n'})
+        git(self.repo, 'checkout', '-q', self.first)
+        self.run_main('--linux-commit', other)
+        self.assertEqual(len(self.lines), len(TARGETS))
+
+    def test_an_image_commit_from_before_the_build_files_needs_a_name(self):
+        git(self.repo, 'rm', '-q', '-r', 'tools/image')
+        old = commit(self.repo, {'platform/a': 'c\n'})
+        git(self.repo, 'checkout', '-q', self.first)
+        with self.assertRaisesRegex(SystemExit, '--builder-commit'):
+            self.run_main('--linux-commit', old)
+        self.assertEqual(self.lines, [])
+
     def test_a_public_package_without_an_address_is_refused_before_anything_is_built(self):
         stock = self.root / 'stock'
         stock.mkdir()
