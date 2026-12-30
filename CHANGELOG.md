@@ -8,6 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- Switching off or restarting ends every program that still writes to the card or to the player's storage, right before both are unmounted, and waits less than a second for it. Before, one such program, for example an open SSH session, left the card marked as in use and the storage to be repaired at the next start. (#167)
 - One of the tests of the player's Wi-Fi requests failed now and then on a busy computer; it now waits for what it means. Nothing changes on the player. (#165)
 - The built-in microphone can record: it is a sound device of its own, "Y2 Microphone". It has power only while something records, and it cannot run together with the FM radio. Apps get no access to it. Nothing uses it yet. (#161)
 - An image build leaves out, by name, two more app tests that need several users, which its container does not have; they run outside it. (#164)

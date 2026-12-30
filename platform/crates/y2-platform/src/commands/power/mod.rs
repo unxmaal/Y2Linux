@@ -11,6 +11,7 @@ pub mod journal;
 pub mod policy;
 pub mod published;
 pub mod unix;
+pub mod volumes;
 
 use super::Command;
 use std::io::Write;
@@ -22,6 +23,7 @@ pub fn route(args: &[&str]) -> Option<Command> {
     let reason = |r: &str| ["user", "service", "update"].contains(&r);
     let (a, r) = match args {
         ["power-daemon"] => return Some(Box::new(daemon::serve)),
+        ["volumes-release"] => return Some(Box::new(volumes::release)),
         ["shutdown", a] if action(a) => (*a, "user"),
         ["shutdown", a, "--reason", r] if action(a) && reason(r) => (*a, *r),
         _ => return None,
@@ -45,6 +47,7 @@ mod tests {
     fn canonical_forms_run_here() {
         for args in [
             &["power-daemon"][..],
+            &["volumes-release"],
             &["shutdown", "poweroff"],
             &["shutdown", "reboot", "--reason", "update"],
         ] {
