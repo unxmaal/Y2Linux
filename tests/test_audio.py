@@ -31,7 +31,7 @@ typedef int irqreturn_t;
 struct regmap {unsigned r[0x600/4];};
 struct snd_pcm_runtime {unsigned rate,period_size;};
 struct snd_pcm_substream {struct snd_pcm_runtime *runtime;};
-struct mt6582_afe {struct regmap *regmap; struct snd_pcm_substream *substream, *capture; int lock; bool running, capturing; unsigned long periods, capture_periods;};
+struct mt6582_afe {struct regmap *regmap; struct snd_pcm_substream *substream, *capture; int lock; bool running, capturing, mic_owns; unsigned long periods, capture_periods;};
 struct snd_soc_dai {struct mt6582_afe *afe;};
 static struct mt6582_afe *snd_soc_dai_get_drvdata(struct snd_soc_dai *d){return d->afe;}
 static int locked, op, fail, elapsed, callback_stop;
