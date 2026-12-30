@@ -273,6 +273,7 @@ impl Controller {
         }
         self.reconcile_power(now);
         self.reconcile_sleep(now);
+        self.reconcile_strengths(now);
         self.reconcile_codec_reload();
         if !self.world.powered() || !matches!(self.sleep, Sleep::Awake) {
             return;
@@ -348,6 +349,7 @@ impl Controller {
             }
             self.searched = true;
             self.search_end = now;
+            self.clear_filter();
             self.discovery_call(true);
             self.show_to_others();
         }

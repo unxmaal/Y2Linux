@@ -140,8 +140,8 @@ choice. The player names what it wants (`y2p_contract::wifi::Request`), and `ser
 
 - JSON lines, at most 4,096 bytes for a request, one request after the other; 8 connections (the ninth: `busy`);
   root and 991 only. A connection without a whole request for 10 s is closed.
-- `{"op": …}` with `ping`, `status`, `scan`, `scan_results`, `list_networks`, `add_network`, `enable_all`,
-  `disconnect`, `save`, `watch`; with `id`: `network_name`, `set_hidden`, `set_open`, `select`, `remove`,
+- `{"op": …}` with `ping`, `status`, `scan`, `scan_afresh`, `scan_results`, `list_networks`, `add_network`,
+  `enable_all`, `disconnect`, `save`, `watch`; with `id`: `network_name`, `set_hidden`, `set_open`, `select`, `remove`,
   `set_name` (and `name`, an array of 1 to 32 bytes) and `set_password` (and `password`, 8 to 63 bytes without
   control characters).
 - `{"ok":true,"text":…}` has the supplicant's text unchanged. `{"ok":false,"reason":…}`: `invalid_request`,

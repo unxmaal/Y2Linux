@@ -295,11 +295,15 @@ impl Controller {
                 }
             }
             ("org.freedesktop.DBus.Properties", "PropertiesChanged") => {
+                self.hear(message);
                 if relevant(message) {
                     self.dirty = true;
                 }
             }
-            ("org.freedesktop.DBus.ObjectManager", _) => self.dirty = true,
+            ("org.freedesktop.DBus.ObjectManager", _) => {
+                self.hear(message);
+                self.dirty = true;
+            }
             _ => {}
         }
     }

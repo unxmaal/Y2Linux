@@ -32,6 +32,7 @@ impl Controller {
         let reply = match request {
             Request::BluetoothPower { on, persist } => self.set_power(on, persist),
             Request::Scan { on } => self.scan(on),
+            Request::Strengths { on } => self.strengths(on),
             Request::Pair { address } => self.pair(&address),
             Request::Connect { address } => self.connect(&address),
             Request::Disconnect { address } => self.user_disconnect(&address),
@@ -81,6 +82,9 @@ impl Controller {
         if self.discovery.as_ref().is_some_and(|d| d.client == client) {
             self.repair = None;
             self.stop_discovery(false);
+        }
+        if self.strengths.as_ref().is_some_and(|s| s.client == client) {
+            self.end_strengths();
         }
         if last {
             self.orphans = self.streams.keys().cloned().collect();
@@ -221,7 +225,7 @@ impl Controller {
     /// The radio searches for us and nobody wants it any more.
     pub(super) fn unwanted_search(&self) -> bool {
         let runs = self.world.adapter.as_ref().is_some_and(|a| a.discovering);
-        self.searched && runs && self.discovery.is_none()
+        self.searched && runs && self.discovery.is_none() && self.strengths.is_none()
     }
 
     /// End a search nobody wants, however late BlueZ started it.
@@ -559,6 +563,7 @@ fn operation(request: &Request) -> &'static str {
         Request::BluetoothPower { on: true, .. } => "bluetooth_on",
         Request::BluetoothPower { on: false, .. } => "bluetooth_off",
         Request::Scan { .. } => "scan",
+        Request::Strengths { .. } => "strengths",
         Request::Pair { .. } => "pair",
         Request::Connect { .. } => "connect",
         Request::Disconnect { .. } => "disconnect",
