@@ -126,7 +126,8 @@ The result is `out/y2-build/BOOTIMG.img` (kernel and rescue initramfs) and
 ### The build in containers (BuildKit)
 
 `tools/image/build.py` builds the same image from two commits with BuildKit, runs the checks and can
-package (`--help` lists the options). It needs a rootless docker under the context name `rootless`, and
+package (`--help` lists the options). The Dockerfile and its helpers are those of the checkout it is started
+in; it stops if `--linux-commit` has other ones, unless `--builder-commit` names them. It needs a rootless docker under the context name `rootless`, and
 the locked archives and the archives of all packages in `.cache`. In a clean checkout this gets them
 (about 5 minutes; it compiles nothing, and needs `make`, `gcc` and `wget` on the host):
 
