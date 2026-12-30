@@ -43,7 +43,7 @@ pub(crate) use journal::{state as journal_state, status as journal_status, Journ
 mod source;
 mod staging;
 
-pub(super) use self::check::{read_last_check, within};
+pub(super) use self::check::{daily_on, read_last_check, within};
 pub(crate) use self::health::{radios_starting, ApplicationReady};
 use self::{apply::*, check::*, health::*, journal::*, source::*, staging::*};
 
@@ -68,6 +68,14 @@ const RELEASE_CHANGED: &str = "update_release_changed";
 const RELEASE_WITHDRAWN: &str = "update_release_withdrawn";
 /// The manifest a release's tag serves is not the one the signed index pins for it.
 const INDEX_MISMATCH: &str = "update_release_index_mismatch";
+/// `update stage` of a release that lacks private parts this image has, without `--accept-loss`:
+/// nothing is downloaded, and download.json names them (`loses`).
+const LOSES_PARTS: &str = "update_loses_private_parts";
+/// A source that has a signed release index serves none (or no signature): neither withdrawals nor
+/// the pinned manifest would count.
+const INDEX_MISSING: &str = "update_release_index_missing";
+/// A source served an index or a manifest that names another key than the source's own.
+const OTHER_KEY: &str = "update_source_other_key";
 const RESERVE: i128 = 96 * 1024 * 1024;
 const CHANNEL: &str = "/etc/y2linux/update-channel.json";
 /// Owner gate before the device turns off to install (decision 2026-10-15).
@@ -78,6 +86,8 @@ pub(super) const CHECK_INTERVAL: f64 = 24.0 * 3600.0;
 /// or no Wi-Fi does not start one every pass).
 pub(super) const ATTEMPT_INTERVAL: f64 = 3600.0;
 const LAST_CHECK: &str = "/data/updates/last-check.json";
+/// The switch of the daily check, off without a record.
+const DAILY_CHECK: &str = "/data/updates/daily-check.json";
 /// Wi-Fi needs 15-20 s to reconnect after the player wakes; a Check for Updates pressed meanwhile
 /// failed at once ("name resolution") and hid Update Now.
 const NETWORK_WAIT_S: f64 = 30.0;
@@ -167,14 +177,40 @@ fn shortened(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-/// The routed form: `update <action> [--url URL] [--package DIR] [--sequence N] [--source ID]`; `sequence` is the
-/// release a stage was approved for (Update Now passes the one the page showed).
-pub fn run(
+/// What the owner said yes to before a download.
+#[derive(Clone, Copy, Default)]
+pub struct Approval {
+    /// The release the page showed.
+    pub sequence: Option<i64>,
+    /// That the release has less than this image.
+    pub accept_loss: bool,
+}
+
+#[cfg(test)]
+fn run(
     root: &Root,
     action: &str,
     url: Option<&str>,
     package: Option<&str>,
     sequence: Option<i64>,
+    source: Option<&str>,
+) -> Outcome {
+    let approval = Approval {
+        sequence,
+        ..Approval::default()
+    };
+    run_with(root, action, url, package, approval, source)
+}
+
+/// The routed form: `update <action> [--url URL] [--package DIR] [--sequence N] [--source ID]
+/// [--accept-loss]`; `sequence` is the
+/// release a stage was approved for (Update Now passes the one the page showed).
+pub fn run_with(
+    root: &Root,
+    action: &str,
+    url: Option<&str>,
+    package: Option<&str>,
+    approval: Approval,
     source: Option<&str>,
 ) -> Outcome {
     let result = (|| -> Result<Value> {
@@ -186,8 +222,8 @@ pub fn run(
                     None => None,
                 };
                 let check = action == "check";
-                let approved = sequence.filter(|_| !check);
-                stage(root, &Player, package, url.as_deref(), check, approved)
+                let approval = if check { Approval::default() } else { approval };
+                stage_with(root, &Player, package, url.as_deref(), check, approval)
             }
             "auto-check" => automatic_check(root, &Player),
             "probe-recovery" => probe(root),
@@ -196,6 +232,7 @@ pub fn run(
             "cancel" => cancel_update(root),
             "health-ack" => health_ack(root),
             "source" => choose(root, source),
+            "daily-on" | "daily-yes" | "daily-off" => set_daily(root, action),
             _ => Ok(json!(status(root))),
         }
     })();
@@ -305,6 +342,7 @@ mod tests {
         let _serial = test_serial();
         let fixture = Fixture::new();
         let now = Player.now();
+        fixture.put_json(DAILY_CHECK, &json!({"on": true, "agreed": true}));
         fixture.put_json(
             "/data/updates/last-check.json",
             &json!({"schema": 1, "result": "checked", "time": now - 60.0}),
@@ -392,14 +430,14 @@ mod tests {
     #[test]
     fn health_ack_asks_for_the_rollback_once_its_deadline_passed() {
         let clock = std::sync::Arc::new(y2p_core::clock::Manual::at(50_000_000_000, 0));
-        let core = |action: &str| {
+        let core = |action: &[&str]| {
             ok(
-                &["/usr/sbin/y2-update-core", action],
+                &[&["/usr/sbin/y2-update-core"], action].concat(),
                 r#"{"state": "RollbackPending"}"#,
             )
         };
         let fixture = Fixture::new()
-            .with_answers(vec![core("rollback"), core("prepare")])
+            .with_answers(vec![core(&["rollback", "health"]), core(&["prepare"])])
             .with_clock(clock.clone());
         fixture
             .put("/proc/sys/kernel/random/boot_id", "boot-a\n")

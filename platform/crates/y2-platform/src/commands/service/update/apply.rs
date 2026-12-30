@@ -74,7 +74,7 @@ pub(super) fn apply(root: &Root, rollback: bool) -> Result<Value> {
         // RollbackPending with no restart to follow.
         battery_gate(root)?;
         if rollback {
-            core(root, "rollback", None, 15.0)?;
+            core(root, "rollback", Some("owner"), 15.0)?;
         }
         core(root, "prepare", None, 120.0)?;
         rpc(root, restart_mode(root))

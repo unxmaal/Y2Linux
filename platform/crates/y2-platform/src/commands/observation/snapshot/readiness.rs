@@ -106,6 +106,8 @@ pub(super) fn readiness(status: &Snapshot) -> Result<Section, Failure> {
     let update = &status.system.update;
     let update_state = match update.journal.state.as_deref() {
         Some("Idle" | "Acknowledged") => Readiness::Ready,
+        Some("RolledBack") if update.journal.by_owner() => Readiness::Ready,
+        Some("RollbackPending") if update.journal.by_owner() => Readiness::Starting,
         Some("RolledBack" | "RollbackPending") => Readiness::Degraded,
         Some("Queued" | "PendingHealth") => Readiness::Starting,
         Some("Failed" | "RescueRequired") => Readiness::Failed,

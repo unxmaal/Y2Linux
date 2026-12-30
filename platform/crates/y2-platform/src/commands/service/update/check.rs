@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
     atomic_json, channel, download_record, journal_state, json, private_directory, shortened,
-    stage, Io, ManifestUrl, Raise, Result, Root, Value, CHECK_INTERVAL, IN_PROGRESS, LAST_CHECK,
+    stage_with, status, Approval, Io, ManifestUrl, Raise, Result, Root, Value, CHECK_INTERVAL,
+    DAILY_CHECK, IN_PROGRESS, LAST_CHECK,
 };
 use crate::commands::connectivity::published;
-use y2p_contract::update::LastCheck;
+use y2p_contract::update::{DailyCheck, LastCheck};
+use y2p_core::lenient;
 
 /// The manifest URL `stage` gets from the channel: none for a missing or empty one, refused for one
 /// that is not text (an owner's channel.json naming a number, say).
@@ -17,9 +19,38 @@ pub(super) fn channel_url(root: &Root) -> Result<Option<String>> {
     }
 }
 
+/// daily-check.json; none when the owner never agreed to a daily check, or it does not read.
+pub(super) fn daily(root: &Root) -> Option<DailyCheck> {
+    let record: DailyCheck = lenient::read(root.json_object(DAILY_CHECK));
+    record.agreed.then_some(record)
+}
+
+/// Whether the player may look for a release by itself.
+pub(crate) fn daily_on(root: &Root) -> bool {
+    daily(root).is_some_and(|daily| daily.on)
+}
+
+/// `update daily-on|daily-yes|daily-off`: the first time only `daily-yes` turns it on.
+pub(super) fn set_daily(root: &Root, action: &str) -> Result<Value> {
+    let agreed = action == "daily-yes" || daily(root).is_some();
+    let on = action != "daily-off";
+    if on && !agreed {
+        return Err(Raise::value("update_daily_needs_yes"));
+    }
+    if agreed {
+        private_directory(&root.path("/data/updates"))?;
+        let record = json!({"schema": 1, "on": on, "agreed": true});
+        atomic_json(&root.path(DAILY_CHECK), &record, true)?;
+    }
+    Ok(json!(status(root)))
+}
+
 /// Daily check on Wi-Fi: only reports that an update exists, never downloads
 /// a payload or installs. Called by the maintenance loop; cheap when not due.
 pub(super) fn automatic_check(root: &Root, io: &dyn Io) -> Result<Value> {
+    if !daily_on(root) {
+        return Ok(skipped("off"));
+    }
     let now = io.now();
     let directory = root.path("/data/updates");
     private_directory(&directory)?;
@@ -57,7 +88,9 @@ pub(super) fn automatic_check(root: &Root, io: &dyn Io) -> Result<Value> {
     };
     // Never an interrupted download's leftover: a failed check would write it back.
     let previous = download_record(root);
-    match channel_url(root).and_then(|url| stage(root, io, None, url.as_deref(), true, None)) {
+    match channel_url(root)
+        .and_then(|url| stage_with(root, io, None, url.as_deref(), true, Approval::default()))
+    {
         Ok(manifest) => {
             record.time = Some(now);
             record.result = Some("checked".into());

@@ -3,8 +3,9 @@
 
 No MediaTek radio file (the names validate.py takes from tools/connectivity/provision.py, and the
 ones contexts.py refuses), only the link to the owner's copy on Y2DATA. The public variant holds
-nothing of libfreeaptx and no Last.fm or report-upload key; the private one must hold libfreeaptx.
-No root may offer updates before it trusts a release key of the fork.
+nothing of libfreeaptx, no Last.fm or report-upload key, no app launcher, no app and no music sync;
+the private one must hold libfreeaptx. The root says itself which of the two it is.
+No root may offer updates before it trusts a release key of the fork, and each source needs its key.
 A root that passes is printed as a list: what was looked for, then every entry. A refusal names
 paths, never a value.
 """
@@ -29,6 +30,7 @@ CAPABILITIES, CHANNEL, TRUST = (f'etc/y2linux/{name}.json' for name in
 # The fork's keys; upstream's are called platform-v1-...
 FORK_KEY = 'unxmaal-'
 
+VERSIONS = 'etc/y2linux/versions.json'
 KEY_FILES = tuple(target for _, target, _, _ in key_files.FILES)
 
 
@@ -55,6 +57,15 @@ def keys(stream, members):
     return found
 
 
+def said(stream, members):
+    """What the root says about itself: its edition and what it carries, each None if it does not."""
+    try:
+        versions = json.loads(stream.extractfile(members[VERSIONS]).read())
+        return versions.get('edition'), versions.get('carries')
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None, None
+
+
 def updates(stream, members):
     """An offer of updates in a root that does not trust the fork's own releases."""
     read, found = {}, []
@@ -68,10 +79,17 @@ def updates(stream, members):
             else:
                 ours = any(key['id'].startswith(FORK_KEY) and key['purpose'] == 'release'
                            and key['status'] == 'active' for key in read[name]['keys'])
+                active = {key['id'] for key in read[name]['keys'] if key['status'] == 'active'}
         except (KeyError, TypeError, AttributeError, ValueError):
             found.append(f'{name} cannot be read, so it is not known whether the image offers updates')
-    if found or ours:
+    if found:
         return found
+    if ours:
+        return [f'{CHANNEL}: the source {source.get("id")} names no active key of {TRUST}'
+                for source in places[-1] or [] if source.get('key_id') not in active] + [
+                    f'{CHANNEL}: the source {source.get("id")} does not say that it always has an index'
+                    for source in places[-1] or [] if str(source.get('key_id')).startswith(FORK_KEY)
+                    and not (source.get('needs_index') is True and source.get('index_url') and source.get('release_url'))]
     if enabled is not False:
         found.append(f'{CAPABILITIES}: ota is enabled')
     if any(places):
@@ -90,9 +108,24 @@ def failures(rootfs, variant, names):
     """What is wrong with the root in the tar, one line each."""
     if variant not in ('public', 'private'):
         raise ValueError(f'unknown variant {variant!r}')
+    from tools.update import parts  # in the image build only main() knows where the project is
     with tarfile.open(rootfs) as stream:
         members = {m.name.removeprefix('./'): m for m in stream}
+        carried = parts.search(parts.tar(stream))
         found = keys(stream, members) if variant == 'public' else []
+        if variant == 'public':
+            found += [f'app launcher or app in the public variant: {name}' for name in carried['launcher']]
+            found += [f'music sync in the public variant: {name}' for name in carried['sync']]
+        edition, carries = said(stream, members)
+        if edition != variant:
+            found.append(f'{VERSIONS} does not say that this is the {variant} edition')
+        try:
+            right = parts.carried(carried)
+        except ValueError as error:
+            found.append(str(error))
+        else:
+            if carries != right:
+                found.append(f'{VERSIONS} does not say that this root carries {right}')
         found += updates(stream, members)
     for name in sorted(members):
         base = name.rsplit('/', 1)[-1]
@@ -101,11 +134,10 @@ def failures(rootfs, variant, names):
     link = members.get(LINK[0])
     if link is None or not link.issym() or link.linkname != LINK[1]:
         found.append(f'{LINK[0]} is not the link to {LINK[1]}')
-    aptx = sorted(n for n in members if 'freeaptx' in n.rsplit('/', 1)[-1])
+    aptx = carried['aptx']
     if variant == 'public' and aptx:
         found += [f'libfreeaptx in the public variant: {name}' for name in aptx]
-    elif variant == 'private' and not any(fnmatch.fnmatch(n, 'usr/lib/libfreeaptx.so*')
-                                          for n in aptx):
+    elif variant == 'private' and not any(fnmatch.fnmatch(n, parts.PARTS['aptx']) for n in aptx):
         found.append('the private variant has no usr/lib/libfreeaptx.so*')
     return found
 
@@ -115,7 +147,7 @@ def contents(rootfs, variant, names):
     lines = [f'root ({variant})', f'no MediaTek radio file ({len(names)} names and {", ".join(PATTERNS)})']
     if variant == 'public':
         lines += [f'no Last.fm or report-upload key ({", ".join(KEY_FILES)}, or their form in any file)',
-                  'no libfreeaptx']
+                  'no libfreeaptx', 'no app launcher and no app', 'no music sync']
     lines.append('')
     with tarfile.open(rootfs) as stream:
         for member in sorted(stream, key=lambda m: m.name.removeprefix('./')):
