@@ -1,0 +1,17 @@
+{
+ "argv": [
+  "update",
+  "daily-on"
+ ],
+ "calls": [],
+ "exit": 1,
+ "stdout": {
+  "failure": "update_daily_needs_yes",
+  "state": "Failed"
+ },
+ "tree": {
+  "added": {},
+  "changed": {},
+  "removed": []
+ }
+}

@@ -610,7 +610,20 @@ def check_key(args):
     return entry
 
 
-def check_sequence(entry, sequence, args):
+def check_sequence(entry, sequence, args, previous=None):
+    """The key's range, above the source's last release, and with the fork's key never a number upstream may use:
+    it counts in hundreds, so the way to its next release stays open."""
+    if args.key_id.startswith(root_check().FORK_KEY) and sequence % 100 == 0:
+        raise SystemExit(f'sequence {sequence}: the hundreds are upstream\'s, take one of the 99 after one')
+    if args.key_id.startswith(root_check().FORK_KEY):
+        if args.highest_used is None:
+            raise SystemExit('--highest-used is missing: the highest sequence any image has had so far, also one that '
+                             'was never published. A player that runs it would refuse this release without a word')
+        if sequence <= args.highest_used:
+            raise SystemExit(f'sequence {sequence}: a player may have {args.highest_used} already, take one above '
+                             f'{args.highest_used}')
+    if previous and sequence <= previous['latest']['sequence']:
+        raise SystemExit(f'sequence {sequence}: the last release was {previous["latest"]["sequence"]}')
     if not entry['minimum_sequence'] <= sequence <= entry['maximum_sequence']:
         raise SystemExit(f'{args.trust}: {args.key_id} may not sign sequence {sequence}, only '
                          f'{entry["minimum_sequence"]} to {entry["maximum_sequence"]}')
@@ -650,13 +663,18 @@ def sign(args):
     previous = read_index(args.previous_index) if args.previous_index else None
     package = package_tools()
     versions = read_facts(source / 'update/metadata/versions.json', update_sequence=int)
-    check_sequence(check_key(args), versions['update_sequence'], args)
+    if versions.get('edition') != 'public' or versions.get('carries') != []:
+        raise SystemExit(f'{source}: not built as the public edition')
+    check_sequence(check_key(args), versions['update_sequence'], args, previous)
     part = release / 'assets.part'
     for stale in (part, ota):  # a failed attempt
         shutil.rmtree(stale, ignore_errors=True)
     logs = release / 'receipts'
     logs.mkdir(parents=True, exist_ok=True)
-    manifest = package.candidate(source / 'update', ota, args.key, args.key_id, args.notes, rollback_allowed=True)
+    try:
+        manifest = package.candidate(source / 'update', ota, args.key, args.key_id, args.notes, rollback_allowed=True)
+    except ValueError as error:
+        raise SystemExit(f'{source}: {error}') from None
     (logs / 'ota-release.json').write_text(json.dumps(manifest, indent=2) + '\n')
     for path in [*ota.iterdir(), *(source / 'assets').iterdir()]:
         link(path, part / path.name)
@@ -1089,6 +1107,8 @@ def main():
     p.add_argument('--input', type=local, help='the folder build made (default: out/release-<label>/unsigned)')
     signer(p)
     p.add_argument('--notes', default='', help='notes inside the signed manifest')
+    p.add_argument('--highest-used', type=int, metavar='SEQUENCE', help="with the fork's key: the highest sequence any "
+                   'image has had so far, also one that was never published')
     before = p.add_mutually_exclusive_group(required=True)
     before.add_argument('--previous-index', type=local, metavar='FILE',
                         help="the releases.json the repository's latest release serves now")

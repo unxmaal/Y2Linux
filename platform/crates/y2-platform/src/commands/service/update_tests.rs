@@ -128,6 +128,7 @@ fn policy() -> Fixture {
     .unwrap();
     fixture.put("/proc/sys/kernel/random/boot_id", "boot-a\n");
     fixture.put("/data/.y2data-schema", "1");
+    fixture.put_json(DAILY_CHECK, &json!({"on": true, "agreed": true}));
     fixture.put_json(
         CHANNEL,
         &json!({"schema": 1, "name": "stable", "manifest_url": URL,
@@ -1584,10 +1585,146 @@ fn an_update_short_of_space_keeps_the_players_log_folder() {
     assert_eq!(fixture.read(kept), "why");
 }
 
+/// A source whose index is gone is not read without it: withdrawals and the pinned hash would not
+/// count. Only one that never had an index is, which is upstream before its first.
+#[test]
+fn a_source_that_has_an_index_is_not_read_without_it() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    let upstream = "release-index-upstream-key.json";
+    for (source, record, gone, goes_on) in [
+        ("own", None, "releases.json", false),
+        ("own", None, "releases.sig", false),
+        ("upstream", None, "releases.json", true),
+        ("upstream", None, "releases.sig", false),
+        ("upstream", Some(upstream), "releases.json", false),
+        // Another key's record says nothing about this source.
+        (
+            "upstream",
+            Some("release-index.json"),
+            "releases.json",
+            true,
+        ),
+        // One channel without a key is upstream's.
+        ("one", None, "releases.json", true),
+        ("one", Some("release-index.json"), "releases.json", false),
+    ] {
+        for check in [true, false] {
+            let fixture = policy();
+            let mut url =
+                format!("https://github.com/{source}/r/releases/latest/download/manifest.json");
+            if source == "one" {
+                indexed(&fixture);
+                url = URL.into();
+            } else {
+                two_sources(&fixture);
+                fixture.put_json("/data/updates/source.json", &json!({"id": source}));
+            }
+            fixture.put_json("/run/y2/network.json", &json!({"state": "Online"}));
+            volume(&fixture);
+            if let Some(name) = record {
+                fixture.put_json(
+                    &format!("/data/updates/{name}"),
+                    &json!({"schema": 1, "serial": 5}),
+                );
+            }
+            fixture.put_json(
+                "/data/updates/download.json",
+                &json!({"schema": 1, "state": "Checked", "sequence": 1, "tag": "baseline-1",
+                        "release_version": "test-v1", "manifest_sha256": SHA_1}),
+            );
+            let package = package(&fixture, "test-v1", 4096);
+            let directory = package.directory.clone();
+            let key = format!("{{\"key_id\": \"{source}-key\", ");
+            let named = package.manifest.replacen('{', &key, 1);
+            fs::write(directory.join("manifest.json"), named).unwrap();
+            fs::write(directory.join("releases.json"), format!("{key}\"a\": 1}}")).unwrap();
+            let asked_for = Rc::new(RefCell::new(Vec::new()));
+            let log = asked_for.clone();
+            io.remote(move |url| {
+                let name = url.rsplit('/').next().unwrap();
+                log.borrow_mut().push(name.to_owned());
+                if name == gone {
+                    return Err(Raise::Net(Net::Http {
+                        code: 404,
+                        text: "HTTP Error 404: Not Found".into(),
+                    }));
+                }
+                Ok(Stream::File(File::open(directory.join(name)).unwrap()))
+            });
+            let answers = vec![blkid(), package.check(), queued()];
+            let (result, calls) = answering(&fixture, answers, |root| {
+                stage(root, &io, None, Some(&url), check, (!check).then_some(1))
+            });
+            let case = format!("{source} {record:?} {gone} {check}");
+            let why = result.err().map(|e| e.text());
+            assert_eq!(
+                why.as_deref(),
+                (!goes_on).then_some(INDEX_MISSING),
+                "{case}"
+            );
+            let fetched = asked_for.borrow().iter().any(|n| n == "manifest.json");
+            assert_eq!(fetched, goes_on, "{case}");
+            assert_eq!(asked(&calls, "queue"), goes_on && !check, "{case}");
+            if !goes_on {
+                // The offer of before may be the withdrawn one: it does not stand any longer.
+                let record = fixture.json("/data/updates/download.json");
+                assert_eq!(
+                    record,
+                    json!({"schema": 1, "state": "Failed", "failure": INDEX_MISSING}),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+/// A list that says the source always has an index but not where is no way around it.
+#[test]
+fn a_source_that_needs_an_index_and_names_none_is_refused() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    io.remote(|url| panic!("{url}"));
+    let fixture = policy();
+    two_sources(&fixture);
+    let list = fixture.read(CHANNEL).replace("index_url", "no_url");
+    fixture.put(CHANNEL, &list);
+    fixture.put_json("/run/y2/network.json", &json!({"state": "Online"}));
+    volume(&fixture);
+    let url = "https://github.com/own/r/releases/latest/download/manifest.json";
+    let (result, _) = answering(&fixture, vec![blkid()], |root| {
+        stage(root, &io, None, Some(url), true, None)
+    });
+    assert_eq!(result.unwrap_err().text(), INDEX_MISSING);
+}
+
+/// Over the network a yes to a loss belongs to one release; the computer's own package is one.
+#[test]
+fn a_yes_to_a_loss_without_a_release_is_refused_over_the_network() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    io.remote(|url| panic!("{url}"));
+    let fixture = policy();
+    indexed(&fixture);
+    volume(&fixture);
+    let approval = Approval {
+        sequence: None,
+        accept_loss: true,
+    };
+    let (result, _) = answering(&fixture, vec![blkid()], |root| {
+        stage_with(root, &io, None, Some(URL), false, approval)
+    });
+    assert_eq!(result.unwrap_err().text(), "update_loss_without_sequence");
+}
+
 /// An image that names two sources, as the fork's: its own first, upstream as the choice.
 fn two_sources(fixture: &Fixture) {
     let place = |id: &str, one_way: bool| {
-        json!({"id": id, "title": id.to_uppercase(), "one_way": one_way,
+        json!({"id": id, "title": id.to_uppercase(), "one_way": one_way, "needs_index": !one_way,
+               "key_id": format!("{id}-key"),
                "manifest_url": format!("https://github.com/{id}/r/releases/latest/download/manifest.json"),
                "index_url": format!("https://github.com/{id}/r/releases/latest/download/releases.json"),
                "release_url": format!("https://github.com/{id}/r/releases/download/{{tag}}/manifest.json")})
@@ -1660,9 +1797,80 @@ fn updates_come_from_the_first_source_until_another_is_chosen() {
         fixture.put("/data/updates/source.json", choice);
         assert_eq!(chosen(root), at("own"), "{choice}");
     }
-    // The owner's own manifest still wins, without an index.
+    assert_eq!(channel(root).key_id.as_deref(), Some("own-key"));
+    // The owner's own manifest still wins, without an index and signed by any key the image trusts.
     fixture.put_json("/data/updates/channel.json", &json!({"manifest_url": URL}));
-    assert!(channel(root).index.is_none());
+    assert!(channel(root).index.is_none() && channel(root).key_id.is_none());
+}
+
+#[test]
+fn a_source_without_a_key_is_no_channel() {
+    let fixture = policy();
+    two_sources(&fixture);
+    let shipped = fixture.read(CHANNEL).replace("upstream-key", "");
+    let without = shipped.replace("\"key_id\":\"\"", "\"key\":\"\"");
+    assert_ne!(shipped, without);
+    fixture.put(CHANNEL, &without);
+    assert!(!channel(&fixture.root).manifest_url.set());
+}
+
+/// Each source may only serve what its own key signed, although the image trusts both keys.
+#[test]
+fn what_another_sources_key_signed_is_refused() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    for (source, index_key, manifest_key, taken) in [
+        ("own", Some("own-key"), "own-key", true),
+        ("own", Some("own-key"), "upstream-key", false),
+        ("own", Some("upstream-key"), "upstream-key", false),
+        ("upstream", None, "own-key", false),
+        ("upstream", None, "upstream-key", true),
+    ] {
+        let fixture = policy();
+        two_sources(&fixture);
+        fixture.put_json("/data/updates/source.json", &json!({"id": source}));
+        fixture.put_json("/run/y2/network.json", &json!({"state": "Online"}));
+        volume(&fixture);
+        let package = package(&fixture, "test-v1", 4096);
+        let directory = package.directory.clone();
+        let index = index_key.map(|key| format!("{{\"key_id\": \"{key}\"}}"));
+        fs::write(
+            directory.join("releases.json"),
+            index.clone().unwrap_or_default(),
+        )
+        .unwrap();
+        let named =
+            package
+                .manifest
+                .replacen('{', &format!("{{\"key_id\": \"{manifest_key}\", "), 1);
+        fs::write(directory.join("manifest.json"), named).unwrap();
+        io.remote(move |url| {
+            let name = url.rsplit('/').next().unwrap();
+            if name.starts_with("releases.") && index.is_none() {
+                return Err(Raise::Net(Net::Http {
+                    code: 404,
+                    text: "HTTP Error 404: Not Found".into(),
+                }));
+            }
+            let name = name.replace("releases.sig", "manifest.sig");
+            Ok(Stream::File(File::open(directory.join(name)).unwrap()))
+        });
+        let answers = vec![
+            blkid(),
+            index_answer("baseline-2", 2, SHA_2, &[]),
+            check_as(&package, 2, SHA_2),
+        ];
+        let url = format!("https://github.com/{source}/r/releases/latest/download/manifest.json");
+        let (result, calls) = answering(&fixture, answers, |root| {
+            stage(root, &io, None, Some(&url), true, None)
+        });
+        let why = result.err().map(|e| e.text());
+        assert_eq!(why.as_deref(), (!taken).then_some(OTHER_KEY));
+        // Refused before the core read it, so nothing of it is remembered either.
+        assert_eq!(asked(&calls, "check-index"), index_key == Some("own-key"));
+        assert_eq!(asked(&calls, "check-manifest"), taken);
+    }
 }
 
 #[test]
@@ -1697,4 +1905,150 @@ fn an_image_with_one_channel_shows_no_choice() {
     assert!(shown.get("sources").is_none());
     let reply = run(&fixture.root, "source", None, None, None, Some("stable")).unwrap();
     assert!(reply.stdout.contains("update_source_unknown"));
+}
+
+/// Nobody is asked for releases day by day until the owner said yes to it; by hand it always works.
+#[test]
+fn the_daily_check_is_off_until_the_owner_says_yes() {
+    let _serial = serial();
+    let mut io = Fake::default();
+    io.clock(true, true);
+    let fixture = policy();
+    indexed(&fixture);
+    volume(&fixture);
+    fixture.remove(DAILY_CHECK);
+    let package = package(&fixture, "test-v1", 4096);
+    let urls = serving(&mut io, &package, false);
+    let root = &fixture.root;
+    let shown = || serde_json::to_value(status(root)).unwrap()["daily_check"].clone();
+    let set = |action: &str| run(root, action, None, None, None, None).unwrap();
+    let asks = |by_hand: bool| {
+        fixture.remove("/data/updates/last-check.json");
+        urls.borrow_mut().clear();
+        let answers = vec![blkid(), package.check()];
+        let (result, _) = answering(&fixture, answers, |root| {
+            if by_hand {
+                stage(root, &io, None, Some(URL), true, None)
+            } else {
+                automatic_check(root, &io)
+            }
+        });
+        let off = result.unwrap()["reason"] == json!("off");
+        assert_eq!(off, urls.borrow().is_empty());
+        !off
+    };
+    // As shipped, and with a record that does not read or names no yes.
+    for record in ["", "{", r#"{"on": true}"#, r#"{"on": 1, "agreed": true}"#] {
+        fixture.put(DAILY_CHECK, record);
+        assert!(!asks(false), "{record}");
+        assert!(shown().is_null());
+    }
+    let refused = set("daily-on");
+    assert!(refused.code == 1 && refused.stdout.contains("update_daily_needs_yes"));
+    assert_eq!(set("daily-off").code, 0);
+    assert!(shown().is_null() && !asks(false) && asks(true));
+    assert_eq!(set("daily-yes").code, 0);
+    assert_eq!(shown(), json!({"on": true, "agreed": true}));
+    assert!(asks(false));
+    // The yes is kept: off and on again asks nothing more.
+    assert_eq!(set("daily-off").code, 0);
+    assert_eq!(shown(), json!({"on": false, "agreed": true}));
+    assert!(!asks(false) && asks(true));
+    assert_eq!(set("daily-on").code, 0);
+    assert!(asks(false));
+}
+
+/// What a release lacks of this image's private parts is lost only with the owner's word, and named;
+/// what counts is the signed list, not the edition.
+#[test]
+fn private_parts_are_given_up_only_with_the_owners_word() {
+    let _serial = serial();
+    let io = Fake::default();
+    let every = [
+        ("launcher", "/usr/sbin/mogrix-appd"),
+        ("aptx", "/usr/lib/libfreeaptx.so.0"),
+        ("lastfm", "/usr/share/reborn/lastfm-api.json"),
+        ("reports", "/usr/share/y2linux/report-upload.json"),
+        ("sync", "/usr/bin/ponticello-pull"),
+    ];
+    let all = json!(["launcher", "aptx", "lastfm", "reports", "sync"]);
+    let but_launcher = json!(["aptx", "lastfm", "reports", "sync"]);
+    let but_sync = json!(["launcher", "aptx", "lastfm", "reports"]);
+    let private = json!("private");
+    for (has, edition, carries, loses) in [
+        // Private without the launcher over one with it.
+        (5, &private, &but_launcher, json!(["launcher"])),
+        (5, &private, &but_sync, json!(["sync"])),
+        (5, &private, &all, json!(null)),
+        (3, &private, &but_launcher, json!(["launcher"])),
+        // Without a list, or with one that is none: nothing is carried.
+        (5, &private, &json!(null), all.clone()),
+        (5, &json!(null), &json!("launcher"), all.clone()),
+        (5, &json!("public"), &json!([]), all.clone()),
+        (0, &json!("public"), &json!([]), json!(null)),
+        (0, &json!(null), &json!(null), json!(null)),
+    ] {
+        for accept_loss in [false, true] {
+            let fixture = policy();
+            volume(&fixture);
+            for (_, path) in &every[..has] {
+                fixture.put(path, "x");
+            }
+            let mut package = package(&fixture, "test-v1", 4096);
+            let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
+            manifest["edition"] = edition.clone();
+            manifest["carries"] = carries.clone();
+            package.manifest = manifest.to_string();
+            let approval = Approval {
+                sequence: None,
+                accept_loss,
+            };
+            let directory = package.path();
+            let answers = vec![blkid(), package.check(), queued()];
+            let (result, calls) = answering(&fixture, answers, |root| {
+                stage_with(root, &io, Some(&directory), None, false, approval)
+            });
+            let refused = !loses.is_null() && !accept_loss;
+            let why = result.err().map(|e| e.text());
+            assert_eq!(why.as_deref(), refused.then_some(LOSES_PARTS), "{carries}");
+            assert_eq!(asked(&calls, "queue"), !refused);
+            let record = fixture.json("/data/updates/download.json");
+            if refused {
+                assert_eq!(record["state"], json!("Checked"));
+                assert_eq!(record["loses"], loses);
+                assert!(!fixture.exists(&incoming()) && !fixture.exists("/data/updates/pending"));
+            }
+        }
+    }
+}
+
+/// The kept previous system comes back whatever it lacks: the question belongs to `stage` alone.
+#[test]
+fn going_back_never_asks_about_private_parts() {
+    let _serial = serial();
+    let fixture = policy();
+    for path in ["/usr/sbin/mogrix-appd", "/usr/lib/libfreeaptx.so.0"] {
+        fixture.put(path, "x");
+    }
+    fixture.put_json(
+        "/run/y2/power.json",
+        &json!({"boot_id": "boot-a", "battery": {"percent": 90}}),
+    );
+    fixture.put_json(
+        "/data/updates/current/manifest.json",
+        &json!({"carries": []}),
+    );
+    let answers = vec![
+        core_answer(
+            "rollback",
+            Some("owner"),
+            true,
+            r#"{"state": "RollbackPending"}"#,
+        ),
+        core_answer("prepare", None, true, "{}"),
+    ];
+    let (result, calls) = answering(&fixture, answers, |root| apply(root, true));
+    assert!(asked(&calls, "rollback") && asked(&calls, "prepare"));
+    // Only the restart is left, and no power daemon runs here.
+    assert_ne!(result.unwrap_err().text(), LOSES_PARTS);
 }

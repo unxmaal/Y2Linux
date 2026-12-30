@@ -411,12 +411,12 @@ COPY --chown=1000:1000 --parents --from=proj --exclude=**/busybox.fragment build
     tools/production/codec-sources.json tools/production/service_guards.py \
     tools/production/verify-ffmpeg.py tools/production/release.json \
     initramfs/production/storage.sh platform/capabilities.json tools/update/trust.json \
-    tools/update/channel.json kernel/config/production.config $PROJECT/
+    tools/update/channel.json tools/update/parts.py kernel/config/production.config $PROJECT/
 COPY --chown=1000:1000 --from=linux-source /src/Makefile $PROJECT/.cache/sources/linux-6.18/
 COPY helpers/versions.py helpers/jobs.sh helpers/rsync_guard.sh /usr/local/lib/
 COPY --chown=1000:1000 --from=programs /tmp/prog/ $OUT/
 COPY --chown=1000:1000 --from=observer /y2-observer $OUT/
-ARG GIT_COMMIT GIT_TIME GIT_DESCRIBE BUILD_ID REBORN_COMMIT PLATFORM_TREE JOBS= IMAGE_NUMBER=0
+ARG GIT_COMMIT GIT_TIME GIT_DESCRIBE BUILD_ID REBORN_COMMIT PLATFORM_TREE JOBS= IMAGE_NUMBER=0 VARIANT=private
 RUN --network=none <<SH
 set -eu
 # The third-party step's list, printed there.
@@ -424,7 +424,7 @@ rm -f /tmp/git-unknown
 export Y2_GIT_COMMIT=$GIT_COMMIT Y2_GIT_TIME=$GIT_TIME Y2_GIT_DESCRIBE=$GIT_DESCRIBE
 export Y2_REBORN_COMMIT=$REBORN_COMMIT Y2_PLATFORM_TREE=$PLATFORM_TREE
 python3 /usr/local/lib/versions.py $PROJECT $REBORN $OUT/versions.json $GIT_COMMIT $REBORN_COMMIT \
-    $IMAGE_NUMBER
+    $IMAGE_NUMBER $VARIANT
 echo $GIT_COMMIT > $OUT/kernel-source-commit
 export Y2_BUILD_ID=$BUILD_ID
 br() { nice make -C $BRSRC O=$OUT/buildroot BR2_EXTERNAL=$PROJECT/buildroot "$@"; }
@@ -627,7 +627,7 @@ COPY --link --from=ffmpeg-host /ffmpeg /ffmpeg
 
 # Reborn: format, clippy, its tests and the Wi-Fi Share page's. REBORN_ALL_TESTS makes a test that
 # lacks something fail instead of passing without a word. Left out by name, with --skip below: three
-# that want a mounted card, and mogrix's seven that need newuidmap and a range of users.
+# that want a mounted card, and mogrix's nine that need newuidmap and a range of users.
 FROM test-base AS reborn-test
 COPY --from=ffmpeg-host /ffmpeg /ffmpeg
 COPY --chown=1000:1000 --from=reborn . $REBORN/
@@ -671,6 +671,8 @@ BESIDE=4 RUST_TEST_THREADS=4 tests --skip playback:: \
     --skip app_runs_as_user_990_and_nothing_more --skip limits_apply_as_user_990 \
     --skip app_as_user_990_dies_with_the_thread_that_started_it \
     --skip a_file_can_be_given_to_user_990 \
+    --skip install_as_root_gives_state_to_a_user_of_its_own \
+    --skip state_folder_belongs_to_a_user_of_its_own_when_root \
     --skip no_signal_is_ignored_or_blocked
 if [ -e crates/mogrix-apphost/tests/spawn.rs ]; then
     test=$(find target/debug/deps -name 'spawn-*' -type f -perm -u+x)
@@ -687,7 +689,7 @@ SH
 # The finished root: FFmpeg's components, no MediaTek radio file, libfreeaptx by variant, no key in the
 # public one. Its stamp is the list of what is in the root.
 FROM base AS root-test
-COPY --parents --from=proj tools/production/verify-ffmpeg.py tools/connectivity/provision.py \
+COPY --parents --from=proj tools/production/verify-ffmpeg.py tools/connectivity/provision.py tools/update/parts.py \
     docs/knowledge/evidence/m5-firmware-inventory.json /project/
 COPY helpers/check_root.py helpers/key_files.py /usr/local/lib/
 COPY helpers/templates /usr/local/lib/templates
@@ -776,7 +778,7 @@ COPY --chown=1000:1000 --parents --from=proj tools/production/package.py \
     tools/production/privacy.py tools/production/system_update.py tools/production/composition.py \
     tools/production/boot_update.py tools/production/application.py \
     tools/production/source_notice.py tools/validation \
-    tools/connectivity \
+    tools/connectivity tools/update/parts.py \
     tools/build/bootimage.py tools/build/check_config.py tools/build/dev_initramfs.py \
     tools/build/regulatory.py tools/build/inputs.lock.json docs/INSTALL.md docs/RECOVERY-AND-UPDATES.md docs/architecture \
     docs/knowledge/storage04-production-platform.md \
