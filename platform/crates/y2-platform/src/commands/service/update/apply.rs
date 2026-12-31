@@ -49,7 +49,7 @@ pub(super) fn battery_gate(root: &Root) -> Result<()> {
 }
 
 /// The restart (or power-off) through the power daemon, its intent as the answer.
-fn rpc(root: &Root, action: &str) -> Result<Value> {
+pub(super) fn rpc(root: &Root, action: &str) -> Result<Value> {
     let request = Object::new()
         .with("action", action)
         .with("reason", "update");

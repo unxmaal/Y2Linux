@@ -182,8 +182,9 @@ The normal platform health worker has 180 seconds from its first observation of
 `PendingHealth`. It requires the current Reborn boot/PID/start-time generation,
 an actually presented first KMS frame, a responsive application after ten seconds,
 and healthy root/data/filesystem/display/render/audio/input checks. It then calls
-the native exact-source/boot acknowledgement. Timeout queues rollback for the
-**next owner reboot**; it does not start a reboot loop. A kernel/app hang is not
+the native exact-source/boot acknowledgement. Timeout queues rollback and restarts
+into it once (see [RECOVERY-AND-UPDATES](../RECOVERY-AND-UPDATES.md)); it does not
+start a reboot loop. A kernel/app hang is not
 automatically recovered by an unqualified AP watchdog. An earlier owner reboot
 also rolls back an unacknowledged image. Optional radios need not be enabled.
 

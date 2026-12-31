@@ -133,7 +133,8 @@ pub(super) fn media_verify(root: &Root, run: Run, now: f64) -> Run {
     run
 }
 
-/// True once health-ack reports a non-pending state for this boot.
+/// True once health-ack reports a non-pending state for this boot (a failed one asks on until the
+/// player restarts).
 pub(super) fn health_settled(answer: &command::Outcome) -> bool {
     if !answer.ok {
         return false;
@@ -143,7 +144,7 @@ pub(super) fn health_settled(answer: &command::Outcome) -> bool {
             !matches!(value.get("state"), None | Some(Value::Null))
                 && !matches!(
                     value.get("state").and_then(Value::as_str),
-                    Some("PendingHealth" | "Failed")
+                    Some("PendingHealth" | "RollbackPending" | "Failed")
                 )
         }
         _ => false,

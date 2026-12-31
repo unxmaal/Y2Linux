@@ -22,10 +22,22 @@
  ],
  "exit": 0,
  "stdout": {
-  "state": "Prepared"
+  "reason": "storage_in_use",
+  "state": "RollbackPending"
  },
  "tree": {
-  "added": {},
+  "added": {
+   "/run/y2/update-wait.json": {
+    "content": {
+     "boot_id": "boot-a",
+     "monotonic_s": "<volatile>",
+     "sectors": 0,
+     "written_s": "<volatile>"
+    },
+    "mode": "0o600",
+    "type": "file"
+   }
+  },
   "changed": {},
   "removed": []
  }
