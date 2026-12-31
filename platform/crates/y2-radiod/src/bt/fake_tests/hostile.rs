@@ -64,6 +64,10 @@ pub(super) fn hold(
             }
             late.push((after(fake.discovery_takes), message));
         }
+        "StopDiscovery" if fake.lost_stops > 0 => {
+            fake.lost_stops -= 1;
+            fake.searches.push("lost");
+        }
         "Disconnect" => {
             if let Some(at) = waiting(&late, "ConnectProfile") {
                 let (_, page) = late.remove(at);

@@ -6,6 +6,7 @@
 //! owner's name for the player (Y2Reborn #217).
 mod folder;
 mod hostile;
+mod search_ends;
 mod strengths;
 mod tapped;
 mod waking;
@@ -109,6 +110,19 @@ struct Fake {
     /// The calls about searching as they came: a filter set or taken back, start, stop.
     searches: Vec<&'static str>,
     discovering: bool,
+    /// BlueZ searches for the service, with this filter; it drops a filter only when told to.
+    ours: bool,
+    filter: &'static str,
+    /// The radio really searches. `discovering` can stand without it.
+    on_air: bool,
+    /// Another program searches too.
+    others: bool,
+    /// A new filter ended the running search, or it ended by itself: a stop now comes too late.
+    over: bool,
+    /// BlueZ forgets a search of ours at once and still shows one.
+    stands: bool,
+    /// This many stops get no answer and end nothing.
+    lost_stops: u32,
     /// StartDiscovery is answered this late (the shared radio is busy).
     discovery_takes: Duration,
     /// Pair and ConnectProfile stay unanswered while set.
@@ -382,15 +396,26 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
         "SetDiscoveryFilter" => {
             let filter: PropMap = message.read1().expect("filter");
             let every = filter.get("DuplicateData").and_then(|v| v.0.as_i64());
-            fake.searches.push(match (filter.len(), every) {
+            let filter = match (filter.len(), every) {
                 (0, _) => "plain",
                 (1, Some(1)) => "every",
                 _ => "other",
-            });
+            };
+            fake.searches.push(filter);
+            fake.over |= fake.ours && fake.discovering && fake.filter != filter;
+            fake.filter = filter;
             message.method_return()
         }
         "StartDiscovery" => {
             fake.searches.push("start");
+            if fake.ours && fake.discovering {
+                // The search with the old filter starts again with the new one by itself.
+                fake.over = false;
+                return message.error(&"org.bluez.Error.InProgress".into(), c"In Progress");
+            }
+            // BlueZ takes a standing `discovering` for a search that runs, and starts none.
+            fake.on_air |= !fake.discovering;
+            fake.ours = !fake.stands;
             fake.discovering = true;
             let _ = connection.send(changed(ADAPTER, "org.bluez.Adapter1"));
             message.method_return()
@@ -398,7 +423,16 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
         "StopDiscovery" => {
             fake.discoveries.push(false);
             fake.searches.push("stop");
-            fake.discovering = false;
+            if !fake.ours {
+                return message.error(&"org.bluez.Error.Failed".into(), c"No discovery started");
+            }
+            fake.ours = false;
+            if std::mem::take(&mut fake.over) {
+                // The kernel refuses it (0x0b); BlueZ forgets who searched, not that it searches.
+                fake.on_air = fake.others;
+                return message.error(&"org.bluez.Error.InProgress".into(), c"In Progress");
+            }
+            (fake.discovering, fake.on_air) = (fake.others, fake.others);
             let _ = connection.send(changed(ADAPTER, "org.bluez.Adapter1"));
             message.method_return()
         }

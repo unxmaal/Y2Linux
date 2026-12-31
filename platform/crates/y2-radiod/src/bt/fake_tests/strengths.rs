@@ -65,7 +65,7 @@ fn every_sighting_counts_and_a_steady_device_stays_young() {
     let ended = h.until(SOON, |s| !s.strengths).expect("ended");
     assert!(ended.devices.iter().all(|d| d.heard.is_none()));
     let fake = fake_until(&h, SOON, |f| !f.discovering).expect("stopped");
-    assert_eq!(fake.searches, ["every", "start", "plain", "stop"]);
+    assert_eq!(fake.searches, ["every", "start", "stop"]);
 }
 
 #[test]
