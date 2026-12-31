@@ -8,7 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
-- A car or a second pair of headphones that connects by itself keeps its connection when the headphones tapped or paired last are away. Before, the player ended the car's connection again each time it came, until a restart, a tap on the car or switching Bluetooth off. A tap counts until its headphones are connected or its three tries are used up.
+- A car or a second pair of headphones that connects by itself keeps its connection when the headphones tapped or paired last are away. Before, the player ended the car's connection again each time it came, until a restart, a tap on the car or switching Bluetooth off. A tap counts until its headphones are connected or its three tries are used up. (#168)
 - An update that runs but does not pass its own check goes back without a hard reset. After three minutes the player restarts in order, at once if nothing plays and ten minutes later at most if something does. A write to the storage or the card is let finish; before, it could be cut off. A cable alone holds nothing up, and if the restart hangs the player is still reset. (#160)
 - Switching off or restarting ends every program that still writes to the card or to the player's storage, right before both are unmounted, and waits less than a second for it. Before, one such program, for example an open SSH session, left the card marked as in use and the storage to be repaired at the next start. (#167)
 - A resumed image build makes every changed package of ours again. Until now a changed recipe of the launcher, of Tailscale or of the platform service, or a new launcher, could stay out of the image without a word. (#163)
