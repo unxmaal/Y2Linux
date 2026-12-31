@@ -432,8 +432,10 @@ impl Controller {
             .cloned()
             .collect();
         if !others.is_empty() {
-            // Never displace another headset on its own; the owner's tap does.
-            if self.asked.as_deref() != Some(target.as_str()) {
+            // Never displace another headset on its own; the owner's tap does, until it connected or
+            // its tries are used up (headphones used earlier kept the car out, y2r-qtme).
+            let episode = (self.records.get(&target)).and_then(|r| r.episode.as_ref());
+            if !episode.is_some_and(|e| e.trigger == links::Trigger::User) {
                 return;
             }
             for other in others {
