@@ -8,6 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- A resumed image build makes every changed package of ours again. Until now a changed recipe of the launcher, of Tailscale or of the platform service, or a new launcher, could stay out of the image without a word. (#163)
 - The image build stops when its own build files are of another version than the image it is to make, and names both. Until now it used them without a word, so a corrected file could be left out of the build. (#162)
 - With two Bluetooth devices connected, the player is told on which one a button was pressed. The player uses this to bring the sound to a car whose Next was pressed. (#166)
 - One of the tests of the player's Wi-Fi requests failed now and then on a busy computer; it now waits for what it means. Nothing changes on the player. (#165)
