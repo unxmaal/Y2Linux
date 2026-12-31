@@ -42,6 +42,7 @@ impl Controller {
             available: self.world.adapter.is_some(),
             powered: self.world.powered(),
             discovering: self.world.adapter.as_ref().is_some_and(|a| a.discovering),
+            strengths: self.strengths.is_some(),
             bluealsa: self.world.bluealsa.is_some(),
             devices,
             pcms: self.world.pcms.iter().map(pcm).collect(),
@@ -87,6 +88,7 @@ impl Controller {
                 .filter(|_| !record.is_some_and(|r| r.no_absolute_volume)),
             transport: dev.transport.clone(),
             ended: record.and_then(|r| r.ended),
+            heard: (self.strengths.as_ref()).and_then(|s| s.told(&dev.address)),
         }
     }
 

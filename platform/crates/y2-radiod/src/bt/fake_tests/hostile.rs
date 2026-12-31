@@ -120,12 +120,12 @@ pub(super) fn release(fake: &Mutex<Fake>, late: &Late, connection: &Connection) 
 }
 
 impl Harness {
-    fn change(&self, change: impl FnOnce(&mut Fake)) {
+    pub(super) fn change(&self, change: impl FnOnce(&mut Fake)) {
         change(&mut self.fake.lock().expect("fake"));
     }
 
     /// Ask and expect a yes.
-    fn done(&self, request: Request) {
+    pub(super) fn done(&self, request: Request) {
         let answer = self.ask(request);
         assert!(answer.contains("\"ok\":true"), "{answer}");
     }
@@ -153,19 +153,19 @@ impl Harness {
     }
 }
 
-fn address() -> String {
+pub(super) fn address() -> String {
     ADDRESS.into()
 }
 
 /// A connected headset, ready for music.
-fn ready(name: &str, fake: Fake) -> Option<Harness> {
+pub(super) fn ready(name: &str, fake: Fake) -> Option<Harness> {
     let h = Harness::start(name, fake)?;
     h.link(LONG, Link::Ready).expect("ready");
     Some(h)
 }
 
 /// An unpaired headset in reach, Bluetooth on.
-fn stranger(name: &str, fake: Fake) -> Option<Harness> {
+pub(super) fn stranger(name: &str, fake: Fake) -> Option<Harness> {
     let h = Harness::start(
         name,
         Fake {

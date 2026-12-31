@@ -16,6 +16,7 @@ mod publish;
 mod reconcile;
 mod requests;
 mod settle;
+mod strengths;
 mod supervise;
 mod world;
 
@@ -215,6 +216,9 @@ pub struct Controller {
     discovery: Option<Discovery>,
     /// A search of ours may run in the radio, and when to ask BlueZ (again) to end an unwanted one.
     searched: bool,
+    strengths: Option<strengths::Strengths>,
+    /// BlueZ has a filter of ours for searches.
+    filtered: bool,
     search_end: Instant,
     /// Pair asked for headphones still paired: their old pairing was removed, and they are paired
     /// again once they show up unpaired, by this deadline (Y2Reborn #292).
@@ -275,6 +279,8 @@ impl Controller {
             },
             discovery: None,
             searched: false,
+            strengths: None,
+            filtered: false,
             search_end: now,
             repair: None,
             scan: Scan::Idle,
@@ -327,6 +333,7 @@ impl Controller {
 
     /// Wait for the bus, an order, a daemon's exit or the next deadline of a pass begun at `started`.
     fn wait(&mut self, started: Instant) {
+        self.gather();
         // A synchronous call this pass (an observation, a property) may have queued messages that
         // the bus descriptor no longer announces: handle them before sleeping.
         if self.drain_bus() > 0 || self.dirty {
@@ -380,6 +387,7 @@ impl Controller {
             consider(record.pcm_missing_since.map(|at| at + settle::PCM_WAIT));
         }
         consider(self.discovery.as_ref().map(|d| d.until));
+        consider(self.strengths.as_ref().and_then(|s| s.deadline()));
         consider(self.unwanted_search().then_some(self.search_end));
         consider(self.repair.as_ref().map(|(_, until)| *until));
         consider(self.pairing.deadline(started));

@@ -228,6 +228,9 @@ impl Controller {
         // mean it runs (reports 685c003a, 09cabe08, dbe84d46).
         let runs = name.ends_with("InProgress")
             || (name == "timeout" && self.world.adapter.as_ref().is_some_and(|a| a.discovering));
+        if on && !runs {
+            self.end_strengths();
+        }
         if on && !runs && self.discovery.is_some() {
             self.discovery = None;
             self.scan = Scan::Failed {

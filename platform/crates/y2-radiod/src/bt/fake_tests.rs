@@ -6,6 +6,7 @@
 //! owner's name for the player (Y2Reborn #217).
 mod folder;
 mod hostile;
+mod strengths;
 mod tapped;
 mod waking;
 
@@ -105,6 +106,8 @@ struct Fake {
     /// Every Powered write, and every StartDiscovery (true) and StopDiscovery (false).
     powers: Vec<bool>,
     discoveries: Vec<bool>,
+    /// The calls about searching as they came: a filter set or taken back, start, stop.
+    searches: Vec<&'static str>,
     discovering: bool,
     /// StartDiscovery is answered this late (the shared radio is busy).
     discovery_takes: Duration,
@@ -376,13 +379,25 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
             let _ = connection.send(changed(DEVICE, "org.bluez.Device1"));
             message.method_return()
         }
+        "SetDiscoveryFilter" => {
+            let filter: PropMap = message.read1().expect("filter");
+            let every = filter.get("DuplicateData").and_then(|v| v.0.as_i64());
+            fake.searches.push(match (filter.len(), every) {
+                (0, _) => "plain",
+                (1, Some(1)) => "every",
+                _ => "other",
+            });
+            message.method_return()
+        }
         "StartDiscovery" => {
+            fake.searches.push("start");
             fake.discovering = true;
             let _ = connection.send(changed(ADAPTER, "org.bluez.Adapter1"));
             message.method_return()
         }
         "StopDiscovery" => {
             fake.discoveries.push(false);
+            fake.searches.push("stop");
             fake.discovering = false;
             let _ = connection.send(changed(ADAPTER, "org.bluez.Adapter1"));
             message.method_return()
@@ -476,6 +491,9 @@ enum Control {
     /// An older car asks for a PIN (`RequestPinCode`) or the owner's typing of its digits
     /// (`RequestPasskey`): from another thread, as BlueZ waits.
     AskCode(String, &'static str),
+    /// A device is heard: a known one, or one of the crowd seen for the first time.
+    Heard(&'static str, i16),
+    Appears(&'static str, i16),
 }
 
 fn act(fake: &Arc<Mutex<Fake>>, control: Control, connection: &Connection) {
@@ -543,6 +561,26 @@ fn act(fake: &Arc<Mutex<Fake>>, control: Control, connection: &Connection) {
                 .expect("signal")
                 .append2(reason, "Connection terminated");
             let _ = connection.send(signal);
+        }
+        Control::Heard(path, dbm) => {
+            let strength = PropMap::from([("RSSI".to_string(), variant(dbm))]);
+            let name = "PropertiesChanged";
+            let signal = Message::new_signal(path, "org.freedesktop.DBus.Properties", name)
+                .expect("signal")
+                .append3("org.bluez.Device1", strength, Vec::<String>::new());
+            let _ = connection.send(signal);
+            return;
+        }
+        Control::Appears(path, dbm) => {
+            fake.lock().expect("fake").crowd = 1;
+            let device = PropMap::from([("RSSI".to_string(), variant(dbm))]);
+            let interfaces = HashMap::from([("org.bluez.Device1".to_string(), device)]);
+            let name = "InterfacesAdded";
+            let signal = Message::new_signal("/", "org.freedesktop.DBus.ObjectManager", name)
+                .expect("signal")
+                .append2(DbusPath::from(path), interfaces);
+            let _ = connection.send(signal);
+            return;
         }
         Control::Arrive => {
             let mut fake = fake.lock().expect("fake");

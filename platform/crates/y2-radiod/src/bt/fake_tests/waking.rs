@@ -5,7 +5,7 @@ use super::*;
 use std::sync::atomic::AtomicU64;
 
 /// The passes of the controller's loop.
-static PASSES: AtomicU64 = AtomicU64::new(0);
+pub(super) static PASSES: AtomicU64 = AtomicU64::new(0);
 /// The deadline of the controller to be late for, once there is one.
 type Late = fn(&Controller) -> Option<Instant>;
 static LATE: Mutex<Option<Late>> = Mutex::new(None);

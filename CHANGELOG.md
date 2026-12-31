@@ -8,6 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
+- The Bluetooth service can tell the player how strongly each device nearby is heard, for an app that looks for something lost. Only while such a search runs, at most once a second; sound, a pairing, a connection, sleep and the end of the player's connection stop it. The usual search is as quiet as before. A Wi-Fi scan can leave out what an older scan had heard. Nothing uses either yet. (#159)
 - A car or a second pair of headphones that connects by itself keeps its connection when the headphones tapped or paired last are away. Before, the player ended the car's connection again each time it came, until a restart, a tap on the car or switching Bluetooth off. A tap counts until its headphones are connected or its three tries are used up. (#168)
 - An update that runs but does not pass its own check goes back without a hard reset. After three minutes the player restarts in order, at once if nothing plays and ten minutes later at most if something does. A write to the storage or the card is let finish; before, it could be cut off. A cable alone holds nothing up, and if the restart hangs the player is still reset. (#160)
 - Switching off or restarting ends every program that still writes to the card or to the player's storage, right before both are unmounted, and waits less than a second for it. Before, one such program, for example an open SSH session, left the card marked as in use and the storage to be repaired at the next start. (#167)
