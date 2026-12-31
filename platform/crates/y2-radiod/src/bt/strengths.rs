@@ -86,7 +86,7 @@ impl Controller {
 
     pub(super) fn end_strengths(&mut self) {
         if self.strengths.take().is_some() {
-            self.clear_filter();
+            // The filter stays: BlueZ would restart the search without it, and the stop come too late.
             self.search_end = pace::now();
             self.end_unwanted_search(self.search_end);
         }
@@ -108,6 +108,7 @@ impl Controller {
         if !strengths.started && !asked {
             strengths.started = true;
             self.searched = true;
+            self.late_stop = Default::default();
             self.search_end = now;
             let every: Variant<Box<dyn RefArg>> = Variant(Box::new(true));
             self.filter(PropMap::from([("DuplicateData".to_string(), every)]));

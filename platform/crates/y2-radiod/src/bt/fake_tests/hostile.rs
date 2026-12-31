@@ -135,7 +135,7 @@ impl Harness {
     }
 
     /// bluetoothd ends and starts again: its names leave the bus and come back with a new owner.
-    fn restart_bluez(&mut self) {
+    pub(super) fn restart_bluez(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.server.take().expect("server").join().expect("ended");
         self.stop = Arc::new(AtomicBool::new(false));

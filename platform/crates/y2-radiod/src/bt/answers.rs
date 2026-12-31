@@ -220,6 +220,9 @@ impl Controller {
     }
 
     fn discovery_answer(&mut self, on: bool, answer: Answer) {
+        if self.late_stop(on, &answer) {
+            return;
+        }
         let Err((name, _)) = answer else {
             self.searched = on;
             return;

@@ -41,17 +41,17 @@ fn a_stop_that_came_too_late_leaves_nothing_standing() {
     let Some(h) = stranger("endlate", Fake::default()) else {
         return;
     };
-    for (on, off) in [(ON, OFF), (SCAN, SCANNED)] {
+    for (on, off) in [(ON, OFF), (ON, OFF), (SCAN, SCANNED), (SCAN, SCANNED)] {
         h.change(|f| f.searches.clear());
-        begins(&h, on);
+        begins(&h, on.clone());
         h.change(|f| f.over = true);
-        let fake = ends(&h, off);
+        let fake = ends(&h, off.clone());
         assert!(!fake.on_air);
         let tail = &fake.searches[fake.searches.len() - 3..];
         assert_eq!(tail, ["stop", "start", "stop"]);
         // The next search is a real one, and the quiet after it is one too.
-        begins(&h, SCAN);
-        let asked = ends(&h, SCANNED).searches.len();
+        begins(&h, on.clone());
+        let asked = ends(&h, off).searches.len();
         pass(Duration::from_secs(30));
         assert_eq!(h.fake().searches.len(), asked, "asked again");
     }
@@ -124,4 +124,27 @@ fn a_flag_that_stands_for_good_is_left_alone() {
     let asked = h.fake().searches.len();
     pass(Duration::from_secs(60));
     assert_eq!(h.fake().searches.len(), asked, "for ever");
+}
+
+#[test]
+fn bluez_may_end_while_the_late_stop_is_made_good() {
+    let _turn = turn();
+    let Some(mut h) = stranger("endrestart", Fake::default()) else {
+        return;
+    };
+    begins(&h, ON);
+    h.change(|f| (f.over, f.discovery_takes) = (true, Duration::from_secs(40)));
+    h.done(OFF);
+    pass(Duration::from_secs(1));
+    h.change(|f| {
+        (f.ours, f.over, f.discovering, f.on_air) = (false, false, false, false);
+        f.discovery_takes = Duration::ZERO;
+        f.filter = "";
+    });
+    h.restart_bluez();
+    pass(Duration::from_secs(3));
+    h.done(SCAN);
+    fake_until(&h, LONG, |f| f.on_air).expect("no search after the restart");
+    pass(Duration::from_secs(5));
+    assert!(h.fake().on_air, "ended with the one before");
 }
