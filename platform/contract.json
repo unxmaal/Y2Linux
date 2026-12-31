@@ -774,6 +774,7 @@
     "help": null
    }
   ],
+  "volumes-release": [],
   "media": [
    {
     "name": "action",
@@ -4071,6 +4072,61 @@
     "Also reached from /sbin/poweroff and /sbin/reboot (y2-power-command, reason user) and from update apply/probe (update.py:542,551 reason update) and Reborn (reborn-platform power.rs, reason user).",
     "Reborn acks via the same socket with {\"operation\":\"ack\",\"id\",\"outcome\"} and reads /run/y2/shutdown.json.",
     "Response read until first newline, capped 8192 B; result is result[\"result\"]."
+   ]
+  },
+  {
+   "group": "B",
+   "command": "volumes-release",
+   "action": null,
+   "handler": "crates/y2-platform/src/commands/power/volumes.rs (new, no Python before it)",
+   "arguments": [],
+   "exit_codes": [
+    {
+     "code": 0,
+     "when": "always; at most 0.9 s after its start"
+    },
+    {
+     "code": 2,
+     "when": "argparse error; usage on stderr, nothing on stdout"
+    }
+   ],
+   "stdout": {
+    "format": "text",
+    "sort_keys": false,
+    "schema_id": null,
+    "top_level_keys": [],
+    "important_fields": {
+     "the line": "volumes-release: ended NAME (PID), ...; still busy: NAME (PID), ...; nothing at all when nobody was asked to end"
+    },
+    "failure_shapes": []
+   },
+   "reads": [
+    "/proc/self/mountinfo",
+    "/proc/PID/{stat,comm,fd,cwd,root,maps,map_files}",
+    "/dev/watchdog and /dev/watchdog0 (device numbers only)"
+   ],
+   "writes": [],
+   "locks": [],
+   "timeouts": [
+    {
+     "what": "SIGTERM to SIGKILL",
+     "seconds": 0.5
+    },
+    {
+     "what": "the whole command; the search is a second process that is not waited for",
+     "seconds": 0.9
+    }
+   ],
+   "subprocesses": [
+    "y2-platform __volumes-release"
+   ],
+   "trail_lines": [],
+   "signals": "SIGTERM, then SIGKILL, through a pidfd: to who has a regular file on /data or /media/sd open or mapped for writing, or a deleted file or folder there in use. Never to pid 1, itself and its parents (rcK, its shell, the script), or who has the watchdog open.",
+   "f_numbers": [],
+   "env": [],
+   "notes": [
+    "Caller: S00y2-runtime stop, the last script of rcK; init unmounts /data and the card before it ends processes.",
+    "Not in the power coordinator: a restart asked of init directly passes rcK only."
    ]
   },
   {

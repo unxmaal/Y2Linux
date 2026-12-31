@@ -67,6 +67,8 @@ trial_watchdog() {
         # The name without its time: a stage reported again is nothing new.
         now=${now%%,*} now=${now#*:}
         [ ! -e update-health.json ] || now="$now health"
+        # y2-platform puts the restart of a failed check off (go_back.rs).
+        [ ! -e update-wait.json ] || { read -r line <update-wait.json; now="$now $line"; }
         if [ "$now" = "$last" ]; then still=$((still+5)); else still=0; fi
         last=$now
         if [ "$still" -ge 300 ]; then

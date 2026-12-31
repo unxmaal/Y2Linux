@@ -7,6 +7,7 @@
 mod folder;
 mod hostile;
 mod strengths;
+mod tapped;
 mod waking;
 
 use super::*;
@@ -33,6 +34,8 @@ use y2p_contract::radiod::{Ended, Link, Radio, Request, Service};
 const ADAPTER: &str = "/org/bluez/hci0";
 const DEVICE: &str = "/org/bluez/hci0/dev_12_34_56_78_90_AB";
 const ADDRESS: &str = "12:34:56:78:90:AB";
+const CAR: &str = "/org/bluez/hci0/dev_00_00_00_00_CA_12";
+const CAR_PCM: &str = "/org/bluealsa/hci0/dev_00_00_00_00_CA_12/a2dpsrc/sink";
 const TRANSPORT: &str = "/org/bluez/hci0/dev_12_34_56_78_90_AB/sep1/fd0";
 const PCM: &str = "/org/bluealsa/hci0/dev_12_34_56_78_90_AB/a2dpsrc/sink";
 
@@ -128,6 +131,10 @@ struct Fake {
     deaf: bool,
     /// BlueALSA runs the stream.
     running: bool,
+    /// A paired car is listed too; whether it is connected, and how often the player ended that.
+    car: bool,
+    car_connected: bool,
+    car_ended: u32,
 }
 
 /// main.conf's `Name`.
@@ -178,6 +185,25 @@ fn bluez_objects(fake: &Fake) -> Objects {
             HashMap::from([("org.bluez.Device1".to_string(), device)]),
         );
     }
+    if fake.car {
+        let mut car = PropMap::new();
+        car.insert("Address".into(), variant("00:00:00:00:CA:12".to_string()));
+        car.insert("Alias".into(), variant("Car".to_string()));
+        for yes in ["Paired", "Bonded", "Trusted"] {
+            car.insert(yes.into(), variant(true));
+        }
+        for linked in ["Connected", "ServicesResolved"] {
+            car.insert(linked.into(), variant(fake.car_connected));
+        }
+        car.insert(
+            "UUIDs".into(),
+            variant(vec![super::world::SINK.to_string()]),
+        );
+        objects.insert(
+            DbusPath::from(CAR),
+            HashMap::from([("org.bluez.Device1".to_string(), car)]),
+        );
+    }
     for n in 0..fake.crowd {
         let mut other = PropMap::new();
         other.insert("Address".into(), variant(format!("00:00:00:00:00:{n:02X}")));
@@ -202,10 +228,9 @@ fn bluez_objects(fake: &Fake) -> Objects {
 
 fn bluealsa_objects(fake: &Fake) -> Objects {
     let mut objects = Objects::new();
-    let gap = fake.gap_until.is_some_and(|at| pace::now() < at);
-    if fake.connected && !fake.no_pcm && !gap {
+    let mut stream = |device: &'static str, path: &'static str| {
         let mut pcm = PropMap::new();
-        pcm.insert("Device".into(), variant(DbusPath::from(DEVICE)));
+        pcm.insert("Device".into(), variant(DbusPath::from(device)));
         pcm.insert("Transport".into(), variant("A2DP-source".to_string()));
         pcm.insert("Mode".into(), variant("sink".to_string()));
         pcm.insert("Codec".into(), variant(fake.codec.clone()));
@@ -215,9 +240,16 @@ fn bluealsa_objects(fake: &Fake) -> Objects {
         pcm.insert("Running".into(), variant(fake.running));
         pcm.insert("Sequence".into(), variant(fake.connects));
         objects.insert(
-            DbusPath::from(PCM),
+            DbusPath::from(path),
             HashMap::from([("org.bluealsa.PCM1".to_string(), pcm)]),
         );
+    };
+    let gap = fake.gap_until.is_some_and(|at| pace::now() < at);
+    if fake.connected && !fake.no_pcm && !gap {
+        stream(DEVICE, PCM);
+    }
+    if fake.car_connected {
+        stream(CAR, CAR_PCM);
     }
     objects
 }
@@ -379,6 +411,12 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
             } else {
                 message.error(&"org.bluez.Error.AlreadyExists".into(), c"Already Exists")
             }
+        }
+        "Disconnect" if path == CAR => {
+            fake.car_ended += u32::from(fake.car_connected);
+            fake.car_connected = false;
+            let _ = connection.send(changed(CAR, "org.bluez.Device1"));
+            message.method_return()
         }
         "Disconnect" => {
             fake.connected = false;

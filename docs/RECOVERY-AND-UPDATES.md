@@ -109,7 +109,7 @@ The recovery that installs an update is always the one built with that update.
 
 If anything fails, nothing is half-done: before the write the recovery stops with "nothing was
 changed"; after it, the recovery restores both images from the backup; if the new system never
-confirms itself, the next start restores the previous one. A low battery during an install makes
+confirms itself, the player restarts and restores the previous one. A low battery during an install makes
 the player turn off and wait for the charger, with the request still set.
 
 **A new version that does not start goes back by itself.** From the moment the first stage has counted
@@ -117,11 +117,18 @@ the start of a new version until the version is acknowledged, a guard feeds the 
 while the start gets on. Five minutes without a new stage and the player restarts; that counts as a
 failed start, as a kernel panic does. The third start goes to the recovery at once, which restores the
 previous version (with the owner's `restart.json` the player turns off instead). So nobody has to press
-Power, also when the start hangs, ends in the rescue screen, or never confirms itself. With a low
+Power, also when the start hangs or ends in the rescue screen. With a low
 battery and no charger the recovery waits ten minutes for one and turns off; Power goes on from there.
 A restart or power-off by the owner takes the watchdog over from the guard. Afterwards the kernel feeds the watchdog again, as always. Not covered: a kernel or first stage that fails before it
 has read the update's record. Such a start is not counted, and the loader opens the recovery only when
 asked to.
+
+**A new version that runs but does not confirm itself goes back too.** After three minutes the platform
+gives the check up, asks for the recovery and restarts in order. Sound or work of the player puts that off
+for ten minutes at most. A card a computer has as a USB stick, a copy over USB and a check or repair of the
+storage put it off while they write, and for five minutes after the last write; a cable alone puts nothing
+off. It happens once, in the start whose check failed. The guard above stays until the shutdown takes the
+watchdog over: if the restart does not come within five minutes, it resets the player.
 
 **A frozen install restarts by itself (since Beta 8.23).** Some players stood at *Checking the update
 (Step 1 of 4)* for hours ([#56](https://github.com/SchulzCode/Y2Linux/issues/56)); the cause is not

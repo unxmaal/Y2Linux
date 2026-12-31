@@ -351,6 +351,10 @@ mod tests {
             true,
             r#"{"state": "PendingHealth"}"#
         )));
+        assert!(!health_settled(&answer(
+            true,
+            r#"{"state": "RollbackPending"}"#
+        )));
         assert!(!health_settled(&answer(true, r#"{"state": null}"#)));
         assert!(!health_settled(&answer(true, r#"{"other": 1}"#)));
         assert!(!health_settled(&answer(true, "[1]")));
