@@ -348,6 +348,7 @@ impl Controller {
                 discovery.started = true;
             }
             self.searched = true;
+            self.late_stop = Default::default();
             self.search_end = now;
             self.clear_filter();
             self.discovery_call(true);

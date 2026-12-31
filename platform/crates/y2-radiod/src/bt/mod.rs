@@ -216,6 +216,7 @@ pub struct Controller {
     discovery: Option<Discovery>,
     /// A search of ours may run in the radio, and when to ask BlueZ (again) to end an unwanted one.
     searched: bool,
+    late_stop: requests::LateStop,
     strengths: Option<strengths::Strengths>,
     /// BlueZ has a filter of ours for searches.
     filtered: bool,
@@ -279,6 +280,7 @@ impl Controller {
             },
             discovery: None,
             searched: false,
+            late_stop: requests::LateStop::default(),
             strengths: None,
             filtered: false,
             search_end: now,

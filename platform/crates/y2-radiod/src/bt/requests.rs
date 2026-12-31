@@ -2,7 +2,11 @@
 //! once (except a sleep's power-down, answered when it is done); the passes that follow carry it
 //! out and the published state shows how it went. Nothing is refused as busy.
 // SPDX-License-Identifier: GPL-2.0-only
-use super::{bus::Kind, links::Trigger, pace, Controller, Discovery, Sleep};
+use super::{
+    bus::{Answer, Kind},
+    links::Trigger,
+    pace, Controller, Discovery, Sleep,
+};
 use crate::{desired::valid_address, server::Client};
 use std::time::{Duration, Instant};
 use y2p_contract::radiod::{Ended, Message, Radio, Reply, Request, Scan, NAME_MAX_BYTES};
@@ -10,6 +14,18 @@ use y2p_contract::radiod::{Ended, Message, Radio, Reply, Request, Scan, NAME_MAX
 const SCAN_FOR: Duration = Duration::from_secs(15);
 /// BlueZ did not end a search: ask again this much later.
 const SEARCH_END_AGAIN: Duration = Duration::from_secs(5);
+/// A stop that came after the search was over: BlueZ 5.87 refuses it, forgets who searched and shows
+/// `Discovering` for good; the next search is silent. One more start and stop put that right.
+/// The next ordinary start begins with `No`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum LateStop {
+    #[default]
+    No,
+    /// Started again, only to be ended.
+    Starts,
+    Ends,
+}
+
 const PAIR_DEADLINE: Duration = Duration::from_secs(70);
 /// How long a pairing this player starts keeps the adapter Pairable.
 const PAIRABLE_FOR: Duration = Duration::from_secs(90);
@@ -220,6 +236,27 @@ impl Controller {
             self.scan = Scan::Idle;
         }
         self.end_unwanted_search(pace::now());
+    }
+
+    /// BlueZ's answer to a search's start or stop belongs to a late stop.
+    pub(super) fn late_stop(&mut self, on: bool, answer: &Answer) -> bool {
+        let runs = self.world.adapter.as_ref().is_some_and(|a| a.discovering);
+        match (self.late_stop, on, answer) {
+            (LateStop::Starts, true, _) => {
+                self.late_stop = LateStop::Ends;
+                self.discovery_call(false);
+            }
+            (LateStop::No, false, Err((name, _))) if runs && name.starts_with("org.bluez.") => {
+                self.late_stop = LateStop::Starts;
+                self.discovery_call(true);
+            }
+            (LateStop::Ends, false, Err((_, message))) if message == "No discovery started" => {
+                // Whoever searches now, it is not us.
+                self.searched = false;
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// The radio searches for us and nobody wants it any more.
