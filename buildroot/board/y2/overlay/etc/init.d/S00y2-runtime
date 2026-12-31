@@ -1,7 +1,15 @@
 #!/bin/sh
 # Rescue moves these mounts into Y2ROOT; mount -a skips existing mounts.
 # Reapply the declared development permissions before starting services.
-[ "$1" = start ] || exit 0
+case "$1" in
+ start) ;;
+ stop)
+    # rcK's last stop. Init unmounts before it ends processes: nobody may keep /data or the card busy.
+    [ -x /usr/sbin/y2-platform ] || exit 0
+    /usr/sbin/y2-platform volumes-release >/dev/kmsg 2>/dev/null || :
+    exit 0 ;;
+ *) exit 0 ;;
+esac
 set -eu
 mount -t tmpfs -o remount,mode=0755,nosuid,nodev tmpfs /run
 # tmpfs remount does not change the existing root inode's mode.

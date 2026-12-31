@@ -311,5 +311,50 @@ echo "$rootdev $datadev"'''
                     self.assertEqual(result.stdout.split(), ['/dev/Y2ROOT', '/dev/Y2DATA'], result.stderr)
 
 
+class LastStop(unittest.TestCase):
+    """S00y2-runtime is the last script rcK stops, right before init unmounts."""
+    FOLDER = ROOT / 'buildroot/board/y2/overlay/etc/init.d'
+
+    def run_it(self, action, platform):
+        """Exit code, output, the log and the programs that ran."""
+        with tempfile.TemporaryDirectory(prefix='ls-') as p:
+            root = Path(p)
+            for name in ('bin', 'sbin', 'run', 'dev'):
+                (root / name).mkdir()
+            (root / 'dev/kmsg').write_text('')
+            tools = {'bin/mount': 'echo mount >>%s/ran' % p, 'bin/chmod': 'echo chmod >>%s/ran' % p}
+            if platform is not None:
+                tools['sbin/y2-platform'] = 'echo "$@" >>%s/ran\n%s' % (p, platform)
+            for name, body in tools.items():
+                (root / name).write_text('#!/bin/sh\n%s\n' % body)
+                (root / name).chmod(0o755)
+            text = (self.FOLDER / 'S00y2-runtime').read_text()
+            text = text.replace('/usr/sbin/', p + '/sbin/').replace('/dev/kmsg', p + '/dev/kmsg').replace(' /run', ' %s/run' % p)
+            result = subprocess.run([*SH, '-c', text, 'S00y2-runtime', action], capture_output=True, text=True, timeout=20,
+                                    env={'PATH': '%s/bin:/usr/bin:/bin' % p})
+            ran = (root / 'ran').read_text().splitlines() if (root / 'ran').exists() else []
+            return result.returncode, result.stdout + result.stderr, (root / 'dev/kmsg').read_text(), ran
+
+    def test_it_is_the_last_to_stop(self):
+        names = [p.name for folder in (self.FOLDER, OVERLAY / 'etc/init.d') for p in folder.glob('S??*')]
+        self.assertEqual(min(names), 'S00y2-runtime')
+
+    def test_stop_ends_who_keeps_the_volumes_busy_and_logs_the_line(self):
+        self.assertEqual(self.run_it('stop', 'echo "volumes-release: ended sh (5)"'),
+                         (0, '', 'volumes-release: ended sh (5)\n', ['volumes-release']))
+
+    def test_stop_never_fails(self):
+        for platform in ('exit 1', 'echo no >&2; exit 2', 'kill -9 $$'):
+            with self.subTest(platform=platform):
+                self.assertEqual(self.run_it('stop', platform)[0], 0)
+
+    def test_stop_without_the_platform_service_does_nothing(self):
+        self.assertEqual(self.run_it('stop', None), (0, '', '', []))
+
+    def test_start_mounts_and_ends_nobody(self):
+        self.assertEqual(self.run_it('start', 'exit 1'), (0, '', '', ['mount', 'chmod', 'mount']))
+        self.assertEqual(self.run_it('restart', 'exit 1'), (0, '', '', []))
+
+
 if __name__ == '__main__':
     unittest.main()

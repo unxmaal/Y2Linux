@@ -43,7 +43,9 @@ fn main() -> ExitCode {
     // itself.
     let decoded: Vec<String> = args.iter().map(|a| fsdecode_os(a)).collect();
     let text: Vec<&str> = decoded.iter().map(String::as_str).collect();
-    if let Some(programme) = commands::suspend::programme(&text) {
+    if let Some(programme) =
+        commands::suspend::programme(&text).or_else(|| commands::power::volumes::programme(&text))
+    {
         let root = y2p_core::Root::from_env();
         return match programme(&root) {
             Ok(reply) => print(
