@@ -486,6 +486,39 @@ class Inputs(unittest.TestCase):
             self.assertTrue(any(name == part or name.startswith(part + '/') for part in taken),
                             name)
 
+    def given(self, stage):
+        """What a stage has of the project: its own copies, its base's and those of a stage it copies the project of."""
+        base, steps = stages().get(stage, (None, []))
+        out = self.given(base) if base else set()
+        for word, rest in steps:
+            parts = [part for part in rest.split() if not part.startswith('--')]
+            source = re.search(r'--from=([\w-]+)', rest)
+            if word == 'COPY' and source and source[1] == 'proj':
+                out |= {part.rstrip('/') for part in parts[:-1]}
+            elif word == 'COPY' and source and parts[0] == '$PROJECT/':
+                out |= self.given(source[1])
+        return out
+
+    def test_every_copied_script_has_the_files_beside_it_that_it_reads(self):
+        root, missing, read = IMAGE.parents[1], [], set()
+        for stage in stages():
+            given = self.given(stage)
+            for name in sorted(part for part in given if part.endswith('.py') and (root / part).is_file()):
+                text = (root / name).read_text()
+                wanted = {str(Path(name).parent / file) for file in re.findall(
+                    r"""__file__\)(?:\.resolve\(\))?(?:\.with_name\(|\.parent ?/ ?)['"]([^'"]+)['"]""", text)}
+                for node in ast.parse(text).body:
+                    if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('tools.'):
+                        modules = [node.module] + [f'{node.module}.{a.name}' for a in node.names]
+                        wanted |= {path for path in (m.replace('.', '/') + '.py' for m in modules)
+                                   if (root / path).is_file()}
+                read |= wanted
+                missing += [f'{stage}: {name} reads {file}' for file in sorted(wanted)
+                            if not any(file == part or file.startswith(part + '/')
+                                       or fnmatch.fnmatch(file, part) for part in given)]
+        self.assertIn('tools/production/ffmpeg9.py', read)
+        self.assertEqual(missing, [])
+
     def test_the_platforms_tests_get_every_test_file_they_import(self):
         root = IMAGE.parents[1]
         taken = [part for word, rest in stages()['platform-test'][1]
