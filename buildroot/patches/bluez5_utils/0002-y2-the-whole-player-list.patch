@@ -1,0 +1,17 @@
+Answer a request for the whole list of players (Y2Linux y2r-oosr.1).
+
+A car asks for the players from 0 to 0xffffffff. The number asked for, end
+minus start plus one, then wraps to 0, the loop stops before the first
+player, and the car is told that the range is out of bounds.
+
+--- a/profiles/audio/avrcp.c
++++ b/profiles/audio/avrcp.c
+@@ -2033,7 +2033,7 @@
+ 		struct player_item *item;
+ 		uint16_t namelen;
+ 
+-		if (rsp->num_items == (end_item - start_item) + 1)
++		if (rsp->num_items > end_item - start_item)
+ 			break;
+ 
+ 		folder = (void *)&pdu->params[pdu->param_len];
