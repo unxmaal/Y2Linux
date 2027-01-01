@@ -15,6 +15,8 @@ use y2p_core::command::{Outcome as Ran, Scripted};
 /// Test clocks run this much faster; the ten-minute waits of the failure screen faster still.
 const SCALE: f64 = 0.05;
 const FAILURE_SCALE: f64 = 0.004;
+/// The light that comes anyway (3 s) is then later than any look at the one before it.
+const LIGHT_LATER: f64 = 10.0;
 
 /// A session over real processes (shell scripts, Python where one talks to the socket).
 struct Player {
@@ -172,11 +174,12 @@ fn waiting(player: &Player) -> String {
 fn an_app_is_opened_from_the_home_and_returns_to_it() {
     let (mut player, stop) = Player::new();
     player.image_home(&waiting(&player));
-    player.install(
-        "hello",
-        "app",
-        "log.write('hello\\n'); say('{\"op\":\"ready\"}'); time.sleep(0.3)",
+    let seen = player.fixture.path("/hello-seen");
+    let body = format!(
+        "log.write('hello\\n'); say('{{\"op\":\"ready\"}}')\n\
+         while not os.path.exists({seen:?}): time.sleep(0.02)"
     );
+    player.install("hello", "app", &body);
     player.start(stop);
     player.wait("the home starts", |p| p.count("player") == 1);
     assert_eq!(
@@ -195,6 +198,7 @@ fn an_app_is_opened_from_the_home_and_returns_to_it() {
     // The fixture's /proc has no such process, so nothing is "running" there: the real check is
     // y2p_core::front's own test.
     assert!(gone.is_ok());
+    player.fixture.put("/hello-seen", "");
     player.wait("the home is back", |p| p.count("player") == 2);
     assert_eq!(
         player.log(),
@@ -480,7 +484,12 @@ fn a_program_is_checked_before_it_is_copied() {
 
 /// A home that waits, an app with `permissions` whose Python is `body`, and the session running.
 fn with_app(permissions: Value, body: &str) -> Player {
+    with_app_at(SCALE, permissions, body)
+}
+
+fn with_app_at(scale: f64, permissions: Value, body: &str) -> Player {
     let (mut player, stop) = Player::new();
+    player.scale = scale;
     player.image_home("while :; do sleep 0.02; done");
     let body = TALK.replace("os.environ['LOG']", &format!("{:?}", player.log_path())) + body;
     let folder = player.offer("tool", "app", &format!("#!/usr/bin/env python3\n{body}\n"));
@@ -645,30 +654,39 @@ fn with_apps_off_none_is_installed_opened_or_named() {
     player.stop().unwrap();
 }
 
+const DRAWN: &str = "/drawn";
+
 /// A curtain that tells its look, frees the display when the program is gone and ends once the next
-/// one has drawn (here: when the session lets go of it, or after a while).
+/// one has drawn (here: once `DRAWN` is there, or the test is over).
 fn with_curtain(player: &Player) {
     let log = player.log_path();
+    let drawn = player.fixture.path(DRAWN);
+    let drawn = drawn.display();
     player.script(
         "/usr/libexec/y2/y2-curtain",
         &format!(
             "echo \"curtain $2\" >> {log}\necho 1\nwhile kill -0 $1 2>/dev/null && \
              ! grep -q '^State:.Z' /proc/$1/status; do sleep 0.01; done\necho 2\n\
-             echo curtain-free >> {log}\nsleep 0.05"
+             echo curtain-free >> {log}\n\
+             while [ -e {log} ] && [ ! -e {drawn} ]; do sleep 0.01; done\n\
+             [ ! -e {log} ] || echo end-of-curtain >> {log}"
         ),
     );
 }
 
 #[test]
 fn the_last_picture_stays_on_between_two_programs() {
-    let mut player = with_app(json!([]), "time.sleep(60)");
+    let mut player = with_app_at(LIGHT_LATER, json!([]), "time.sleep(60)");
     with_curtain(&player);
     player.ask("open", Some("tool")).unwrap();
     player.wait("the app", |p| p.front().as_deref() == Some("tool"));
     let light = "/sys/class/backlight/y2-backlight/bl_power";
     let lit = |p: &Player| fs::read_to_string(p.fixture.path(light)).unwrap() == "0\n";
     assert!(lit(&player), "never dark in between");
+    player.fixture.put(DRAWN, "");
+    player.wait("its end", |p| p.count("end-of-curtain") == 1);
     std::thread::sleep(Duration::from_millis(300));
+    fs::remove_file(player.fixture.path(DRAWN)).unwrap();
     player.ask("close", None).unwrap();
     player.wait("the home again", |p| p.front().as_deref() == Some("player"));
     assert!(lit(&player));
@@ -688,7 +706,7 @@ fn the_last_picture_stays_on_between_two_programs() {
 
 #[test]
 fn without_a_picture_to_keep_the_switch_is_dark() {
-    let mut player = with_app(json!([]), "time.sleep(60)");
+    let mut player = with_app_at(LIGHT_LATER, json!([]), "time.sleep(60)");
     player.script("/usr/libexec/y2/y2-curtain", "exit 1");
     player.ask("open", Some("tool")).unwrap();
     player.wait("the app", |p| p.front().as_deref() == Some("tool"));
