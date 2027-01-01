@@ -61,7 +61,7 @@ function comment(matches, known = null) {
 }
 
 /** Issues of both repositories that share words with this one's title. */
-async function search(github, issue) {
+async function search(github, issue, context) {
   const words = keywords(issue.title);
   if (words.length < 2) return [];
   const found = new Map();
@@ -82,7 +82,7 @@ async function run({ github, context }) {
   const known = answer(issue.title, issue.body);
   let matches = [];
   try {
-    matches = await search(github, issue);
+    matches = await search(github, issue, context);
   } catch (error) {
     if (!known) throw error;
   }
