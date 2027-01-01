@@ -85,7 +85,10 @@ fn another_programs_search_goes_on_and_is_not_asked_about() {
         };
         begins(&h, ON);
         h.change(|f| f.over = over);
-        let asked = ends(&h, OFF).searches.len();
+        ends(&h, OFF);
+        // A stop that came too late is made good with a search of its own, and that is all.
+        let asked = if over { 5 } else { 3 };
+        fake_until(&h, SOON, |f| !f.ours && f.searches.len() == asked).expect("not made good");
         pass(Duration::from_secs(30));
         let fake = h.fake();
         assert!(fake.discovering && fake.on_air, "it was not ours to end");
