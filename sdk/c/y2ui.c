@@ -1,5 +1,6 @@
 /* Ready-made pages, drawn with the public functions alone. SPDX-License-Identifier: MIT */
 #include "y2ui.h"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -25,6 +26,8 @@ static void line(y2_program *p, int x, int y, const char *text, int width, uint3
     memcpy(cut + fits, "…", sizeof("…"));
     y2_text_sized(p, x, y, cut, colour, size);
 }
+/* In an app that has every button, Power held leaves these pages too. */
+static bool went_back(y2_event e) { return e.kind == Y2_MENU || (e.kind == Y2_RELEASED && e.button == Y2_BACK); }
 static void page(y2_program *p, const char *title) {
     y2_fill(p, 0, 0, y2_width(p), y2_height(p), y2_style.background);
     line(p, EDGE, 16, title, y2_width(p) - 2 * EDGE, y2_style.text, Y2_NORMAL);
@@ -62,10 +65,12 @@ int y2_menu(y2_program *p, const char *title, const y2_item *items, int count, i
         y2_event e = y2_wait(p, -1);
         draw = e.kind == Y2_REDRAW;
         if (e.kind == Y2_END) return Y2_MUST_END;
-        if (e.kind == Y2_RELEASED && e.button == Y2_BACK) return Y2_WENT_BACK;
+        if (went_back(e)) return Y2_WENT_BACK;
         if (e.kind != Y2_PRESSED) continue;
         if (e.button == Y2_WHEEL_ON && at + 1 < count) { at++; draw = true; }
         if (e.button == Y2_WHEEL_BACK && at > 0) { at--; draw = true; }
+        if (e.button == Y2_NEXT && at + 1 < count) { at = at + shown < count ? at + shown : count - 1; draw = true; }
+        if (e.button == Y2_PREVIOUS && at > 0) { at = at > shown ? at - shown : 0; draw = true; }
         if (e.button == Y2_SELECT && count) return at;
     }
 }
@@ -92,7 +97,7 @@ int y2_message(y2_program *p, const char *title, const char *text) {
         y2_event e = y2_wait(p, -1);
         draw = e.kind == Y2_REDRAW;
         if (e.kind == Y2_END) return Y2_MUST_END;
-        if (e.kind == Y2_RELEASED && e.button == Y2_BACK) return Y2_WENT_BACK;
+        if (went_back(e)) return Y2_WENT_BACK;
         if (e.kind != Y2_PRESSED) continue;
         if (e.button == Y2_WHEEL_ON && first + shown < count) { first++; draw = true; }
         if (e.button == Y2_WHEEL_BACK && first > 0) { first--; draw = true; }
@@ -124,7 +129,7 @@ int y2_confirm(y2_program *p, const char *title, const char *text, const char *y
         y2_event e = y2_wait(p, -1);
         draw = e.kind == Y2_REDRAW;
         if (e.kind == Y2_END) return Y2_MUST_END;
-        if (e.kind == Y2_RELEASED && e.button == Y2_BACK) return Y2_WENT_BACK;
+        if (went_back(e)) return Y2_WENT_BACK;
         if (e.kind != Y2_PRESSED) continue;
         if (e.button == Y2_WHEEL_ON && at == 0) at = draw = 1;
         if (e.button == Y2_WHEEL_BACK && at == 1) { at = 0; draw = 1; }
@@ -160,7 +165,7 @@ int y2_enter_text(y2_program *p, const char *title, char *text, size_t size) {
         y2_event e = y2_wait(p, -1);
         draw = e.kind == Y2_REDRAW;
         if (e.kind == Y2_END) return Y2_MUST_END;
-        if (e.kind == Y2_RELEASED && e.button == Y2_BACK) return Y2_WENT_BACK;
+        if (went_back(e)) return Y2_WENT_BACK;
         if (e.kind != Y2_PRESSED) continue;
         draw = true;
         size_t length = strlen(text);
@@ -176,10 +181,44 @@ int y2_enter_text(y2_program *p, const char *title, char *text, size_t size) {
     }
 }
 
+void y2_size_text(int64_t bytes, char *text, size_t size) {
+    static const char *const units[] = {"KB", "MB", "GB", "TB"};
+    int unit = 0;
+    int64_t tenths = bytes < 0 ? 0 : bytes / 100;            /* of a KB, as storages are sold */
+    for (; tenths >= 9995 && unit < 3; unit++) tenths /= 1000;
+    if (tenths >= 100 || !unit) snprintf(text, size, "%lld %s", (long long)(tenths + 5) / 10, units[unit]);
+    else snprintf(text, size, "%lld.%lld %s", (long long)tenths / 10, (long long)tenths % 10, units[unit]);
+}
+
+int y2_choose_storage(y2_program *p, const char *title, char storage[12]) {
+    for (;;) {
+        y2_storage there[2];
+        y2_item items[2] = {{0}};
+        char notes[2][40];
+        int count = y2_music_storages(p, there), start = 0;
+        if (count < 1) {
+            int said = y2_message(p, title, count ? y2_music_problem(errno) : "No storage available.");
+            return said == Y2_MUST_END ? said : Y2_WENT_BACK;
+        }
+        for (int i = 0; i < count; i++) {
+            char free[24];
+            y2_size_text(there[i].free, free, sizeof(free));
+            snprintf(notes[i], sizeof(notes[i]), "%s free", free);
+            items[i] = (y2_item){.label = there[i].name, .note = there[i].problem ? "Not now" : notes[i]};
+            if (!strcmp(there[i].id, storage)) start = i;
+        }
+        int at = y2_menu(p, title, items, count, start);
+        if (at < 0) return at;
+        if (!there[at].problem) { memcpy(storage, there[at].id, sizeof(there[at].id)); return 0; }
+        if (y2_message(p, there[at].name, there[at].problem) == Y2_MUST_END) return Y2_MUST_END;
+    }
+}
+
 void y2_working(y2_program *p, const char *text, int part) {
     int middle = y2_height(p) / 2, width = y2_width(p) - 4 * EDGE;
     y2_fill(p, 0, 0, y2_width(p), y2_height(p), y2_style.background);
-    y2_text(p, (y2_width(p) - y2_text_width(text, Y2_NORMAL)) / 2, middle - 36, text, y2_style.text);
+    int wide = y2_text_width(text, Y2_NORMAL), room = y2_width(p) - 2 * EDGE;
+    line(p, wide > room ? EDGE : (y2_width(p) - wide) / 2, middle - 36, text, room, y2_style.text, Y2_NORMAL);
     if (part >= 0) {
         y2_fill(p, 2 * EDGE, middle + 12, width, 8, 0x232a31);
         y2_fill(p, 2 * EDGE, middle + 12, width * (part > 100 ? 100 : part) / 100, 8, y2_style.accent);

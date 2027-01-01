@@ -84,7 +84,7 @@ pub(super) fn archived(path: &str) -> &str {
 }
 
 /// Files copied whole (logs keep their newest end). Globs are bounded by `Root::glob`.
-pub(super) const FILES: [&str; 73] = [
+pub(super) const FILES: [&str; 79] = [
     "/sys/fs/pstore/*",
     "/data/logs/system.log",
     "/data/logs/system.log.0",
@@ -127,6 +127,7 @@ pub(super) const FILES: [&str; 73] = [
     "/sys/devices/platform/11200000.usb/uart_switch",
     "/data/system/platform/boot.json",
     "/data/system/platform/previous-boot-evidence.json",
+    // Not the older halves of these two: up to 10 MB, they doubled a report (receiver: 40 MiB a day).
     "/data/system/platform/power-journal.jsonl",
     "/data/system/platform/sleep-diagnostics.jsonl",
     "/data/system/platform/suspend-last.json",
@@ -142,6 +143,10 @@ pub(super) const FILES: [&str; 73] = [
     "/data/system/platform/power-profile.json",
     "/data/system/platform/wifi-journal*.jsonl",
     "/data/system/platform/bluetooth-journal*.jsonl",
+    // How programs ended, failed USB copies.
+    "/data/system/platform/program-exits*.jsonl",
+    "/data/system/platform/program-last.json",
+    "/data/system/platform/usb-journal*.jsonl",
     "/data/system/platform/retained/*.tar",
     "/data/updates/*.json",
     "/data/updates/current/manifest.json",
@@ -157,9 +162,14 @@ pub(super) const FILES: [&str; 73] = [
     STARTUP_MEMORY,
     STARTUP_LOG,
     "/data/logs/session/*",
+    // The launcher's output. An app's stays out: it may print anything, a song's name too; how it
+    // ended is in program-exits.jsonl.
+    "/data/logs/session/y2-home/startup-last.jsonl",
     "/data/reborn/logs/*.jsonl",
     "/data/reborn/logs/panic-last.json",
+    y2p_contract::reports::INCIDENT,
     "/data/reborn/diagnostics/*.tar.gz",
+    "/data/system/platform/update-journal*.jsonl",
 ];
 
 /// Names looked at in one of the player's folders, and paths taken (as `Root::glob`).

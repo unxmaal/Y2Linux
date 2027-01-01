@@ -27,7 +27,7 @@ use y2p_core::{
 pub(super) const PROTECT_OFF: &str = "/data/system/platform/sd-always-writable"; // owner switch: the old rw mount
 pub(super) const SD_WRITE: &str = "/run/y2/sd-write.json";
 const WRITE_HOLD_MAX: i64 = 600;
-const WRITE_HOLDERS: [&str; 4] = ["usb", "reborn", "report", "radiofw"];
+const WRITE_HOLDERS: [&str; 5] = ["usb", "reborn", "report", "radiofw", "app"];
 
 /// Holder → monotonic end time.
 type Holders = BTreeMap<String, f64>;
@@ -206,6 +206,17 @@ pub(crate) fn player_writes(root: &Root) -> bool {
     mount.is_some_and(|mount| {
         writers(root, &mount).is_ok_and(|holders| holders.keys().any(|holder| holder != "usb"))
     })
+}
+
+/// Why the card can't be written now, as [`write_window`] would say it, without a wait or a change.
+pub fn unwritable(root: &Root) -> Option<&'static str> {
+    let (claim, mount) = sd_state(root);
+    match (mount, claim.read_only()) {
+        (None, _) => Some("not_mounted"),
+        (_, Some(ReadOnly::Checking)) => Some("card_being_checked"),
+        (_, Some(ReadOnly::ReadWrite | ReadOnly::Protected)) => None,
+        _ => Some("card_has_errors"),
+    }
 }
 
 /// Whether `protect` has work: a protected card still mounted read-write with no live window. The

@@ -34,6 +34,10 @@ int main(void) {
     printf("%d %d\n", fd, errno == EACCES);
     printf("%d ", y2i_volume(NULL, 5));
     printf("%d\n", y2i_output(NULL));
+    fd = y2i_listening(NULL);
+    printf("%d ", fd >= 0);
+    fd = y2i_listening(NULL);
+    printf("%d %d\n", fd, errno == ENOENT);
     return 0;
 }
 '''
@@ -65,10 +69,13 @@ class ManifestTest(unittest.TestCase):
     def test_a_good_one_has_no_problem_and_each_mistake_is_named(self):
         self.assertEqual(y2app.manifest_problems(GOOD), [])
         self.assertEqual(y2app.manifest_problems({**GOOD, 'permissions': ['sound', 'files']}), [])
+        self.assertEqual(y2app.manifest_problems({**GOOD, 'api': 4, 'buttons': 'game'}), [])
         for change, word in [({'id': 'Tool'}, '"id"'), ({'id': '../x'}, '"id"'), ({'name': ''}, '"name"'),
-                             ({'api': 3}, '"api"'), ({'api': True}, '"api"'), ({'exec': '../sh'}, '"exec"'), ({'exec': '/bin/sh'}, '"exec"'),
+                             ({'api': 6}, '"api"'), ({'api': True}, '"api"'), ({'exec': '../sh'}, '"exec"'), ({'exec': '/bin/sh'}, '"exec"'),
                              ({'permissions': ['root']}, '"permissions"'), ({'permissions': ['sound', 'sound']}, 'twice'),
                              ({'permissions': [[]]}, '"permissions"'), ({'api': 1, 'permissions': ['sound']}, '"api": 2'),
+                             ({'permissions': ['music']}, '"api": 3'),
+                             ({'buttons': 'game'}, '"api": 4'), ({'api': 4, 'buttons': 'all'}, '"buttons"'),
                              ({'role': 'home'}, 'full_access'), ({'power': 'program'}, 'unknown field'), ({'description': 'x' * 201}, '"description"')]:
             said = y2app.manifest_problems({**GOOD, **change})
             self.assertTrue(any(word in text for text in said), (change, said))
@@ -152,6 +159,9 @@ class SimulatorTest(unittest.TestCase):
     def test_a_crash_is_told(self):
         with tempfile.TemporaryDirectory() as work:
             app = y2app.new('Crash', Path(work))
+            # What AI tools read; the app itself is without them.
+            self.assertEqual((app / 'AGENTS.md').read_bytes(), (SDK / 'app-agents.md').read_bytes())
+            self.assertEqual((app / 'CLAUDE.md').read_text(), '@AGENTS.md\n')
             (app / 'main.c').write_text('#include <stdlib.h>\nint main(void) { char *a = malloc(1); return a[atoi("7")]; }\n')
             self.assertRaisesRegex(y2app.Problem, 'stopped with an error', y2app.simulate, app, 'end')
 
@@ -170,14 +180,16 @@ class SessionTest(unittest.TestCase):
             listener.listen()
 
             def session():
-                for _ in range(4):
+                for _ in range(6):
                     talk, _ = listener.accept()
                     with talk:
                         asked = json.loads(talk.recv(4096))
                         heard.append(asked)
-                        if asked.get('path', '').startswith('sd/'):
+                        if asked.get('path', '').startswith('sd/') or asked['op'] == 'listening' and asked not in heard[:-1]:
                             with open(folder / 'words') as words:
                                 socket.send_fds(talk, [b'{"ok":true}\n'], [words.fileno()])
+                        elif asked['op'] == 'listening':
+                            talk.sendall(b'{"ok":false,"reason":"no_history"}\n')
                         elif asked['op'] == 'file':
                             talk.sendall(b'{"ok":false,"reason":"not_allowed"}\n')
                         else:
@@ -188,15 +200,15 @@ class SessionTest(unittest.TestCase):
                                   capture_output=True, text=True, timeout=30)
             thread.join(5)
             listener.close()
-        self.assertEqual(done.stdout, 'words of a file\n-1 1\n45 2\n')
+        self.assertEqual(done.stdout, 'words of a file\n-1 1\n45 2\n1 -1 1\n')
         self.assertEqual(heard, [{'op': 'file', 'path': 'sd/a "b"\\\n.txt'}, {'op': 'file', 'path': 'data/secret'},
-                                 {'op': 'volume', 'change': 5}, {'op': 'sound'}])
+                                 {'op': 'volume', 'change': 5}, {'op': 'sound'}, {'op': 'listening'}, {'op': 'listening'}])
 
 
 @unittest.skipUnless(arm_compiler(), 'needs an ARM compiler (Y2_CC)')
 class BuildTest(unittest.TestCase):
     def test_every_example_builds_the_same_twice_and_passes_its_own_check(self):
-        for example in ('hello', 'metronome', 'reader', 'news'):
+        for example in ('hello', 'metronome', 'reader', 'news', 'music-sync'):
             with tempfile.TemporaryDirectory() as work:
                 made = []
                 for place in ('a', 'b'):

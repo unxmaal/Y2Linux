@@ -3,7 +3,7 @@
 Players that opted in send scrubbed error reports (`platform/crates/y2-platform/src/commands/reports/`) to a Cloudflare
 Worker at `https://reports.schulzcode.dev/v1/report`, which keeps them in a private R2 bucket for 180 days. The
 maintainer downloads them with `fetch.py`, on the PC or on the home server. Design and privacy rules:
-[ERROR-REPORTS-PLAN](../../docs/planning/ERROR-REPORTS-PLAN.md); user guide: [ERROR-REPORTS](../../docs/ERROR-REPORTS.md).
+[ERROR-REPORTS-PLAN](../../docs/design/error-reports.md); user guide: [ERROR-REPORTS](../../docs/ERROR-REPORTS.md).
 
 | File | What it is |
 | --- | --- |
@@ -12,7 +12,8 @@ maintainer downloads them with `fetch.py`, on the PC or on the home server. Desi
 | `worker/test/worker.test.js` | `node --test` in `worker/` (Node 20+, no packages) |
 | `new_upload_key.py` | Makes the build-wide upload key, once |
 | `fetch.py` | Downloads new reports from R2 (S3 API, standard library only) |
-| `summary.py` | A few lines per report: release, radio firmware, Wi-Fi/Bluetooth (and their switches), battery, storage, Reborn's startup failure (`--pending` for what REVIEWED.md lacks) |
+| `summary.py` | A few lines per report: release, radio firmware, Wi-Fi/Bluetooth (and their switches), battery, storage, Reborn's startup failure (`--pending` for what REVIEWED.md lacks), the known fault it looks like and a draft of its REVIEWED.md row |
+| `faults.py` | The known faults and their traces. A new fault with a clear trace gets a line here; a report that shows a fault after its fix is marked |
 | `sleep_replay.py` | Judges the sleep decisions in a report's power journal again with this checkout's rules and names each that differs (needs cargo) |
 
 ## What the Worker checks
@@ -57,6 +58,7 @@ Needs Node 20 or newer (`npx` fetches wrangler) and the Cloudflare account that 
    expiry (step 2 logs in first):
    ```sh
    npx wrangler r2 bucket lifecycle add y2linux-reports delete-after-180-days reports/ --expire-days 180
+   npx wrangler r2 bucket lifecycle add y2linux-reports delete-weekly-after-180-days weekly/ --expire-days 180
    npx wrangler r2 bucket lifecycle list y2linux-reports
    ```
 2. **Log in** from `tools/reports/worker`:

@@ -1,13 +1,15 @@
 # Coding standard: Y2Linux platform and Y2Reborn
 
+Making an app? Its standard is [What makes a good app](developer/APP-STANDARD.md).
+
 Production code only. This is how the platform (`platform/crates`) and Reborn (`../Y2Reborn`) are written since
 Beta 9.1; every rule below is already true of the code, and the gate keeps it so. New code meets it from its first
 commit; old code that does not is listed in the ratchet's baseline and only ever gets better.
 
 ## 1. What the gate enforces
 
-`tools/development/platform-gate.sh` must print `GATE OK` before any commit (Reborn work included: the gate
-builds Reborn's contract test and measures Reborn's code). It runs:
+`tools/development/platform-gate.sh` must print `GATE OK` before any commit (Reborn work included). It takes about a
+minute and runs, side by side:
 
 | Check | Rule |
 | --- | --- |
@@ -18,6 +20,10 @@ builds Reborn's contract test and measures Reborn's code). It runs:
 | `cargo test` and the golden suites | no failure; every recorded answer of every command unchanged unless re-recorded on purpose |
 | `tools/development/record-compat.py` | an older build can still read every /data record this one writes |
 | Reborn contract test | Reborn reads every recorded platform answer as before |
+| Reborn's own checks | `cargo fmt`, `cargo clippy --workspace --all-targets` and `cargo test --workspace` in the Y2Reborn folder beside this one |
+
+It formats the code itself and names the files it changed: stage those again. SDK, bots, tools and documentation have
+their own check, `tools/development/tool-tests.py` ([tests](../tests/README.md)).
 
 Reborn on its own: `cargo fmt --all`, `cargo clippy --workspace --all-targets` (no warning), `cargo test
 --workspace` (no failure), then the gate.

@@ -8,7 +8,7 @@ It is for owners of a Y2 who want gapless playback, Cover Flow, audiobooks, Blue
 that needs no account and no phone. Stock Android can be put back later.
 
 <p align="center">
-  <img src="docs/images/reborn-hero.png" alt="Reborn on the Y2: the Home screen, Now Playing with its progress wave, and Cover Flow" width="100%">
+  <img src="docs/images/reborn-hero.png" alt="Reborn on the Y2 showing Home, Now Playing and Cover Flow" width="100%">
 </p>
 
 ## Features
@@ -26,7 +26,7 @@ that needs no account and no phone. Stock Android can be put back later.
 
 ## What this fork adds
 
-This repository is a fork of [SchulzCode/Y2Linux](https://github.com/SchulzCode/Y2Linux), based on its 1.0 Beta 9.3.81.
+This repository is a fork of [SchulzCode/Y2Linux](https://github.com/SchulzCode/Y2Linux), based on its 1.0 Beta 10.4.10.
 The picture compares the two as of 29 December 2026.
 
 <p align="center">
@@ -231,16 +231,16 @@ and the [coding standard](docs/CODING-STANDARD.md). Documentation starts at
 
 ### Components
 
-| | 1.0 Beta 9.3.81 (Baseline 344) |
+| | 1.0 Beta 10.4.10 (Baseline 379) |
 | --- | --- |
-| Git tag (both repositories) | `baseline-344` (previous: `baseline-343`), in upstream's repositories |
-| Release / kernel | `1.0.0-beta.9.3.81` / `6.18.56-y2linux-1.0.0-beta.9.3.81` (Linux 6.18 long-term line) |
-| Root filesystem | `2026.08-platform-v1.367` (Buildroot 2026.08) |
+| Git tag (both repositories) | `baseline-379` (previous: `baseline-376`), in upstream's repositories |
+| Release / kernel | `1.0.0-beta.10.4.10` / `6.18.71-y2linux-1.0.0-beta.10.4.10` (Linux 6.18 long-term line) |
+| Root filesystem | `2026.08-platform-v1.399` (Buildroot 2026.08.3) |
 | Platform | `y2-platform` (Rust 1.99): battery, sleep, Wi-Fi, Bluetooth, storage, update, USB and report services |
-| Player | Y2Reborn 1.0.0-beta.9.3.81 (Rust 1.99, OpenGL ES on the Mali-400 GPU through DRM and Lima, FFmpeg, SQLite) |
+| Player | Y2Reborn 1.0.0-beta.10.4.10 (Rust 1.99, OpenGL ES on the Mali-400 GPU through DRM and Lima, FFmpeg, SQLite) |
 | Bluetooth codecs | SBC, AAC (fdk-aac-free) and LDAC |
-| Main components | GCC 15.3 / glibc 2.44, Mesa 26.2.4, FFmpeg 9.0.2, BlueZ 5.87, OpenSSL 4.0.3 |
-| Upstream's release | Y2Linux `5398c12a`, Y2Reborn `f75a24ee` ([Beta 9.3.81 report](docs/validation/Y2-LINUX-1.0-BETA-9.3.81.md)) |
+| Main components | GCC 15.3 / glibc 2.44, Mesa 26.2.8, FFmpeg 9.0.3, BlueZ 5.88, OpenSSL 4.0.4 |
+| Upstream's release | Y2Linux `c5446181`, Y2Reborn `fd27f81a` ([Beta 10.4.10 report](docs/validation/Y2-LINUX-1.0-BETA-10.4.10.md)) |
 
 ### Source tree
 

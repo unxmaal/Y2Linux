@@ -107,6 +107,48 @@ impl Failed {
 
 const RESTART: &str = "{\"action\":\"reboot\",\"reason\":\"update\"}\n";
 
+/// As [`failed`], in the update's `boots`-th start.
+fn failed_in(boots: i64) -> Failed {
+    let player = failed();
+    player.fixture.put_json(
+        "/data/updates/state.json",
+        &json!({"schema": 2, "state": "PendingHealth", "health_boots": boots}),
+    );
+    player
+}
+
+#[test]
+fn a_first_start_without_a_picture_restarts_into_a_second_and_that_one_goes_back() {
+    let first = failed_in(1);
+    let answer = health_ack(&first.fixture.root).ok().unwrap();
+    assert_eq!(answer["state"], json!("PendingHealth"));
+    assert_eq!(first.restart().as_deref(), Some(RESTART));
+    assert!(first.fixture.calls().is_empty(), "no rollback is asked");
+    let second = failed_in(2);
+    assert_eq!(second.pass()["state"], json!("RollbackPending"));
+    assert_eq!(second.fixture.calls().len(), 2);
+    assert_eq!(second.restart().as_deref(), Some(RESTART));
+}
+
+#[test]
+fn a_picture_that_comes_while_the_second_start_waits_has_its_full_time() {
+    let player = failed_in(1);
+    player.awake("playing");
+    let pass = || health_ack(&player.fixture.root).ok().unwrap();
+    assert_eq!(pass()["reason"], json!("player_in_use"));
+    player.fixture.put_json(
+        "/run/y2/application-ready.json",
+        &json!({"boot_id": "boot-a", "first_frame": true}),
+    );
+    player.clock.advance(170 * SECOND);
+    assert_eq!(pass()["state"], json!("PendingHealth"));
+    assert!(player.fixture.calls().is_empty() && player.restart().is_none());
+    // A picture with no healthy answer behind it is the update's own fault.
+    player.clock.advance(20 * SECOND);
+    assert_eq!(pass()["state"], json!("RollbackPending"));
+    assert_eq!(player.fixture.calls().len(), 2);
+}
+
 #[test]
 fn a_failed_update_restarts_at_once_when_nothing_plays() {
     for reason in ["retry_wait", "requested", "screen_on", "headset_pause"] {

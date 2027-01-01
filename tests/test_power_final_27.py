@@ -261,6 +261,52 @@ int main(void)
         self.assertLess(guard, transfer.index('dsi_mode = readl(dsi->regs + DSI_MODE_CTRL);'))
         self.assertIn('return -EIO;', transfer[guard:guard + 400])
 
+    def test_lost_dsi_writes_are_noticed_and_written_again(self):
+        # F97: the timing check passes on LK's old values; the interrupt enable stays 0 and
+        # every first screen-off of such a boot failed (-62).
+        dsi = (ROOT / 'kernel/patches/0017-mt6582-dsi.patch').read_text()
+        poweron = dsi[dsi.index('+	lag = dsi->driver_data->mt6582 && y2_dsi_reads_lag(dsi);'):]
+        poweron = poweron[:poweron.index('+		dsi->y2_regs_lag = lag;')]
+        lost = poweron[poweron.index('!lag && readl(dsi->regs + DSI_INTEN) != Y2_DSI_INTS'):]
+        self.assertLess(lost.index('if (unset <= 3) {'), lost.index('goto y2_retry;'))
+        sample = dsi[dsi.index('+static void y2_scanout_sample('):]
+        sample = sample[:sample.index('\n+}\n')]
+        self.assertIn('writel(Y2_DSI_INTS, dsi->regs + DSI_INTEN);', sample)
+
+    def test_no_dsi_register_is_read_while_its_clocks_are_off(self):
+        # Until 10.4 a dump of all 128 DSI registers followed the parking, with both DSI clocks
+        # off. Every read answered 0000000a and on 3 boots in 10 the register port stayed one
+        # answer behind (F17, F89, F96). The handler reads registers too, so the line is closed
+        # whenever the clocks are.
+        dsi = (ROOT / 'kernel/patches/0017-mt6582-dsi.patch').read_text()
+        added = '\n'.join(line[1:] for line in dsi.splitlines() if line[:1] == '+')
+        self.assertEqual(added.count('y2_snapshot(dsi, '), 1)
+        self.assertLess(added.index('y2_snapshot(dsi, 0, 0);'), added.index('ret = mt6582_dsi_park(dsi);'))
+        self.assertIn('dsi->driver_data->mt6582 ? IRQF_NO_AUTOEN : IRQF_TRIGGER_NONE', added)
+        flat = '\n'.join(line[1:] for line in dsi.splitlines() if line[:1] in ('+', ' '))
+        poweron = flat[flat.index('y2_dsi_irq_gate(dsi, true);'):]
+        self.assertLess(poweron.index('y2_dsi_irq_gate(dsi, true);'), poweron.index('mtk_dsi_enable(dsi);'))
+        for piece in flat.split('y2_dsi_irq_gate(dsi, false);')[1:]:
+            self.assertRegex(piece, r'\A\s*clk_disable_unprepare\(dsi->(digital|engine)_clk\);')
+        self.assertEqual(flat.count('y2_dsi_irq_gate(dsi, false);'), 4)
+
+    def test_a_lost_clock_lane_is_set_again_before_the_start(self):
+        # All 16 boots without the clock lane's high-speed bit had no picture at all.
+        dsi = (ROOT / 'kernel/patches/0017-mt6582-dsi.patch').read_text()
+        confirm = dsi[dsi.index('+static void y2_dsi_confirm_hs('):]
+        confirm = confirm[:confirm.index('\n+}\n')]
+        self.assertIn('while (!mtk_dsi_clk_hs_state(dsi) && writes < 5) {', confirm)
+        enable = dsi[dsi.index('+		y2_dsi_confirm_hs(dsi);'):]
+        self.assertLess(enable.index('y2_dsi_confirm_hs(dsi);'), enable.index('mtk_dsi_start(dsi);'))
+
+    def test_the_sampler_dumps_no_register_blocks(self):
+        # F96: CPU0 locked up on double-read boots about when such a dump was due.
+        dsi = (ROOT / 'kernel/patches/0017-mt6582-dsi.patch').read_text()
+        sample = dsi[dsi.index('+static void y2_scanout_sample('):]
+        sample = sample[:sample.index('\n+}\n')]
+        self.assertNotIn('y2_snapshot(', sample)
+        self.assertIn('READ_ONCE(y2_dsi_twice) ? 1 : 4', sample)
+
     def test_an_enabled_dsi_without_frames_is_restarted_at_most_twice(self):
         # F17 (3e55b45e): DSI idle (status 0) and vblank stuck at 1 from the
         # first modeset; no screen-off ever cycled it, which cleared 51f3b06d.
@@ -271,11 +317,13 @@ int main(void)
         check = check[:check.index('return;')]
         self.assertIn('dsi->y2_restarts < 2', check)
         self.assertIn('drm_crtc_vblank_count(dsi->y2_crtc) - dsi->y2_vblank_start < 2', check)
-        self.assertIn('!(readl(dsi->regs + DSI_INTSTA) & DSI_BUSY)', check)   # a streaming DSI is busy
+        # 58db8859: an engine that waits for a lost clock lane reads busy and never streams, so
+        # the missing frames decide alone; busy or idle is only logged.
+        self.assertNotIn('DSI_BUSY', check[:check.index('dsi->y2_restarts++;')])
         self.assertLess(check.index('dsi->y2_restarts++;'), check.index('y2_dsi_restart(dsi);'))
         self.assertIn('schedule_delayed_work(&dsi->y2_sample, msecs_to_jiffies(250));', check)
         restart = dsi[dsi.index('+static void y2_dsi_restart(struct mtk_dsi *dsi)\n'):]
-        restart = restart[:restart.index('\n+}\n')]
+        restart = re.split(r'\n[+ ]}\n', restart)[0]
         order = ['mtk_dsi_stop(dsi);', 'phy_power_off(dsi->phy);', 'dsi->refcount = 0;',
                  'mtk_dsi_poweron(dsi);', 'mtk_output_dsi_enable(dsi);']
         self.assertEqual([restart.index(s) for s in order], sorted(restart.index(s) for s in order))

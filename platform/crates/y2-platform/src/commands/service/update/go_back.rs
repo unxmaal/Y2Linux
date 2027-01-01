@@ -105,6 +105,15 @@ fn player_in_use(root: &Root) -> bool {
 /// One pass after the check gave up at `deadline` of this boot. The power daemon keeps one intent per
 /// boot: a shutdown for the battery that is already on its way stays.
 pub(super) fn go_back(root: &Root, deadline: f64) -> Result<Value> {
+    restart(root, deadline, "RollbackPending")
+}
+
+/// The same restart, into the same update's second and last start.
+pub(super) fn second_try(root: &Root, deadline: f64) -> Result<Value> {
+    restart(root, deadline, "PendingHealth")
+}
+
+fn restart(root: &Root, deadline: f64, state: &str) -> Result<Value> {
     let (now, boot) = (root.clock().monotonic(), root.boot_id());
     let last: Wait = lenient::read(root.json_object(WAIT));
     let sectors = sectors_written(root);
@@ -116,7 +125,7 @@ pub(super) fn go_back(root: &Root, deadline: f64) -> Result<Value> {
         "player_in_use"
     } else {
         rpc(root, restart_mode(root))?;
-        return Ok(json!({"state": "RollbackPending"}));
+        return Ok(json!({"state": state}));
     };
     let wait = Wait {
         boot_id: boot.into(),
@@ -125,5 +134,5 @@ pub(super) fn go_back(root: &Root, deadline: f64) -> Result<Value> {
         written_s: Some(written),
     };
     atomic_json(&root.path(WAIT), &wait, false)?;
-    Ok(json!({"state": "RollbackPending", "reason": reason}))
+    Ok(json!({"state": state, "reason": reason}))
 }

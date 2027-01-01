@@ -5,6 +5,10 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <sys/socket.h>
+#include <poll.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -306,6 +310,11 @@ static void mixed(y2_sound *s, int16_t *out, int frames) {
     }
     s->mixed += frames;
 }
+/* It would begin by itself only when it is full. */
+static void begin(y2_sound *s) {
+    enum { PREPARED = 2 };
+    if (!s->silent && s->state(s->pcm) == PREPARED) s->begin(s->pcm);
+}
 /* Frames given and not heard yet; after a gap the output is made ready again. */
 static int waiting(y2_sound *s) {
     if (s->silent) {
@@ -320,9 +329,14 @@ static int waiting(y2_sound *s) {
     }
     return room > s->size ? 0 : s->size - (int)room;
 }
+int y2_sound_waiting(y2_sound *s) {
+    int frames = waiting(s);
+    if (frames > 0) begin(s);
+    return frames;
+}
 int64_t y2_play_clock(const y2_sound *s) { return s->mixed; }
 int y2_play_on(y2_sound *s) {
-    enum { PART = 256, PREPARED = 2, AHEAD_MS = 80 };
+    enum { PART = 256, AHEAD_MS = 80 };
     int16_t part[2 * PART];
     int left = waiting(s);
     if (left < 0) return -1;
@@ -332,8 +346,7 @@ int y2_play_on(y2_sound *s) {
         if (took < 0) return -1;
         if (took < PART) break;
     }
-    /* It would begin by itself only when it is full. */
-    if (!s->silent && s->state(s->pcm) == PREPARED) s->begin(s->pcm);
+    begin(s);
     int count = 0;
     for (int i = 0; i < VOICES; i++) count += s->voices[i].id != 0;
     return count;
@@ -342,24 +355,37 @@ int y2_play_on(y2_sound *s) {
 /* ---- The web ---- */
 
 #define BODY_MAX (8u << 20)
-struct body { char *data; size_t used, room; };
-static size_t take(char *part, size_t one, size_t count, void *to) {
-    struct body *body = to;
-    size_t size = one * count;
-    if (size > BODY_MAX - body->used) return 0;
-    if (body->used + size + 1 > body->room) {
-        size_t room = (body->used + size + 1) * 2;
-        char *more = realloc(body->data, room);
-        if (!more) return 0;
-        body->data = more; body->room = room;
-    }
-    memcpy(body->data + body->used, part, size);
-    body->used += size; body->data[body->used] = 0;
-    return size;
+enum { CONTENT_TYPE = 0x100012, CONTENT_LENGTH = 0x60000F, RESPONSE_CODE = 0x200002 };   /* <curl/curl.h> */
+typedef struct {
+    y2i_answer *answer;
+    void *ask;
+    int (*info)(void *, int, ...);
+    bool begun;
+    int error;                       /* why it was stopped here, or 0 */
+} transfer;
+static void begin_answer(transfer *t) {
+    const char *type = NULL;
+    t->begun = true;
+    t->answer->length = -1;
+    t->info(t->ask, RESPONSE_CODE, &t->answer->status);
+    t->info(t->ask, CONTENT_LENGTH, &t->answer->length);
+    if (!t->info(t->ask, CONTENT_TYPE, &type) && type) snprintf(t->answer->type, sizeof(t->answer->type), "%s", type);
 }
-static int go_on(void *p, int64_t a, int64_t b, int64_t c, int64_t d) {
-    (void)p; (void)a; (void)b; (void)c; (void)d;
-    return y2i_ended;
+static size_t hand_on(char *part, size_t one, size_t count, void *to) {
+    transfer *t = to;
+    size_t size = one * count;
+    if (!t->begun) begin_answer(t);
+    errno = 0;
+    if (!size || t->answer->take(t->answer->with, part, size)) return size;
+    t->error = errno ? errno : EIO;
+    return 0;
+}
+static int go_on(void *with, int64_t all, int64_t have, int64_t c, int64_t d) {
+    (void)c; (void)d;
+    transfer *t = with;
+    if (!y2i_ended && (!t->answer->go_on || t->answer->go_on(t->answer->with, have, all))) return 0;
+    t->error = ECANCELED;
+    return 1;
 }
 char *y2_url_text(const char *text) {
     char *out = malloc(3 * strlen(text) + 1), *to = out;
@@ -374,34 +400,30 @@ char *y2_url_text(const char *text) {
 /* Nothing in a header or method may begin another line. */
 static bool one_line(const char *text) { return !strpbrk(text, "\r\n"); }
 
-int y2_fetch(y2_program *p, const char *url, char **body, size_t *size) { return y2_request(p, url, NULL, body, size); }
-int y2_request(y2_program *p, const char *url, const y2_ask *with, char **body, size_t *size) {
+int y2i_web(y2_program *p, const char *url, const y2_ask *with, y2i_answer *answer) {
     /* <curl/curl.h> */
     enum { WRITEDATA = 10001, URL = 10002, USERAGENT = 10018, ACCEPT_ENCODING = 10102, WRITEFUNCTION = 20011,
            POSTFIELDS = 10015, HTTPHEADER = 10023, CUSTOMREQUEST = 10036, NOBODY = 44, POST = 47, POSTFIELDSIZE = 60, LOW_SPEED_LIMIT = 19, LOW_SPEED_TIME = 20, NOPROGRESS = 43, FOLLOWLOCATION = 52, MAXREDIRS = 68,
-           CONNECTTIMEOUT = 78, NOSIGNAL = 99, XFERINFOFUNCTION = 20219, PROTOCOLS_STR = 10318,
-           REDIR_PROTOCOLS_STR = 10319, RESPONSE_CODE = 0x200002 };
+           CONNECTTIMEOUT = 78, NOSIGNAL = 99, XFERINFODATA = 10057, XFERINFOFUNCTION = 20219, PROTOCOLS_STR = 10318,
+           REDIR_PROTOCOLS_STR = 10319 };
     static void *curl;
     void *(*init)(void);
-    int (*set)(void *, int, ...), (*perform)(void *), (*info)(void *, int, ...);
+    int (*set)(void *, int, ...), (*perform)(void *);
     void (*cleanup)(void *), (*forget)(void *);
     void *(*add)(void *, const char *), *headers = NULL;
     const char *(*words)(int);
-    *body = NULL;
-    if (size) *size = 0;
+    transfer t = {.answer = answer};
     for (const char *const *h = with ? with->headers : NULL; h && *h; h++)
         if (!one_line(*h)) { errno = EINVAL; return -1; }
     if (with && ((with->method && !one_line(with->method)) || with->size > BODY_MAX)) { errno = EINVAL; return -1; }
     if (!y2i_online(p)) { errno = EACCES; return -1; }
     if (!curl) curl = library("libcurl.so.4");
     if (!curl || !find(curl, "curl_easy_init", &init) || !find(curl, "curl_easy_setopt", &set)
-        || !find(curl, "curl_easy_perform", &perform) || !find(curl, "curl_easy_getinfo", &info)
+        || !find(curl, "curl_easy_perform", &perform) || !find(curl, "curl_easy_getinfo", &t.info)
         || !find(curl, "curl_slist_append", &add) || !find(curl, "curl_slist_free_all", &forget)
         || !find(curl, "curl_easy_cleanup", &cleanup) || !find(curl, "curl_easy_strerror", &words)) return -1;
-    void *ask = init();
+    void *ask = t.ask = init();
     if (!ask) { errno = ENOMEM; return -1; }
-    struct body answer = {0};
-    long status = -1;
     set(ask, URL, url); set(ask, USERAGENT, "Y2Linux-app"); set(ask, ACCEPT_ENCODING, "");
     set(ask, PROTOCOLS_STR, "http,https"); set(ask, REDIR_PROTOCOLS_STR, "http,https");
     if (with) {
@@ -417,16 +439,74 @@ int y2_request(y2_program *p, const char *url, const y2_ask *with, char **body, 
     }
     /* What an app sends goes to the address it named and to no other. */
     set(ask, FOLLOWLOCATION, with ? 0L : 1L); set(ask, MAXREDIRS, 5L); set(ask, NOSIGNAL, 1L);
-    set(ask, CONNECTTIMEOUT, 20L); set(ask, LOW_SPEED_LIMIT, 1L); set(ask, LOW_SPEED_TIME, 20L);
-    set(ask, WRITEFUNCTION, take); set(ask, WRITEDATA, &answer);
-    set(ask, NOPROGRESS, 0L); set(ask, XFERINFOFUNCTION, go_on);
+    set(ask, CONNECTTIMEOUT, 8L); set(ask, LOW_SPEED_LIMIT, 1L); set(ask, LOW_SPEED_TIME, 20L);
+    set(ask, WRITEFUNCTION, hand_on); set(ask, WRITEDATA, &t);
+    set(ask, NOPROGRESS, 0L); set(ask, XFERINFOFUNCTION, go_on); set(ask, XFERINFODATA, &t);
     int failed = perform(ask);
-    if (failed) fprintf(stderr, "y2_fetch: %s\n", words(failed));
-    else info(ask, RESPONSE_CODE, &status);
+    if (failed && !t.error) fprintf(stderr, "y2_fetch: %s\n", words(failed));
+    if (!failed && !t.begun) begin_answer(&t);
     cleanup(ask);
     if (headers) forget(headers);
-    if (failed) { free(answer.data); errno = EIO; return -1; }
-    *body = answer.data ? answer.data : calloc(1, 1);
-    if (size) *size = answer.used;
-    return (int)status;
+    if (failed) { errno = t.error ? t.error : EIO; return -1; }
+    return (int)answer->status;
+}
+
+struct body { char *data; size_t used, room; };
+static bool keep_body(void *to, const char *part, size_t size) {
+    struct body *body = to;
+    if (size > BODY_MAX - body->used) { errno = EIO; return false; }
+    if (body->used + size + 1 > body->room) {
+        size_t room = (body->used + size + 1) * 2;
+        char *more = realloc(body->data, room);
+        if (!more) return false;
+        body->data = more; body->room = room;
+    }
+    memcpy(body->data + body->used, part, size);
+    body->used += size; body->data[body->used] = 0;
+    return true;
+}
+int y2_fetch(y2_program *p, const char *url, char **body, size_t *size) { return y2_request(p, url, NULL, body, size); }
+int y2_request(y2_program *p, const char *url, const y2_ask *with, char **body, size_t *size) {
+    struct body got = {0};
+    y2i_answer answer = {.take = keep_body, .with = &got};
+    *body = NULL;
+    if (size) *size = 0;
+    int status = y2i_web(p, url, with, &answer);
+    if (status < 0) { int error = errno; free(got.data); errno = error; return -1; }
+    *body = got.data ? got.data : calloc(1, 1);
+    if (size) *size = got.used;
+    return status;
+}
+
+/* ---- The home network ---- */
+
+int y2_ask_nearby(y2_program *p, int port, const char *question, int ms,
+                  bool (*take)(void *with, const char *from, const char *answer), void *with) {
+    struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port), .sin_addr.s_addr = htonl(INADDR_BROADCAST)};
+    int count = 0, asked = 0, on = 1;
+    bool more = true;
+    if (!y2i_online(p)) { errno = EACCES; return -1; }
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
+    y2i_nearby(&to);
+    for (int64_t began = y2_ms(); more && y2_ms() - began < ms;) {
+        /* Twice: one of them may get lost in the air. */
+        if (asked < 1 || (asked < 2 && y2_ms() - began > ms / 2)) {
+            sendto(fd, question, strlen(question), 0, (const void *)&to, sizeof(to));
+            asked++;
+        }
+        struct pollfd ready = {.fd = fd, .events = POLLIN};
+        if (poll(&ready, 1, 100) < 1) continue;
+        char text[2048], host[INET_ADDRSTRLEN];
+        struct sockaddr_in from;
+        socklen_t length = sizeof(from);
+        ssize_t size = recvfrom(fd, text, sizeof(text) - 1, 0, (void *)&from, &length);
+        if (size < 1 || !inet_ntop(AF_INET, &from.sin_addr, host, sizeof(host))) continue;
+        text[size] = 0;
+        count++;
+        more = take(with, host, text);
+    }
+    close(fd);
+    return count;
 }

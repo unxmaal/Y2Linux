@@ -6,7 +6,8 @@
  *
  * One program is in front and has the screen and the buttons to itself. The player owns Power: it
  * tells the program when the screen goes dark and comes back (y2_wait handles both), puts the
- * player to sleep, and ends the program with SIGTERM. Holding Back leaves an app. */
+ * player to sleep, and ends the program with SIGTERM. Holding Back leaves an app, unless its manifest says
+ * "buttons": "game" ("api": 4): then every button is its own, and holding Power sends Y2_MENU. */
 #ifndef Y2PROGRAM_H
 #define Y2PROGRAM_H
 #include <stdbool.h>
@@ -30,14 +31,15 @@ void y2_close(y2_program *);
 int64_t y2_ms(void);
 
 enum y2_button { Y2_SELECT = 28, Y2_WHEEL_BACK = 103, Y2_PREVIOUS = 105, Y2_NEXT = 106,
-                 Y2_WHEEL_ON = 108, Y2_BACK = 158, Y2_PLAY = 164 };
+                 Y2_WHEEL_ON = 108, Y2_VOLUME_DOWN = 114, Y2_VOLUME_UP = 115, Y2_BACK = 158, Y2_PLAY = 164 };
 
 typedef enum {
     Y2_NOTHING,   /* the time passed */
     Y2_PRESSED,   /* `button` went down, or the wheel moved one step */
     Y2_RELEASED,
     Y2_REDRAW,    /* the screen is back: draw and y2_present() */
-    Y2_END        /* leave now (SIGTERM) */
+    Y2_END,       /* leave now (SIGTERM) */
+    Y2_MENU       /* Power was held in an app with "buttons": "game": show a menu that also leaves the app */
 } y2_event_kind;
 
 typedef struct { y2_event_kind kind; int button; } y2_event;
@@ -122,6 +124,93 @@ typedef struct { char name[256]; bool folder; } y2_entry;
 /* What a folder holds, sorted, folders first: the number of entries, and the entries to free(); or -1. */
 int y2_list(y2_program *, const char *name, y2_entry **entries);
 
+/* ---- What was played: permission "listening" (manifest: "api": 5; not together with "network") ---- */
+
+/* Reborn writes down what plays, skipped songs too. An app reads a copy from the moment it was opened: music stops
+ * while it is open, so nothing is missing. */
+typedef struct {
+    const char *artist, *title, *album, *album_artist, *genre;   /* "" when not known; several artists or genres: "A;B" */
+    const char *path;                /* "sd/Artist/01 Song.flac" for y2_open_file(), or "" when it isn't on the player now */
+    int year, seconds;               /* 0: not known */
+} y2_song;
+typedef enum {
+    Y2_STOPPED,                      /* paused and left there, or switched off: says nothing about the song */
+    Y2_FINISHED,
+    Y2_SKIPPED                       /* another song was wanted */
+} y2_play_end;
+typedef struct {
+    int song;                        /* in `songs` */
+    int64_t at;                      /* when it began, seconds since 1970, UTC; 0: the player didn't know the time */
+    int zone;                        /* local time was this many seconds ahead of UTC */
+    int heard;                       /* seconds that were really heard: less than the song's, or more when a part was repeated */
+    y2_play_end end;
+} y2_played;
+typedef struct {
+    const y2_song *songs;            /* those on the player, and those played before that are gone */
+    int song_count;
+    const y2_played *plays;          /* oldest first; those with no time come before the others */
+    int play_count;
+    int zone;                        /* local time now, seconds ahead of UTC */
+    bool recording;                  /* the owner has Learn from What I Play on */
+} y2_listening;
+/* Everything in one piece, for y2_listening_free(). A new player has songs and no plays: that is no error. NULL with errno
+ * set: ENOENT there is no history to read, EBADMSG it is damaged. Show y2_working() first: a large one takes a moment. */
+y2_listening *y2_listening_read(y2_program *);
+void y2_listening_free(y2_listening *);
+
+/* ---- Adding music: permission "music" (manifest: "api": 3) ----------------------------------- */
+
+/* An app has one folder of its own on each storage, "App Music/<id>", and can write, list and remove music there and
+ * nowhere else. Reborn finds what is new by itself when the app is left. A `path` is "internal/..." or "sd/...", without
+ * that folder: "sd/Artist/Album/01 Song.flac". Folders are made as needed, at most five deep. Allowed are the kinds of
+ * music Reborn plays, covers (jpg, png), lyrics (lrc) and playlists (m3u, m3u8). */
+
+typedef struct {
+    char id[12];                     /* "internal" or "sd": what a path begins with */
+    const char *name;                /* "Internal Storage" or "SD card" */
+    int64_t free, total;             /* bytes; `free` is what an app may still use */
+    const char *problem;             /* why nothing can be added now, in words, or NULL */
+} y2_storage;
+/* The storages that are there: how many, or -1 with errno set. The SD card comes and goes: ask when it matters. */
+int y2_music_storages(y2_program *, y2_storage storages[2]);
+
+/* A name for a file or folder from any text, such as a title: without what a storage can't have. To free(). */
+char *y2_music_name(const char *text);
+
+/* Load a file from the web to `path`, of any size. The status (200: it is in its place), or -1 with errno set. Anything
+ * else than 200 leaves no file, and neither does a load that ends early. `headers` may be NULL; with them it goes to this
+ * address alone, as y2_request(). `go_on` is called several times a second, or NULL: draw there, call y2_wait(p, 0), and
+ * return false to stop (errno ECANCELED). `all` is 0 while the size isn't known.
+ * An answer that is a text or JSON where music was asked for is the server's error message: -1 with errno EBADMSG. */
+int y2_music_load(y2_program *, const char *url, const char *const *headers, const char *path,
+                  bool (*go_on)(void *with, int64_t have, int64_t all), void *with);
+
+/* The same, looked at before it is kept. A server that converts a song doesn't know its size, and when its converter stops
+ * early the load still ends like a good one. So count what comes, and say at the end whether it was all. */
+typedef struct {
+    bool (*go_on)(void *with, int64_t have, int64_t all);       /* as above, or NULL */
+    void (*look)(void *with, const char *data, size_t size);    /* each piece as it comes, or NULL */
+    bool (*whole)(void *with);       /* false: keep nothing, -1 with errno EBADMSG; or NULL */
+    void *with;
+} y2_music_check;
+int y2_music_load_checked(y2_program *, const char *url, const char *const *headers, const char *path, const y2_music_check *);
+
+/* The same by hand, for what doesn't come from the web. `size` is its size, or -1. One file at a time. */
+typedef struct y2_music y2_music;
+y2_music *y2_music_add(y2_program *, const char *path, int64_t size);
+int y2_music_write(y2_music *, const void *data, size_t size);
+/* Put it in its place, over an older one of this name; or let it go. Both end it. 0, or -1 with errno set. */
+int y2_music_keep(y2_music *);
+void y2_music_drop(y2_music *);
+
+/* What the app has added to a storage ("sd"): how many files, and they, in one free(); or -1. */
+typedef struct { const char *path; int64_t size; } y2_music_file;
+int y2_music_list(y2_program *, const char *storage, y2_music_file **files);
+/* Remove a file it added, and the folders that leaves empty. */
+int y2_music_remove(y2_program *, const char *path);
+/* What the last of these (errno) means, in words for the owner. */
+const char *y2_music_problem(int error);
+
 /* ---- Sound: permission "sound" ------------------------------------------------------------- */
 
 typedef struct y2_sound y2_sound;
@@ -130,6 +219,10 @@ typedef struct y2_sound y2_sound;
 y2_sound *y2_sound_open(y2_program *, int rate, int channels);
 /* Give it frames; how many it took (it holds about 0.2 s: 0 means full, wait a little), or -1. */
 int y2_sound_write(y2_sound *, const int16_t *samples, int frames);
+/* For sound made as it is needed, such as a game's: how many frames are not heard yet, or -1 as y2_sound_write(). It begins
+ * to play what was given, however little; without it the output waits until it is full. Give more while it is under
+ * 0.06 s, and the sound stays close to the picture. */
+int y2_sound_waiting(y2_sound *);
 void y2_sound_close(y2_sound *);
 
 /* Sounds over one another, for games: start them with y2_play() and call y2_play_on() at least every 20 ms while the
@@ -168,6 +261,12 @@ typedef struct {
 int y2_request(y2_program *, const char *url, const y2_ask *, char **body, size_t *size);
 /* Text for a part of an address ("a b" becomes "a%20b"), to free(). */
 char *y2_url_text(const char *text);
+
+/* Ask the whole home network at once who is there, as some servers allow: send `question` to every device's UDP `port`, and
+ * hand over each answer that comes within `ms`, with the sender's address ("192.168.1.20"). False ends it early. How many
+ * answers came, or -1 with errno set. */
+int y2_ask_nearby(y2_program *, int port, const char *question, int ms,
+                  bool (*take)(void *with, const char *from, const char *answer), void *with);
 
 /* ---- The motor: permission "vibration" ----------------------------------------------------- */
 

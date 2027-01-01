@@ -11,7 +11,7 @@ change, and what waits until after 1.0. Contributions are measured against it; h
 played well, with a battery that lasts. Everything else (radio, audiobooks, Last.fm, video, skins) serves that or
 stays out of its way. A feature belongs in Reborn when it makes listening to your own library better for most
 people, works without a network, and costs no battery while it is not used. Things only some people want are for
-skins now and for plugins after 1.0 ([plugins plan](planning/PLUGINS-PLAN.md)), not for the core.
+skins and [apps](APPS.md), not for the core.
 
 ## The four kinds of change
 
@@ -51,8 +51,9 @@ cannot test. They stay as they are; only Fixes for a proven fault are accepted, 
 - Skins: existing skins keep drawing the same. The skin format may only grow (new optional keys).
 
 **Shape of the player**
-- The eight Settings places and the rules in Reborn's `docs/ui/REBORN-SETTINGS-MAP.md` (at most six rows a page,
+- The nine Settings places (since Beta 10) and the rules in Reborn's `docs/ui/REBORN-SETTINGS-MAP.md` (at most five rows a page,
   every row explained). A new setting is a Change, not an Improve.
+- Apps in the app drawer (hold Back on Home) and nowhere in the music player's own menus; Skins as a place of Settings.
 - The places on Home, the Quick Menu's six tiles, the button and wheel defaults (Reborn Default layout).
 
 ## The feature set
@@ -64,19 +65,27 @@ features that are in releases but tried on few players; they get Fixes, not grow
 - Music from Internal Storage and the microSD card (FAT32, exFAT, ext4); automatic quick scans and Scan for Music;
   libraries up to 120 000 songs.
 - Artists, albums, songs, genres, folders; Cover Flow or grid; covers from the folder or the file; sort orders as
-  in Settings → Library → Browsing; fast scrolling by speed and by letter.
+  in Settings → Home & Lists; fast scrolling by speed and by letter.
 - Search with live results and See All.
 - Up Next (Play Next, Add to Queue, move, remove, history).
 - Playlists (`.m3u`/`.m3u8`), made on the player or copied, written back to the file; Favorites.
 - CJK, Cyrillic and Greek text.
 
+- **Early:** For You: a listening history on the player, daily mixes, Start Mix, Keep Playing, and suggestions for music
+  that is not on the player (built, waiting for a source). Added before 1.0 by the owner's decision of 2026-12-30
+  ([how it works](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/ui/REBORN-FOR-YOU-PLAN.md)). No streaming and no
+  downloads.
+
 **Playback**
 - FLAC, ALAC, MP3, AAC/M4A, Opus, Ogg Vorbis, WAV, AIFF, APE, WavPack.
-- Gapless, crossfade (up to 12 s), shuffle by song or album, repeat, sleep timer, lyrics (`.lrc` and tags).
+- Gapless, crossfade (up to 12 s), shuffle by song or album, repeat, sleep timer, lyrics (`.lrc`, tags and, when turned on, LRCLIB online).
 - Five-band equalizer with presets, 48 AutoEq profiles and own `ParametricEQ.txt`, one equalizer per output;
   Normalize Volume (ReplayGain), balance, three headphone levels, DAC filter.
 - Internal speaker when nothing is plugged in; the music moves to headphones when they are.
-- Audiobooks: place per book, chapters, speed per book (0.5–2×), series.
+- Audiobooks: place per book, chapters, speed per book (0.5–2×), series, authors, folders.
+- **Early:** Podcasts from storage: a `Podcasts` folder with a folder per show, with an audiobook's place, speed and
+  finished mark. No feeds and no downloads. Added before 1.0 by the owner's decision of 2026-12-29
+  ([plan](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/ui/REBORN-UNIFIED-BROWSING-PLAN.md)).
 
 **Wireless**
 - Bluetooth headphones and speakers (SBC, AAC, LDAC), reconnect after sleep, absolute volume, the player's name.
@@ -92,15 +101,17 @@ features that are in releases but tried on few players; they get Fixes, not grow
 - USB music transfer (MTP) while charging; SD card as a USB stick (**Early**).
 - Deep sleep when the screen turns off; Power wakes it; Battery Saver; charging and power-off on a charger.
 - Quick Menu (hold Power).
-- Videos from storage with subtitles (**Early**: Fixes only; no new sources, apps or import paths).
+- Videos from storage with subtitles, browsed like music: folders, Continue, Watched (**Early**; owner's decision of
+  2026-12-29). Otherwise fixes only; no new sources, apps or import paths.
 
 **Look and feel**
 - The shipped skins, Reborn's own look and Reborn Light; skins copied into `Skins`.
 - **Early:** the skin store (**Get Skins**, the gallery and submission on the website), added before 1.0 by the owner's
   decision of 2026-12-28 ([how it works](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/SKIN-STORE.md)). No
   ratings, accounts or uploads from the player.
-- **Early:** apps and the app store (**Get Apps**), by the owner's decision of 2026-12-29
+- **Early:** apps and the app store (**Get Apps**, with search and categories), by the owner's decisions of 2026-12-29 and 2027-01-01
   ([how it works](https://github.com/SchulzCode/Y2Reborn/blob/main/docs/APP-STORE.md)). No ratings, accounts or payments.
+  Apps may read what was played with the permission `listening` (owner's decision of 2027-01-01): read only, never with the internet.
 - Home order, Cover Flow on/off, wrap-around lists, wheel click, haptic ticks, button layouts (In Menus, On Now
   Playing, Screen Off), Hold Time, Smooth Scrolling, brightness and Screen Off After.
 
@@ -114,16 +125,16 @@ features that are in releases but tried on few players; they get Fixes, not grow
 
 Not rejected, just not now. Issues for these stay open with the label `after-1.0`; pull requests for them are
 closed with a link here, so keep the branch in your fork. Each needs the maintainer's yes before work on it
-starts again, and most of it is meant for plugins rather than the core.
+starts again, and some of it fits an app better than the core.
 
 | Area | What waits | Open issues and pull requests |
 |---|---|---|
 | Sound path | 24-bit, 48 kHz or higher, bit-perfect, USB DAC output, headphone measurement | [Y2Linux #162](https://github.com/SchulzCode/Y2Linux/issues/162), [Y2Linux #163](https://github.com/SchulzCode/Y2Linux/issues/163) (PR), [Y2Reborn #232](https://github.com/SchulzCode/Y2Reborn/issues/232) (PR), [Y2Reborn #167](https://github.com/SchulzCode/Y2Reborn/issues/167) (PR) |
-| Media servers and network sources | Navidrome, Jellyfin, Plex, Subsonic, Audiobookshelf, network shares, any cloud | [Y2Reborn #190](https://github.com/SchulzCode/Y2Reborn/issues/190), [Y2Reborn #227](https://github.com/SchulzCode/Y2Reborn/issues/227), [Y2Reborn #127](https://github.com/SchulzCode/Y2Reborn/issues/127) (PR) |
+| Media servers and network sources | Streaming inside Reborn from Navidrome, Jellyfin, Plex, Subsonic, Audiobookshelf, network shares, any cloud. Copying music from them onto the player is a matter for apps since Beta 10.1: [SYNC-APPS.md](developer/SYNC-APPS.md) | [Y2Reborn #190](https://github.com/SchulzCode/Y2Reborn/issues/190), [Y2Reborn #127](https://github.com/SchulzCode/Y2Reborn/issues/127) (PR) |
 | Other software on the player | Sockets into Reborn, import APIs, plugins inside Reborn (separate programs: [PROGRAMS.md](developer/PROGRAMS.md), owner decision 2026-12-27) | [Y2Linux #168](https://github.com/SchulzCode/Y2Linux/issues/168) (PR), [Y2Reborn #243](https://github.com/SchulzCode/Y2Reborn/issues/243) (PR), [Y2Reborn #226](https://github.com/SchulzCode/Y2Reborn/issues/226) |
 | Video beyond what plays today | Downloads, streaming, new sources | [Y2Reborn #230](https://github.com/SchulzCode/Y2Reborn/issues/230) (PR) |
-| New listening services | ListenBrainz and other scrobblers, podcasts | [Y2Reborn #211](https://github.com/SchulzCode/Y2Reborn/issues/211), [Y2Reborn #19](https://github.com/SchulzCode/Y2Reborn/issues/19) |
-| New library features | Ratings, smart mixes and suggestions, CUE sheets | [Y2Reborn #184](https://github.com/SchulzCode/Y2Reborn/issues/184), [Y2Reborn #229](https://github.com/SchulzCode/Y2Reborn/issues/229), [Y2Reborn #136](https://github.com/SchulzCode/Y2Reborn/issues/136) |
+| New listening services | ListenBrainz and other scrobblers, podcast feeds and downloads | [Y2Reborn #211](https://github.com/SchulzCode/Y2Reborn/issues/211), [Y2Reborn #19](https://github.com/SchulzCode/Y2Reborn/issues/19) |
+| New library features | Ratings, CUE sheets, Y2Wrapped (a year of listening to look back on and share) | [Y2Reborn #184](https://github.com/SchulzCode/Y2Reborn/issues/184), [Y2Reborn #136](https://github.com/SchulzCode/Y2Reborn/issues/136) |
 | Beyond music | E-books | [Y2Linux #151](https://github.com/SchulzCode/Y2Linux/issues/151) |
 | Translations of the player's own text | A Language setting (Czech first) | [Y2Reborn #146](https://github.com/SchulzCode/Y2Reborn/issues/146) |
 | Developer access | SSH over Wi-Fi | [Y2Linux #159](https://github.com/SchulzCode/Y2Linux/issues/159) |
