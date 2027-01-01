@@ -1,0 +1,45 @@
+Check the length of a browsing request before it is read (Y2Linux y2r-oosr.1).
+
+A packet shorter than its header was read past its end, and the length in a
+request was believed even when fewer bytes had come, so old bytes of the
+buffer were taken for parameters. Both channels now treat a short packet
+alike. A request for the players is refused while the other side has no
+controller role; it would have used a target that is not there.
+
+--- a/profiles/audio/avctp.c
++++ b/profiles/audio/avctp.c
+@@ -989,7 +989,7 @@
+ 	sock = g_io_channel_unix_get_fd(chan);
+ 
+ 	ret = read(sock, buf, browsing->imtu);
+-	if (ret <= 0)
++	if (ret < AVCTP_HEADER_LENGTH)
+ 		goto failed;
+ 
+ 	avctp = (struct avctp_header *) buf;
+--- a/profiles/audio/avrcp.c
++++ b/profiles/audio/avrcp.c
+@@ -2200,6 +2200,9 @@
+ 	const struct browsing_pdu_handler *handler;
+ 	struct avrcp_browsing_header *pdu = (void *) operands;
+ 
++	if (operand_count < AVRCP_BROWSING_HEADER_LENGTH || !session->target)
++		return avrcp_browsing_general_reject(operands);
++
+ 	DBG("AVRCP Browsing PDU 0x%02X, len 0x%04X", pdu->pdu_id,
+ 						be16_to_cpu(pdu->param_len));
+ 
+@@ -2211,6 +2214,13 @@
+ 	return avrcp_browsing_general_reject(operands);
+ 
+ done:
++	if (be16_to_cpu(pdu->param_len) >
++			operand_count - AVRCP_BROWSING_HEADER_LENGTH) {
++		pdu->params[0] = AVRCP_STATUS_INVALID_PARAM;
++		pdu->param_len = cpu_to_be16(1);
++		return AVRCP_BROWSING_HEADER_LENGTH + 1;
++	}
++
+ 	session->transaction = transaction;
+ 	handler->func(session, pdu, transaction);
+ 	return AVRCP_BROWSING_HEADER_LENGTH + be16_to_cpu(pdu->param_len);

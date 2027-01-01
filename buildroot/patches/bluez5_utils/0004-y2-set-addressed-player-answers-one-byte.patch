@@ -1,0 +1,26 @@
+SetAddressedPlayer reads two bytes and answers one (Y2Linux y2r-oosr.1).
+
+The answer is a status. It was sent with the length of the request, so half
+of the player's number followed it. A request of one byte was accepted and
+the second byte read from behind it.
+
+--- a/profiles/audio/avrcp.c
++++ b/profiles/audio/avrcp.c
+@@ -1874,7 +1874,7 @@
+ 	uint16_t player_id = 0;
+ 	uint8_t status;
+ 
+-	if (len < 1) {
++	if (len < sizeof(player_id)) {
+ 		status = AVRCP_STATUS_INVALID_PARAM;
+ 		goto err;
+ 	}
+@@ -1886,7 +1886,7 @@
+ 	if (player) {
+ 		player->addressed = true;
+ 		status = AVRCP_STATUS_SUCCESS;
+-		pdu->params_len = cpu_to_be16(len);
++		pdu->params_len = cpu_to_be16(sizeof(status));
+ 		pdu->params[0] = status;
+ 	} else {
+ 		status = AVRCP_STATUS_INVALID_PLAYER_ID;
