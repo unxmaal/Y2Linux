@@ -244,11 +244,13 @@ fn an_adopted_player_that_never_draws_is_started_again() {
 #[test]
 fn a_player_that_draws_within_its_limit_stays() {
     let (mut player, stop) = own(PLAYS, "exit 0");
+    // The limit is then 3 s: time for the lines up to `draws`.
+    player.scale = 0.1;
     let old = left_playing(&player);
     player.start(stop);
     adopted(&player, &old);
     draws(&player, old.program);
-    std::thread::sleep(Duration::from_millis(900));
+    std::thread::sleep(Duration::from_millis(3300));
     assert_eq!(
         (record(&player).program, player.count("player-start")),
         (old.program, 1)
