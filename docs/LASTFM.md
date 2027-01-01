@@ -7,7 +7,7 @@ later.
 
 ## Set up
 
-1. **Settings → Library → Last.fm → Connect with Your Phone.** The player shows a QR code.
+1. **Settings → Music & Storage → Last.fm → Connect with Your Phone.** The player shows a QR code.
 2. Scan it with your phone's camera. Last.fm's own page opens and asks whether **Y2Reborn** may
    scrobble for you (log in there first if needed). Choose **Allow**.
 3. The player notices by itself within a few seconds: *Scrobbling to Last.fm as …*.
@@ -15,7 +15,7 @@ later.
 No phone at hand? **Sign In with Password** types your Last.fm username and password on the
 player's keyboard instead (see [Your password](#your-password) for how it is handled).
 
-Settings → Library → Last.fm then shows your account and:
+Settings → Music & Storage → Last.fm then shows your account and:
 
 | Setting | What it does |
 | --- | --- |
@@ -63,7 +63,8 @@ starts a new one.
 
 ## Your data and privacy
 
-- **Nothing is recorded until you choose it**: connect Last.fm or switch on the log.
+- **Nothing is sent or logged for Last.fm until you choose it**: connect Last.fm or switch on the log. (The player keeps its
+  own listening history for [For You](FOR-YOU.md); it stays on the player and has a switch.)
 - What is sent per play: **artist, song title, album, album artist (when different), track
   number, length and the start time**. Nothing else: no file names, no location, no device data.
   Now Playing sends the same for the current song. A song tagged with several artists
@@ -148,8 +149,6 @@ A build only has Last.fm when it is given a key. Register your own API account a
 <https://www.last.fm/api/account/create> (use your own application name), then put the key and
 secret into the variables `Y2_LASTFM_API_KEY` and `Y2_LASTFM_SHARED_SECRET` of the build's
 environment (both or neither). The build checks their form and installs them as
-`/usr/share/reborn/lastfm-api.json` (root, mode 0600). Never commit them. Details: [BUILDING](BUILDING.md); design and evidence:
-[Last.fm plan](planning/LASTFM-SCROBBLE-PLAN.md) and the
-[Beta 7.7](validation/Y2-LINUX-1.0-BETA-7.7.md) and [Beta 7.8](validation/Y2-LINUX-1.0-BETA-7.8.md) reports. The code is in Y2Reborn:
+`/usr/share/reborn/lastfm-api.json` (root, mode 0600). Never commit them. Details: [BUILDING](BUILDING.md). The code is in Y2Reborn:
 `crates/reborn-core/src/scrobble.rs` (rules), `crates/reborn-platform/src/scrobble.rs` (queue and
 log), `crates/reborn-platform/src/lastfm.rs` (Last.fm API) and `app/reborn/src/scrobbling.rs`.

@@ -19,9 +19,6 @@ ALWAYS_REBUILT=('y2-session','y2-connectivity','y2-gpu-check','y2-update','y2-mt
 
 def dirty_source(path):
     """Return reviewed source changes, excluding reference-only inputs."""
-    reference_only = {
-        'docs/architecture/bluetooth-codecs.md',
-    }
     status=subprocess.check_output(
         ['git','status','--porcelain=v1'],cwd=path,text=True
     ).splitlines()
@@ -29,12 +26,7 @@ def dirty_source(path):
         line for line in status
         if not (
             line.startswith('?? ')
-            and (
-                line[3:].strip('"') == 'UI Examaples/'
-                or line[3:].strip('"') in reference_only
-                or line[3:].strip('"').startswith('docs/audit/')
-                or line[3:].strip('"').startswith('docs/review/')
-            )
+            and line[3:].strip('"') == 'UI Examaples/'
         )
     ]
 

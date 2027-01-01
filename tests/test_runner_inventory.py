@@ -20,6 +20,7 @@ RETIRED = {
 PACKAGING_HOST = {
     'test_platform_update': 'needs json-c, libsodium, libarchive and git',
     'test_reborn_splash': 'needs libdrm and Pillow',
+    'test_upkeep_tools': 'needs python3-cryptography',
 }
 
 

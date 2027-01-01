@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{
     atomic_json, command, core, fs, go_back, journal_state, json, private_directory, py,
-    remove_package, status, JournalState, Raise, Result, Root, Value, RUNNING_PANIC_SECONDS,
+    remove_package, second_try, status, JournalState, Raise, Result, Root, Value,
+    RUNNING_PANIC_SECONDS,
 };
 use serde::Deserialize;
 use y2p_core::lenient::{self, BootId};
@@ -247,8 +248,24 @@ fn same_number(read: Option<i64>, recorded: Option<&Value>) -> bool {
     }
 }
 
+/// The rescue's count of the boots an installed update has had without a confirmation.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct HealthBoots {
+    #[serde(deserialize_with = "lenient::integer")]
+    health_boots: Option<i64>,
+}
+
+/// Whether this is the update's first boot: the rescue grants two (`HEALTH_BOOTS` in core.c).
+fn first_health_boot(root: &Root) -> bool {
+    let journal: HealthBoots = lenient::read(root.json_object("/data/updates/state.json"));
+    journal.health_boots == Some(1)
+}
+
 /// The first boot of an installed update confirms itself once Reborn draws and
-/// answers, or asks for the rollback after 180 s and restarts into it.
+/// answers, or asks for the rollback after 180 s and restarts into it. A first boot whose only fault
+/// is the missing picture restarts into a second try instead: a display that came up badly once is no
+/// fault of the update (F17: 9.3.71 to 10.4 was taken back that way).
 pub(super) fn health_ack(root: &Root) -> Result<Value> {
     match journal_state(root) {
         JournalState::PendingHealth => {}
@@ -264,17 +281,28 @@ pub(super) fn health_ack(root: &Root) -> Result<Value> {
     private_directory(&runtime)?;
     let progress: Progress = lenient::read(root.json_object("/run/y2/update-health.json"));
     let boot = root.boot_id();
-    let deadline = if progress.boot_id.is(boot.as_deref()) {
-        progress.deadline_monotonic_s
-    } else {
+    let grant = || -> Result<f64> {
         let deadline = root.clock().monotonic() + 180.0;
         let record = json!({"boot_id": boot, "deadline_monotonic_s": deadline});
         atomic_json(&runtime.join("update-health.json"), &record, false)?;
-        Some(deadline)
+        Ok(deadline)
+    };
+    let deadline = if progress.boot_id.is(boot.as_deref()) {
+        progress.deadline_monotonic_s
+    } else {
+        Some(grant()?)
     };
     // Only a record this call did not write can lack a number: refused before anything changes.
     let deadline = deadline.ok_or_else(|| Raise::value("update_health_record_unreadable"))?;
-    if root.clock().monotonic() >= deadline {
+    let ready = ApplicationReady::read(root);
+    let drawn = ready.drawn(root);
+    let late = root.clock().monotonic() >= deadline;
+    if late && !drawn && first_health_boot(root) {
+        let answer = second_try(root, deadline)?;
+        // A picture that comes while the restart waits still gets its full time to confirm.
+        grant()?;
+        return Ok(answer);
+    } else if late {
         // Ask LK for the recovery image now, so even a later hang before the rescue restores on the
         // next power-on.
         core(root, "rollback", Some("health"), 15.0)?;
@@ -283,8 +311,7 @@ pub(super) fn health_ack(root: &Root) -> Result<Value> {
     }
     // A successful frame alone is insufficient: app must still answer, core mounts/devices must be
     // usable, and the same boot/process must own readiness.
-    let ready = ApplicationReady::read(root);
-    if !ready.drawn(root) {
+    if !drawn {
         return Ok(json!({"state": "PendingHealth", "reason": "application_first_frame_missing"}));
     }
     if radios_starting(root) {

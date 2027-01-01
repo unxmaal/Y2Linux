@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use std::path::{Component, Path};
 use y2p_contract::programs::{
-    HomeChoice, LastFailure, Manifest, Permission, Place, PowerOwner, Program, Programs, Rejected,
-    Role, StoreReceipt, API,
+    Buttons, HomeChoice, LastFailure, Manifest, Permission, Place, PowerOwner, Program, Programs,
+    Rejected, Role, StoreReceipt, API,
 };
 use y2p_core::Root;
 
@@ -178,6 +178,10 @@ fn check(manifest: &Manifest, place: Place) -> Result<(), &'static str> {
     if own_only {
         return Err("manifest_image_only_field");
     }
+    // A home has no other program to go back to.
+    if manifest.buttons == Buttons::Game && (manifest.api < 4 || manifest.role == Role::Home) {
+        return Err("manifest_buttons");
+    }
     check_permissions(manifest)
 }
 
@@ -186,8 +190,16 @@ fn check_permissions(manifest: &Manifest) -> Result<(), &'static str> {
     named.sort();
     named.dedup();
     let twice = named.len() != manifest.permissions.len();
-    if twice || (manifest.api == 1 && !named.is_empty()) {
+    let too_old = |permission: &Permission| manifest.api < permission.since();
+    if twice || named.iter().any(too_old) {
         return Err("manifest_permissions");
+    }
+    // What the owner listened to stays on the player.
+    if [Permission::Listening, Permission::Network]
+        .iter()
+        .all(|both| named.contains(both))
+    {
+        return Err("manifest_listening_and_network");
     }
     // It installs, opens and removes programs, which only root may.
     let full = manifest.granted().contains(&Permission::FullAccess);

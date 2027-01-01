@@ -1,9 +1,7 @@
 # Headphone output: level, equalizer profiles, DAC filter and measurement
 
-Status 2026-10-25: released in Beta 8.5 (Baseline 93), review fixes in Beta 8.6 (Baseline 94); device results in the
-[Beta 8.5](validation/Y2-LINUX-1.0-BETA-8.5.md) and [Beta 8.6](validation/Y2-LINUX-1.0-BETA-8.6.md) reports. Louder
-levels, the dB volume scale and the safe-volume warning are in Beta 8.35 (Baseline 136) ([headphone drive plan](planning/HEADPHONE-DRIVE-PLAN.md), report F45). No output has been measured yet. Audit
-row HP-LEVEL-EQ in [roadmap-gap-audit](planning/roadmap-gap-audit.md).
+In every release since Beta 8.5; the louder levels, the volume scale in decibels and the safe-volume warning since Beta 8.35
+([why these levels](knowledge/headphone-drive.md)). No output has been measured with instruments.
 
 ## What the hardware does
 
@@ -53,7 +51,7 @@ table tops out at −3 dB, so the stock maximum is about 0.71 Vrms.
 
   The **volume** has even steps: 10–100 rise by 0.6 dB a step (a wheel click is 1.2 dB), 1–9 by 3 dB down to −81 dB,
   0 is silence (before: a squared curve, 12 dB between 2 and 4). The **safe level** is the old loudest output,
-  0.183 Vrms ≈ −14.7 dBV at the chip. On the jack, volume up stops there and asks *Raise the Volume?* once. The
+  0.183 Vrms ≈ −14.7 dBV at the chip. On the jack, volume up stops there and asks *Raise the volume?* once. The
   agreement lapses after 20 hours of listening above it, and the volume returns to the safe level. Reborn starts on
   the jack at most at the safe volume (the headphones may have changed), and so does a return from Bluetooth.
   Changing the level moves the volume so the music stays as loud: lower at once for a higher level, higher only for

@@ -69,7 +69,7 @@ class ReleaseCase(unittest.TestCase):
         self.root = Path(temporary.name)
         self.project, self.out = self.root / 'Y2Linux', self.root / 'Y2Linux/out'
         self.workspace = self.out / 'build'
-        write(self.project / 'buildroot/inputs.lock.json', '{"source_date_epoch": 1700000000}')
+        write(self.project / 'buildroot/inputs.lock.json', '{"version": "2026.02", "source_date_epoch": 1700000000}')
         write(self.project / '.cache/downloads/linux-6.18.56.tar.xz', 'linux')
         for lock, name in (('inputs.lock.json', 'a-1.apk'), ('connectivity-host.lock.json', 'b-2.apk')):
             write(self.project / '.cache/apks' / name, name)

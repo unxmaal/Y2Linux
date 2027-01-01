@@ -32,7 +32,7 @@ see its books in series order. Two or more books make a series when they share e
 
 Inside a series, books play in their `SERIES-PART` order (`1`, `2`, `2.5`, `10`), else by name
 with `2` before `10`. The series row stands where its most recently heard book would. Switch it
-off under **Settings → Library → Browsing → Audiobook Series** to list every book on its own.
+off under **Settings → Home & Lists → Sorting → Audiobook Series** to list every book on its own.
 The tags are read once after the update: only audiobook files are read again, not your music.
 
 Books are not songs: they stay out of Songs, Albums, Artists, Genres, Folders, Cover Flow,
@@ -41,7 +41,7 @@ search's music results, Shuffle and the counts, and they are never scrobbled to 
 ## Listening
 
 **Home → Audiobooks** appears once your library holds a book (switch it off and on under
-**Settings → Library → Home Menu**). Books you are listening to come first, the last one you
+**Settings → Home & Lists → Home Menu**). Books you are listening to come first, the last one you
 listened to at the top, with *Chapter 3 of 12 · 45 %*; new books follow A to Z, finished books
 come last.
 
@@ -83,16 +83,17 @@ A book that has played to its end is **Finished** and starts over next time.
 
 ## Speed
 
-Hold Select on Now Playing and press **Speed**: 0.75×, 1×, 1.1×, 1.25×, 1.5×, 1.75×, 2×, round
-again. The voice keeps its pitch. Every book keeps its own speed; music always plays at normal
-speed.
+On **Now Playing**, hold **Select** and choose **Speed**. Turn the wheel to adjust playback
+from 0.5× to 2× in 0.05× steps. Press **Select** to save or **Back** to cancel. Reborn keeps the
+narrator’s pitch and remembers the speed for each book. Music plays at normal speed.
 
 ## Sleep timer
 
-Hold Select on Now Playing and press **Sleep Timer**: 15, 30, 45 or 60 minutes, **End of Chapter**
-(**End of Song** for music), or Off. A timed sleep fades out over its last ten seconds and pauses;
-*End of Chapter* pauses where the next chapter begins, so you continue right there. Now Playing
-shows *Sleeps in 23 min*. Restarting the player ends the timer. It works for music too.
+Hold **Select** on Now Playing and choose **Sleep Timer**. Pick a duration from 5 to 180 minutes, **End of Chapter**
+or **End of Book**. For music, the last two options are **End of Song** and **End of Queue**.
+A timed session fades out over the last ten seconds. **End of Chapter** pauses at the start of
+the next chapter. Now Playing shows the remaining time. Choose **Off** to cancel the timer.
+Restarting the player also cancels it.
 
 ## Good to know
 

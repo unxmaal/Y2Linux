@@ -1,15 +1,16 @@
 //! The session's socket (`/run/y2/session.sock`), JSON lines both ways:
 //!
 //! - the program in front keeps a connection and says `ready`, `screen_is_off` and `keep_awake`; it is
-//!   told `screen_off` and `screen_on` (its end is SIGTERM);
+//!   told `screen_off` and `screen_on` (its end is SIGTERM), and `menu` when it has every button, which
+//!   it answers with `menu_taken`;
 //! - `y2-platform app` and any program ask `open`, `close` and `home`, answered `{"ok": …}`;
 //! - an isolated app has a socket of its own (`/run/y2-app/session.sock`): the first line's requests,
-//!   `close`, and `file`, `sound` and `volume` by its permissions, answered; nothing about other programs
-//!   or the player;
+//!   `close`, and `file`, `listening`, `music_…`, `sound` and `volume` by its permissions, answered;
+//!   nothing about other programs or the player;
 //! - sleep and the update health check ask `status`, `sleep_prepare` and `sleep_restore` in the form
 //!   Reborn's control socket has (`{"version", "id", "command": {"op"}}`).
 // SPDX-License-Identifier: GPL-2.0-only
-use super::sandbox;
+use super::{music, sandbox};
 use crate::{
     commands::power::unix,
     reply::{At, Failure},
@@ -49,6 +50,7 @@ pub struct Answer {
 pub enum Request {
     Ready,
     ScreenIsOff,
+    MenuTaken,
     KeepAwake(bool),
     Open(String),
     Close,
@@ -56,6 +58,10 @@ pub enum Request {
     Home(Option<String>),
     /// A file or folder of a storage, to read.
     File(String),
+    /// The songs there are and what was played, to read.
+    Listening,
+    /// The app's own folders of music.
+    Music(music::Ask),
     /// The output on, at the app's volume.
     Sound,
     SoundOff,
@@ -80,6 +86,8 @@ struct Line {
     on: bool,
     #[serde(default)]
     path: String,
+    /// How large the file at `path` will be, when the app knows.
+    size: Option<u64>,
     #[serde(default)]
     change: i32,
     command: Option<Command>,
@@ -111,12 +119,18 @@ impl Request {
         match (line.op.as_str(), line.id) {
             ("ready", _) => Request::Ready,
             ("screen_is_off", _) => Request::ScreenIsOff,
+            ("menu_taken", _) => Request::MenuTaken,
             ("keep_awake", _) => Request::KeepAwake(line.on),
             ("open", Value::String(id)) => Request::Open(id),
             ("close", _) => Request::Close,
             ("home", Value::String(id)) => Request::Home(Some(id)),
             ("home", _) => Request::Home(None),
             ("file", _) => Request::File(line.path),
+            ("listening", _) => Request::Listening,
+            ("music_storages", _) => Request::Music(music::Ask::Storages),
+            ("music_add", _) => Request::Music(music::Ask::Add(line.path, line.size)),
+            ("music_list", _) => Request::Music(music::Ask::List(line.path)),
+            ("music_remove", _) => Request::Music(music::Ask::Remove(line.path)),
             ("sound", _) => Request::Sound,
             ("sound_off", _) => Request::SoundOff,
             ("volume", _) => Request::Volume(line.change),
@@ -128,7 +142,7 @@ impl Request {
     pub fn only_from_program(&self) -> bool {
         matches!(
             self,
-            Request::Ready | Request::ScreenIsOff | Request::KeepAwake(_)
+            Request::Ready | Request::ScreenIsOff | Request::MenuTaken | Request::KeepAwake(_)
         )
     }
 
@@ -136,6 +150,8 @@ impl Request {
     pub fn open_to_apps(&self) -> bool {
         match self {
             Request::File(_)
+            | Request::Listening
+            | Request::Music(_)
             | Request::Sound
             | Request::SoundOff
             | Request::Volume(_)
@@ -146,7 +162,9 @@ impl Request {
             | Request::SleepPrepare(_)
             | Request::SleepRestore { .. }
             | Request::Unknown => false,
-            Request::Ready | Request::ScreenIsOff | Request::KeepAwake(_) => true,
+            Request::Ready | Request::ScreenIsOff | Request::MenuTaken | Request::KeepAwake(_) => {
+                true
+            }
         }
     }
 }

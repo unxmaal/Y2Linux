@@ -43,7 +43,8 @@ firmware package v3.2.0). Y2Linux may not hand them out.
 On a player that receives nothing, FM Radio is only in the way.
 
 - The page of a search that found no station has **Hide FM Radio**.
-- **Settings → Library → Browsing → FM Radio** is the switch for it, and brings FM back.
+- Holding Select on **FM Radio** in Radio offers **Hide FM Radio** too.
+- While it is hidden, Radio's last row, **Show FM Radio**, brings it back.
 
 ## What was checked, and what was not
 
@@ -57,4 +58,4 @@ Not checked: **reception of a real station** (needs a later-revision Y2), sleep 
 by ear, long listening and battery use. There is no RDS (station names) yet. The search on the first-revision
 player listed one or two frequencies that are probably not stations.
 
-How it is built: [FM plan and results](planning/BETA-8-FM-PLAN.md).
+How it was built (November 2026): [plan and results](https://github.com/SchulzCode/Y2Linux/blob/docs-archive-2026-12/docs/planning/BETA-8-FM-PLAN.md).

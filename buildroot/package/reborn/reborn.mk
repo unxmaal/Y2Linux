@@ -4,8 +4,8 @@
 REBORN_SITE = $(if $(Y2_REBORN_SOURCE),$(Y2_REBORN_SOURCE),$(BR2_EXTERNAL_Y2LINUX_PATH)/../../Y2Reborn)
 REBORN_VERSION = $(shell python3 "$(BR2_EXTERNAL_Y2LINUX_PATH)/../tools/production/application.py" --source-version "$(REBORN_SITE)/Cargo.toml")
 REBORN_SITE_METHOD = local
-REBORN_LICENSE = MIT, OFL-1.1 (Open Sans glyph data in the binary; Open Sans, Noto, Pixelify Sans and Jost fonts of the shipped skins), Bitstream-Vera (DejaVu fonts of the Luna XP skin), CC0-1.0 (Luna XP skin pictures), MIT (AutoEq headphone profiles)
-REBORN_LICENSE_FILES = LICENSE assets/fonts/OpenSans-OFL.txt skins/classic/fonts/OpenSans-OFL.txt skins/paper/fonts/Noto-OFL.txt skins/bunny-bow/fonts/PixelifySans-OFL.txt skins/mosaic/fonts/Jost-OFL.txt skins/luna-xp/fonts/DejaVu-LICENSE.txt skins/luna-xp/LICENSE.txt assets/eq/LICENSE-AutoEq.txt
+REBORN_LICENSE = MIT, OFL-1.1 (Open Sans glyph data in the binary; Open Sans, Noto, Pixelify Sans and Jost fonts of the shipped skins; Tilt Neon, Jost, Doto, Share Tech Mono, Lilita One and Nunito fonts of Neon Night, Lowercase, Green Display and Tangerine), Bitstream-Vera (DejaVu fonts of the Luna XP skin), CC0-1.0 (Luna XP skin pictures), MIT (AutoEq headphone profiles)
+REBORN_LICENSE_FILES = LICENSE assets/fonts/OpenSans-OFL.txt skins/classic/fonts/OpenSans-OFL.txt skins/paper/fonts/Noto-OFL.txt skins/bunny-bow/fonts/PixelifySans-OFL.txt skins/mosaic/fonts/Jost-OFL.txt skins/neon/fonts/tiltneon-OFL.txt skins/neon/fonts/jost-OFL.txt skins/winamp/fonts/doto-OFL.txt skins/winamp/fonts/sharetechmono-OFL.txt skins/walkman/fonts/lilitaone-OFL.txt skins/walkman/fonts/nunito-OFL.txt skins/luna-xp/fonts/DejaVu-LICENSE.txt skins/luna-xp/LICENSE.txt assets/eq/LICENSE-AutoEq.txt
 REBORN_DEPENDENCIES = ffmpeg sqlite alsa-lib dbus mesa3d libdrm util-linux host-pkgconf
 REBORN_CARGO ?= $(HOME)/.cargo/bin/cargo
 REBORN_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = --exclude=/target --exclude=/out --exclude=/.git
@@ -47,13 +47,19 @@ define REBORN_INSTALL_TARGET_CMDS
 	cp -a $(@D)/skins/. $(TARGET_DIR)/usr/share/reborn/skins/
 	find $(TARGET_DIR)/usr/share/reborn/skins -type d -exec chmod 0755 {} +
 	find $(TARGET_DIR)/usr/share/reborn/skins -type f -exec chmod 0644 {} +
+	# What they and Reborn's own looks look like, for the player's Skins page.
+	rm -rf $(TARGET_DIR)/usr/share/reborn/skin-pictures
+	mkdir -p $(TARGET_DIR)/usr/share/reborn/skin-pictures
+	cp $(@D)/skin-pictures/*.webp $(TARGET_DIR)/usr/share/reborn/skin-pictures/
+	chmod 0755 $(TARGET_DIR)/usr/share/reborn/skin-pictures
+	chmod 0644 $(TARGET_DIR)/usr/share/reborn/skin-pictures/*.webp
 	# Shipped headphone profiles (AutoEq); more go in EQ on the media storage.
 	rm -rf $(TARGET_DIR)/usr/share/reborn/eq
 	mkdir -p $(TARGET_DIR)/usr/share/reborn/eq
 	cp -a $(@D)/assets/eq/. $(TARGET_DIR)/usr/share/reborn/eq/
 	chmod 0755 $(TARGET_DIR)/usr/share/reborn/eq
 	find $(TARGET_DIR)/usr/share/reborn/eq -type f -exec chmod 0644 {} +
-	# How the session starts it (docs/planning/PROGRAMS-PLAN.md).
+	# How the session starts it (docs/design/programs.md).
 	mkdir -p $(TARGET_DIR)/usr/share/y2linux/programs
 	sed 's/@VERSION@/$(REBORN_VERSION)/' $(REBORN_PKGDIR)/reborn.json \
 		> $(TARGET_DIR)/usr/share/y2linux/programs/reborn.json

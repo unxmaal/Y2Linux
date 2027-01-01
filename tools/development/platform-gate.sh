@@ -8,7 +8,7 @@
 #   tools/development/platform-gate.sh <baseline dir>          # gate a change byte for byte (critical code)
 #   tools/development/platform-gate.sh --baseline <new dir>    # record the byte baseline from the current tree
 #
-# The default (PLATFORM-RUST-IDIOMATIC-PLAN.md §2): the golden suite (parsed JSON; text exactly; it
+# The default (docs/design/platform-rust.md): the golden suite (parsed JSON; text exactly; it
 # says how many recorded cases were compared and fails when one was not), the /data
 # record compatibility check against the last release (tools/development/record-compat.py) and Reborn's
 # contract test (tools/development/reborn-contract.py, then `cargo test` in ../Y2Reborn) replace the byte

@@ -83,7 +83,7 @@ The recovery that installs an update is always the one built with that update.
    (Y2Reborn #192). The download screen and *Ready to Install* name the version.
 3. **Install**: right after the check the normal system writes the new recovery image into
    RECOVERY, reads it back, sets `boot-recovery` in MISC and restarts by itself.
-4. **In the recovery** (the screen shows *Installing Update*, step and time left):
+4. **In the recovery** (the screen shows *Installing update*, step and time left):
    - verifies the package again;
    - keeps the radio firmware on the data partition (players that ran an image before 49 had it
      inside the system partition);
@@ -129,6 +129,10 @@ for ten minutes at most. A card a computer has as a USB stick, a copy over USB a
 storage put it off while they write, and for five minutes after the last write; a cable alone puts nothing
 off. It happens once, in the start whose check failed. The guard above stays until the shutdown takes the
 watchdog over: if the restart does not come within five minutes, it resets the player.
+
+A first start where only the picture is missing gets one more: the player restarts in the same order into
+the new version. A display that came up badly once is no fault of the update. Without a picture in that
+second start too, the previous version comes back.
 
 **A frozen install restarts by itself (since Beta 8.23).** Some players stood at *Checking the update
 (Step 1 of 4)* for hours ([#56](https://github.com/SchulzCode/Y2Linux/issues/56)); the cause is not

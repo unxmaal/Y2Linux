@@ -1,6 +1,5 @@
 # Installing the Y2 recovery image (one time)
 
-<!-- knowledge-base-scope: owner-runbook -->
 Over-the-air updates ([contract](platform-ota-v2.md)) are installed by the Y2 recovery image in the
 RECOVERY partition. It replaces the stock Android recovery once. Later releases bring their own
 recovery image inside the signed update, and the player installs it by itself.
@@ -34,7 +33,7 @@ y2-platform update recovery-status     # misc_request "none", recovery_image_val
 y2-platform update probe-recovery      # the player restarts into the recovery image
 ```
 
-The player restarts into the recovery image, shows **Recovery works** and restarts into the normal system
+The player restarts into the recovery image, shows **Recovery check passed** and restarts into the normal system
 after a few seconds (with the owner's `{"mode": "poweroff"}` override in `/data/updates/restart.json` it
 turns off instead; press Power to enter the recovery, and again to start the system). `/data/updates/recovery-probe.json` records the recovery boot
 (`boot_mode=2` from LK, `recovery_image=1` from the kernel).

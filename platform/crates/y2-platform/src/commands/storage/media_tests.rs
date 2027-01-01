@@ -924,14 +924,32 @@ fn fsck_is_read_only_and_never_checks_mounted_media() {
     let card = Card::new("exfat");
     assert_eq!(card.operation("check")["state"], "Ready");
     assert!(card.called(&["fsck.exfat", "-n", "/dev/mmcblk1p1"]));
-    // Only FAT's output names finding classes; nothing else keeps a failed run's output.
-    assert_eq!(card.kept_output("fsck.exfat"), [false]);
+    // A failed run's output says what is wrong with the card.
+    assert_eq!(card.kept_output("fsck.exfat"), [true]);
     card.operation("mount");
     assert_eq!(card.operation("check")["reason"], "already_mounted");
     assert_eq!(
         card.names().iter().filter(|n| *n == "fsck.exfat").count(),
         2
     );
+}
+
+#[test]
+fn a_refused_exfat_card_says_why_without_a_name() {
+    let card = Card::new("exfat");
+    card.special(|argv, _| {
+        (argv[0] == "fsck.exfat").then(|| {
+            answer(
+                false,
+                Some("command_failed"),
+                Some("ERROR: invalid boot checksum 0x12\nERROR: /Music/A Song.mp3: bad cluster"),
+            )
+        })
+    });
+    card.operation("mount");
+    let kept = card.fixture.read(ADMISSIONS);
+    assert!(kept.contains("invalid boot checksum"), "{kept}");
+    assert!(!kept.contains("A Song"));
 }
 
 #[test]
@@ -1564,7 +1582,7 @@ fn storage_reports_an_undersized_filesystem_without_changing_it() {
     assert_eq!(card.sd()["capacity_state"], "Full");
 }
 
-// ---- the card lent to a computer (docs/planning/SD-DISK-MODE-PLAN.md) ---------------------------
+// ---- the card lent to a computer (docs/design/sd-card-usb-drive.md) ---------------------------
 
 #[test]
 fn a_lent_card_is_left_alone_by_reconcile_repair_and_format() {

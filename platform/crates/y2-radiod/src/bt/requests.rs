@@ -27,6 +27,9 @@ pub(super) enum LateStop {
 }
 
 const PAIR_DEADLINE: Duration = Duration::from_secs(70);
+/// Volume steps, in /run (the last ones only).
+const REQUESTS: &str = "/run/y2/bluetooth-requests.jsonl";
+const REQUESTS_LIMIT: u64 = 32_768;
 /// How long a pairing this player starts keeps the adapter Pairable.
 const PAIRABLE_FOR: Duration = Duration::from_secs(90);
 /// The most addresses in each list that clients fill.
@@ -34,8 +37,15 @@ const ADDRESSES: usize = 64;
 
 impl Controller {
     pub(super) fn request(&mut self, request: Request, client: Client) {
-        self.journal
-            .event("request", serde_json::json!({"op": operation(&request)}));
+        let row = serde_json::json!({"op": operation(&request)});
+        if matches!(request, Request::Volume { .. }) {
+            // Every step of the volume wheel: nearly half of the journal's rows, pushing out why a
+            // headset left.
+            self.journal
+                .runtime(REQUESTS, REQUESTS_LIMIT, "request", row);
+        } else {
+            self.journal.event("request", row);
+        }
         self.dirty = true;
         self.client = client.id;
         let opening = match &request {

@@ -34,7 +34,7 @@ pub use own::own;
 pub use repair::repair;
 pub(crate) use window::player_writes;
 use window::{protect, PROTECT_OFF};
-pub use window::{window_expired, write_window, write_window_within};
+pub use window::{unwritable, window_expired, write_window, write_window_within};
 
 /// Whether the SD card takes writes now or on a window: our mount of this boot, read-write or a
 /// protected card (never a damaged one or one being checked).

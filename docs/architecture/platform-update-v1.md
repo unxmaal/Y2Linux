@@ -1,19 +1,8 @@
-# Signed root-only update contract v1
+# Update signatures, policy and the release index
 
-> **Superseded by [OTA-35 over-the-air updates](platform-ota-v2.md)** (2026-10-15): full-system
-> packages installed by the Y2 recovery image. Kept as the record of the root-only design.
-
-<!-- knowledge-base-scope: source-contract -->
-> **Source-contract scope.** This page describes software ownership and
-> interface behavior. See [current state](../CURRENT_PLATFORM_STATE.md) for the exact latest image
-> and physical limits; implemented or enabled does not mean qualified.
-
-Software implementation; **PHYSICAL_GATE** for this integrated candidate. Do not
-use on Y2 until the owner installs the exact candidate and runs session G. The
-initial rescue BOOTIMG must be installed through the existing owner-controlled
-manual flow. Automatic BOOTIMG replacement is deliberately absent: this layout
-has one rescue-containing slot, so a torn write can remove recovery. No A/B,
-partition table, protected partition, NVRAM or calibration write is introduced.
+How packages are signed and checked, how the player finds a release, and how one is withdrawn. Since October 2026 an
+update replaces the whole system through the recovery image: [over-the-air updates](platform-ota-v2.md). Where this page
+speaks of root-only packages it describes the first version; the checks are the same.
 
 ## Authentication and policy
 
@@ -182,11 +171,15 @@ The normal platform health worker has 180 seconds from its first observation of
 `PendingHealth`. It requires the current Reborn boot/PID/start-time generation,
 an actually presented first KMS frame, a responsive application after ten seconds,
 and healthy root/data/filesystem/display/render/audio/input checks. It then calls
-the native exact-source/boot acknowledgement. Timeout queues rollback and restarts
-into it once (see [RECOVERY-AND-UPDATES](../RECOVERY-AND-UPDATES.md)); it does not
-start a reboot loop. A kernel/app hang is not
-automatically recovered by an unqualified AP watchdog. An earlier owner reboot
-also rolls back an unacknowledged image. Optional radios need not be enabled.
+the native exact-source/boot acknowledgement. Timeout queues rollback and
+restarts into it once (see [RECOVERY-AND-UPDATES](../RECOVERY-AND-UPDATES.md)); it does not start a
+reboot loop. A kernel/app hang is not
+automatically recovered by an unqualified AP watchdog. An unacknowledged image has
+two boots (`HEALTH_BOOTS`); the owner reboot after the second rolls it back. When all
+that is missing on the first boot is the first frame, the timeout does not queue the
+rollback: the worker keeps waiting, a late picture still confirms the update, and the
+next owner reboot is the second and last try (F17: a display that came up badly once
+took a good update back). Optional radios need not be enabled.
 
 A signed `rollback_allowed` policy permits `y2-platform update rollback` after
 acknowledgement. Only the most recent complete previous-root backup is retained;

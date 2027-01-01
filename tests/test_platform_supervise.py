@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -22,7 +23,7 @@ class Supervise(unittest.TestCase):
             (self.root / name).mkdir()
         text = SCRIPT.read_text()
         for old, new in (("/usr/sbin/", f"{self.root}/sbin/"), ("/run/y2/", f"{self.root}/run/"),
-                         ("sleep $((", f"{self.root}/bin/sleep $((")):
+                         ("/data/", f"{self.root}/data/"), ("sleep $((", f"{self.root}/bin/sleep $((")):
             self.assertIn(old, text)
             text = text.replace(old, new)
         self.script = self.root / "platform-supervise"
@@ -141,5 +142,37 @@ class Supervise(unittest.TestCase):
                 self.assertEqual(process.wait(timeout=10), 0)
 
 
-if __name__ == "__main__":
+class Keep(unittest.TestCase):
+    def keep(self, root, *arguments):
+        """Run the script's own `keep` on a folder standing in for the player's root."""
+        body = re.search(r'^keep\(\) \{\n.*?^\}\n', SCRIPT.read_text(), re.M | re.S).group(0)
+        body = body.replace('/data/', '%s/data/' % root).replace('/run/y2/', '%s/run/' % root)
+        subprocess.run(['sh', '-euc', 'name=usb\n' + body + 'keep "$@"', 'keep', *arguments], check=True)
+
+    def test_a_row_for_each_exit_and_the_last_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'data').mkdir()
+            (root / 'run').mkdir()
+            (root / 'data/.y2data-schema').write_text('1\n')
+            (root / 'run/usb-last.log').write_text('x' * 20000 + 'the reason\n')
+            self.keep(root, '139', '1', '12', '340')
+            self.keep(root, '1', '2', '3', '350')
+            logs = root / 'data/logs/session'
+            rows = [json.loads(line) for line in (logs / 'service-usb-exits.jsonl').read_text().splitlines()]
+            self.assertEqual([(row['status'], row['attempt'], row['ran_s']) for row in rows], [(139, 1, 12), (1, 2, 3)])
+            last = (logs / 'service-usb-last.log').read_text()
+            self.assertTrue(last.endswith('the reason\n') and len(last) == 16384)
+            (logs / 'service-usb-exits.jsonl').write_text('{}\n' * 11000)
+            self.keep(root, '1', '3', '3', '360')
+            self.assertEqual(len((logs / 'service-usb-exits.jsonl').read_text().splitlines()), 1)
+
+    def test_nothing_is_written_before_y2data_is_there(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / 'data').mkdir()
+            self.keep(directory, '1', '1', '1', '1')
+            self.assertFalse((Path(directory) / 'data/logs').exists())
+
+
+if __name__ == '__main__':
     unittest.main()

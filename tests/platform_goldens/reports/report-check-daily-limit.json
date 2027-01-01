@@ -28,7 +28,6 @@
     "trigger": "kernel_crash",
     "triggers": [
      "kernel_crash",
-     "kernel_warning",
      "unclean_restart",
      "reborn_crash",
      "reborn_failure",
@@ -36,13 +35,37 @@
      "sleep_failure",
      "radio_failure",
      "display_failure",
-     "storage_error"
+     "storage_error",
+     "kernel_warning"
     ]
    }
   ]
  },
  "tree": {
-  "added": {},
+  "added": {
+   "/data/system/platform/.update-journal.lock": {
+    "content": [],
+    "mode": "0o600",
+    "type": "file"
+   },
+   "/data/system/platform/update-journal.jsonl": {
+    "content": {
+     "boot_id": "boot-a",
+     "event": "update_state",
+     "failure": null,
+     "health_boots": null,
+     "monotonic_s": "<volatile>",
+     "previous_sequence": null,
+     "release_version": null,
+     "schema": 1,
+     "sequence": 11000,
+     "state": "RolledBack",
+     "wall_time": "<volatile>"
+    },
+    "mode": "0o600",
+    "type": "file"
+   }
+  },
   "changed": {
    "/data/system/platform/reports.json": {
     "content": {
@@ -64,9 +87,72 @@
       "suspend_fail": "boot-a:3:1:0",
       "tainted": "boot-a:512",
       "unclean": "boot-z",
-      "update": "11000:RolledBack"
+      "update": "11000:RolledBack",
+      "update_history": "11000:RolledBack"
      },
-     "uploads": {}
+     "uploads": {},
+     "waiting": [
+      {
+       "attempts": 0,
+       "boot_id": "boot-a",
+       "detail": "previous boot",
+       "trigger": "kernel_crash"
+      },
+      {
+       "attempts": 0,
+       "boot_id": "boot-a",
+       "detail": "taint 512",
+       "trigger": "kernel_warning"
+      },
+      {
+       "attempts": 0,
+       "boot_id": "boot-a",
+       "detail": "watchdog wdt last stage application_ready loader warm(3) pmic not_observed",
+       "trigger": "unclean_restart"
+      },
+      {
+       "attempts": 0,
+       "boot_id": "boot-a",
+       "detail": "isolated panic",
+       "trigger": "reborn_crash"
+      },
+      {
+       "attempts": 0,
+       "boot_id": "boot-a",
+       "detail": "audio",
+       "trigger": "reborn_failure"
+      },
+      {
+       "attempts": 0,
+       "boot_id": "boot-a",
+       "detail": "RolledBack",
+       "trigger": "update_failure"
+      },
+      {
+       "attempts": 0,
+       "boot_id": "boot-a",
+       "detail": "suspend_stats fail 3 resume 1 freeze 0 errno -5 step ? dev msdc",
+       "trigger": "sleep_failure"
+      },
+      {
+       "attempts": 0,
+       "boot_id": "boot-a",
+       "detail": "connectivity error=-110",
+       "trigger": "radio_failure"
+      },
+      {
+       "attempts": 0,
+       "boot_id": "boot-a",
+       "detail": "flip_done timed out",
+       "trigger": "display_failure"
+      },
+      {
+       "attempts": 0,
+       "boot_id": "boot-a",
+       "detail": "EXT4-fs error",
+       "trigger": "storage_error"
+      }
+     ]
     },
     "mode": "0o600",
     "type": "file"
