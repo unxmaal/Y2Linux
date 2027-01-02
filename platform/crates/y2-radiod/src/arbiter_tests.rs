@@ -23,7 +23,7 @@ fn arbiter(name: &str) -> (Arbiter, Receiver<Order>, std::path::PathBuf) {
         bluetooth: Bluetooth::default(),
         wifi: WifiPower::default(),
         hold: None,
-        asleep_with: None,
+        asleep_with: Vec::new(),
         subscribers: Vec::new(),
         sequence: 0,
         streaming: false,
@@ -83,7 +83,7 @@ fn a_second_subscribe_on_one_connection_adds_no_listener() {
 fn only_root_may_quiesce_restore_restart_and_reload() {
     let (mut arbiter, told, dir) = arbiter("kept");
     arbiter.wifi.wanted = true;
-    arbiter.asleep_with = Some("12:34:56:78:90:AB".into());
+    arbiter.asleep_with = vec!["12:34:56:78:90:AB".into()];
     let kept = || {
         let (wifi, bluetooth) = (Radio::Wifi, Radio::Bluetooth);
         [
@@ -106,7 +106,7 @@ fn only_root_may_quiesce_restore_restart_and_reload() {
     }
     assert_eq!(told.try_iter().count(), 0, "the controller hears nothing");
     assert_eq!(arbiter.sequence, 0, "and nothing is published");
-    assert!(arbiter.asleep_with.is_some());
+    assert!(!arbiter.asleep_with.is_empty());
     // The player's own requests go on, and root's four.
     ask(&mut arbiter, Request::Scan { on: true }, server::PLAYER);
     assert_eq!(told.try_iter().count(), 1);
