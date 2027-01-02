@@ -62,6 +62,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - An update that hangs is tried three times. Then the player says so, and turns off if nobody presses Power or connects a computer. Before, it restarted until the battery was empty. (#144)
 - `tools/update/over_ssh.py` no longer lends the player the SSH keys of the computer it runs on, whatever the owner's ssh settings say. Host names, jump commands and ports from those settings go on working. (#143)
 - The readme says that this is a fork and shows in one picture what both have and what only one of them has. (#145)
+- The app toolkit compiles with musl again: a function new in Beta 10.6 was used without the switch that declares it. (#178)
 
 ## Image T, 28 December 2026
 
