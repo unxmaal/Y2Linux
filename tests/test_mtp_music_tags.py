@@ -58,33 +58,37 @@ def library(path, media):
 @unittest.skipUnless(shutil.which('cc') and shutil.which('make') and Path('/usr/include/sqlite3.h').exists(),
                      'cc, make and SQLite headers required')
 class MusicTags(unittest.TestCase):
+    def responder(self, base, test):
+        """The responder with every Y2 patch, linked into the test program."""
+        with tarfile.open(ARCHIVE) as source:
+            source.extractall(base, filter='data')
+        source = next(base.glob('uMTP-Responder-*'))
+        for patchfile in sorted((ROOT/'buildroot/package/y2-mtp').glob('*.patch')):
+            subprocess.run(['patch', '--batch', '--fuzz=0', '-p1', '-i', str(patchfile)], cwd=source, check=True,
+                           stdout=subprocess.DEVNULL)
+        for name in ('h', 'c'):
+            shutil.copyfile(ROOT/('tools/usb/mtp-safe.'+name),
+                            source/('inc' if name == 'h' else 'src')/('mtp-safe.'+name))
+        build = subprocess.run(['make', '-j4'], cwd=source, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True)
+        self.assertEqual(build.returncode, 0, build.stdout)
+        self.assertNotIn('warning:', build.stdout)
+        flags = ['cc', '-I'+str(source/'inc')]
+        main = base/'main.o'
+        subprocess.run(flags+['-Dmain=umtprd_original_main', '-c', str(source/'src/umtprd.c'), '-o', str(main)],
+                       check=True)
+        binary = base/Path(test).stem
+        objects = [str(o) for o in (source/'obj').glob('*.o') if o.name != 'umtprd.o']
+        subprocess.run(flags+['-Wall', '-Wextra', '-Werror', str(ROOT/'tests'/test), str(main),
+                              *objects, '-lsqlite3', '-lpthread', '-lrt', '-o', str(binary)], check=True)
+        return binary
+
     def test_formats_and_library_tags(self):
         if not ARCHIVE.is_file():
             self.skipTest('pinned responder archive not prepared')
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            with tarfile.open(ARCHIVE) as source:
-                source.extractall(base, filter='data')
-            source = next(base.glob('uMTP-Responder-*'))
-            for patchfile in sorted((ROOT/'buildroot/package/y2-mtp').glob('*.patch')):
-                subprocess.run(['patch', '--batch', '--fuzz=0', '-p1', '-i', str(patchfile)], cwd=source, check=True,
-                               stdout=subprocess.DEVNULL)
-            for name in ('h', 'c'):
-                shutil.copyfile(ROOT/('tools/usb/mtp-safe.'+name),
-                                source/('inc' if name == 'h' else 'src')/('mtp-safe.'+name))
-            build = subprocess.run(['make', '-j4'], cwd=source, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   text=True)
-            self.assertEqual(build.returncode, 0, build.stdout)
-            self.assertNotIn('warning:', build.stdout)
-            flags = ['cc', '-I'+str(source/'inc')]
-            main = base/'main.o'
-            subprocess.run(flags+['-Dmain=umtprd_original_main', '-c', str(source/'src/umtprd.c'), '-o', str(main)],
-                           check=True)
-            binary = base/'music-tags-test'
-            objects = [str(o) for o in (source/'obj').glob('*.o') if o.name != 'umtprd.o']
-            subprocess.run(flags+['-Wall', '-Wextra', '-Werror', str(ROOT/'tests/usb_mtp_music_tags.c'), str(main),
-                                  *objects, '-lsqlite3', '-lpthread', '-lrt', '-o', str(binary)], check=True)
-
+            binary = self.responder(base, 'usb_mtp_music_tags.c')
             media = base/'media'
             (media/'Music').mkdir(parents=True)
             for name in FILES:
@@ -113,6 +117,52 @@ class MusicTags(unittest.TestCase):
                 writer.close()
             self.assertFalse(list(media.glob('**/.y2-mtp-*')))
             self.only_the_players_own_library(base, binary, media)
+
+    def test_deleted_files_leave_no_entries_behind(self):
+        if not ARCHIVE.is_file():
+            self.skipTest('pinned responder archive not prepared')
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            binary = self.responder(base, 'usb_mtp_handles.c')
+            (base/'media').mkdir()
+            run = subprocess.run([str(binary), str(base/'media')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            self.assertIn('handles ok', run.stdout)
+
+    def test_a_library_gets_a_limited_read(self):
+        if not ARCHIVE.is_file():
+            self.skipTest('pinned responder archive not prepared')
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            binary = self.responder(base, 'usb_mtp_music_tags.c')
+            media = base/'media'
+            (media/'Music').mkdir(parents=True)
+            (media/'Music/song.mp3').write_bytes(b'x')
+            self.assertEqual(self.title(binary, media, self.odd(base/'whole.db', media, '')), 'Real Title \u00e9')
+            # A view or a trigger of the library is never run.
+            view = 'ALTER TABLE tracks RENAME TO kept; CREATE VIEW tracks AS SELECT * FROM kept;'
+            self.assertEqual(self.title(binary, media, self.odd(base/'view.db', media, view)), 'song')
+            # A search ends after a fixed number of steps, not at the end of the table.
+            long = '''CREATE TABLE bare AS SELECT * FROM tracks WHERE path LIKE '%song.mp3'; DROP TABLE tracks;
+                CREATE TABLE tracks AS SELECT * FROM bare LIMIT 0;
+                INSERT INTO tracks(source_id, path, title, deleted)
+                  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2000000)
+                  SELECT 'sd-new', 'x', 'x', 0 FROM n;
+                INSERT INTO tracks SELECT * FROM bare;'''
+            self.assertEqual(self.title(binary, media, self.odd(base/'long.db', media, long)), 'song')
+
+    def odd(self, path, media, script):
+        db = library(path, media)
+        db.executescript(script)
+        db.close()
+        return path
+
+    def title(self, binary, media, path):
+        run = subprocess.run([str(binary), str(media), str(path), '', 'title'],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        return run.stdout.splitlines()[-1]
 
     def only_the_players_own_library(self, base, binary, media):
         def title(path):
