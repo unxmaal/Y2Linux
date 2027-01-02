@@ -8,7 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
-- Wi-Fi driver: lengths of received frames and events are checked, and what is refused is counted by reason. (#N)
+- Wi-Fi driver: lengths of received frames and events are checked, and what is refused is counted by reason. Reading the signal strength no longer waits 2 seconds for an answer that never comes. (#N)
 - Upstream's 1.0.0-beta.9.3.81 to 10.4.10 are in: Linux 6.18.71, newer libraries and USB program, a display that starts more reliably, Wi-Fi that switches on without breaking Bluetooth music, a charging screen without torn frames, a battery percentage that falls when charging has stopped, and logs that say more. An update whose first start shows no picture is tried once more before it goes back. The player keeps its own user without root rights, its charging limits and its way back. Upstream's apps and store stay switched off. (#172)
 - Four tests of the player's session could fail on a slow computer, because the session went on before the test had looked: once the light was on again, once an app or a picture had ended. They now leave time for the look. Nothing on the player changes. (#171)
 - A Bluetooth search for an app that ended could leave BlueZ saying that it still searches. The next search in Settings then found nothing, unused Bluetooth stayed on in the dark, and the Bluetooth service asked every five seconds to end it. The search now ends cleanly, and a stop that comes too late is put right at once. No image had this: it came with the search for apps, number 159. (#169)
