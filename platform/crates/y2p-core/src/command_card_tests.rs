@@ -46,7 +46,10 @@ fn a_checker_and_a_repairer_have_a_limit_and_go_first() {
 #[test]
 fn a_command_that_was_killed_did_not_fail_by_itself() {
     let root = Root::new("/");
-    for (script, reason) in [("kill -9 $$", "command_killed"), ("exit 1", "command_failed")] {
+    for (script, reason) in [
+        ("kill -9 $$", "command_killed"),
+        ("exit 1", "command_failed"),
+    ] {
         let outcome = run(&root, &["/bin/sh", "-c", script], 20.0);
         assert_eq!(outcome.reason.as_deref(), Some(reason), "{script}");
     }

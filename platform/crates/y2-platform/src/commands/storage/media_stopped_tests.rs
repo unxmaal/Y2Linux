@@ -32,7 +32,12 @@ fn a_card_the_kernel_stopped_is_told_as_read_only_with_errors() {
         let card = stopped(access);
         let sd = card.sd();
         assert_eq!(
-            [&sd["state"], &sd["reason"], &sd["read_only_reason"], &sd["writable"]],
+            [
+                &sd["state"],
+                &sd["reason"],
+                &sd["read_only_reason"],
+                &sd["writable"]
+            ],
             [
                 &json!("Degraded"),
                 &json!("read_only"),

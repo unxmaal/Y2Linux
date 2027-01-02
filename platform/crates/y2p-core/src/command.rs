@@ -17,7 +17,7 @@ use std::{
         fd::{AsRawFd, BorrowedFd, OwnedFd},
         unix::{
             fs::{FileExt, OpenOptionsExt},
-            process::CommandExt,
+            process::{CommandExt, ExitStatusExt},
         },
     },
     path::Path,
@@ -31,7 +31,7 @@ use std::{
 pub struct Outcome {
     pub ok: bool,
     /// `None` when ok; `command_unavailable`, `command_timeout`, `command_output_limit`,
-    /// `command_failed` (or a fixture's own reason).
+    /// `command_failed`, `command_killed` by a signal (or a fixture's own reason).
     pub reason: Option<String>,
     pub output: Option<String>,
 }
@@ -343,6 +343,53 @@ fn real_status(
     (written.outcome, written.exit)
 }
 
+/// What reads all of a card: its memory grows with the card.
+const CARD_PROGRAMS: [&str; 3] = ["fsck.fat", "fsck.exfat", "e2fsck"];
+/// The memory of a read-only check. Measured at most 257 MiB for a 1 TB card (FAT32, 32 KiB clusters)
+/// and 11 MiB more for 71 000 songs; the player has 926 MiB.
+pub const CHECK_MEMORY: u64 = 384 << 20;
+/// The memory of a repair: more, so that what was checked can also be repaired.
+pub const REPAIR_MEMORY: u64 = 512 << 20;
+
+/// The memory limit of `argv`, for a program that reads a card.
+fn card_memory(argv: &[&str]) -> Option<u64> {
+    let name = Path::new(argv.first()?).file_name()?.to_str()?;
+    CARD_PROGRAMS
+        .contains(&name)
+        .then_some(if argv.contains(&"-n") {
+            CHECK_MEMORY
+        } else {
+            REPAIR_MEMORY
+        })
+}
+
+/// The child may use `most` bytes and is the first to go when the player runs out.
+fn limit_memory(command: &mut Command, most: u64) {
+    let limit = libc::rlimit {
+        rlim_cur: most as libc::rlim_t,
+        rlim_max: most as libc::rlim_t,
+    };
+    // SAFETY: open(), write(), close() and setrlimit() only make system calls in the forked child
+    // before exec.
+    unsafe {
+        command.pre_exec(move || {
+            let score = libc::open(
+                c"/proc/self/oom_score_adj".as_ptr(),
+                libc::O_WRONLY | libc::O_CLOEXEC,
+            );
+            // Without it the limit still holds.
+            if score >= 0 {
+                libc::write(score, c"1000".as_ptr().cast(), 4);
+                libc::close(score);
+            }
+            if libc::setrlimit(libc::RLIMIT_AS, &limit) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// `argv` as every child runs: see `real`. Only stdout is left to the caller. A `bound` is for a child
 /// that prints into a file: nothing in the file system may grow beyond it, a device is not a file.
 fn prepared(argv: &[&str], keep_fd: Option<libc::c_int>, bound: Option<usize>) -> Option<Command> {
@@ -356,6 +403,9 @@ fn prepared(argv: &[&str], keep_fd: Option<libc::c_int>, bound: Option<usize>) -
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     new_session(&mut command);
+    if let Some(most) = card_memory(argv) {
+        limit_memory(&mut command, most);
+    }
     if let Some(fd) = keep_fd {
         // SAFETY: fcntl(), signal() and setrlimit() only make system calls in the forked child
         // before exec.
@@ -495,6 +545,8 @@ fn ended(
         ok,
         reason: failure.map(str::to_owned).or(if ok {
             None
+        } else if status.is_some_and(|s| s.signal().is_some()) {
+            Some("command_killed".into())
         } else {
             Some("command_failed".into())
         }),

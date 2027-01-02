@@ -34,7 +34,8 @@ fn checked(
     card
 }
 
-const BEGUN: &str = "fsck.fat 4.2 (2021-01-31)\nDirty bit is set. Fs was not properly unmounted and \
+const BEGUN: &str =
+    "fsck.fat 4.2 (2021-01-31)\nDirty bit is set. Fs was not properly unmounted and \
                      some data may be corrupt.\n Automatically removing dirty bit.\n";
 
 #[test]
@@ -43,7 +44,12 @@ fn a_check_that_was_ended_is_not_finished_and_never_clean() {
         ("vfat", None, "command_killed", ""),
         ("vfat", Some(1), "command_failed", BEGUN),
         ("exfat", None, "command_killed", ""),
-        ("exfat", Some(8), "command_failed", "exfatprogs version : 1.4.3"),
+        (
+            "exfat",
+            Some(8),
+            "command_failed",
+            "exfatprogs version : 1.4.3",
+        ),
     ] {
         let card = checked(filesystem, exit, reason, output);
         card.operation("mount");
@@ -106,6 +112,9 @@ fn a_repair_that_may_not_fit_does_not_start() {
         (TOO_MANY, plenty, false),
         (33_546_240, plenty, true),
         (33_546_240, "MemAvailable:     200000 kB\n", false),
+        // Enough for its check, not for its repair.
+        (33_546_240, "MemAvailable:     400000 kB\n", false),
+        (40_000_000, plenty, false),
         (1_000_000, "MemAvailable:     200000 kB\n", true),
     ] {
         let card = repair_fixture(true, 80, false);
@@ -119,8 +128,11 @@ fn a_repair_that_may_not_fit_does_not_start() {
             .any(|a| a[0] == "fsck.fat" && a.contains(&"-w".into()));
         assert_eq!(ran, starts, "{count} {memory}");
         if !starts {
-            assert_eq!(state["reason"], "repair_needs_more_memory");
-            assert!(!card.names().contains(&"umount".into()), "the music goes on");
+            assert_eq!(state["reason"], "repair_may_not_finish");
+            assert!(
+                !card.names().contains(&"umount".into()),
+                "the music goes on"
+            );
         }
     }
 }
@@ -136,6 +148,6 @@ fn a_card_whose_check_ran_out_of_memory_is_not_repaired() {
     card.verify();
     card.clear();
     let state = json!(repair(card.root()).unwrap());
-    assert_eq!(state["reason"], "repair_needs_more_memory");
+    assert_eq!(state["reason"], "repair_may_not_finish");
     assert!(!card.names().contains(&"fsck.exfat".into()));
 }
