@@ -518,23 +518,13 @@ fn a_trigger_at_the_daily_limit_waits_for_its_report() {
 fn a_report_waits_until_the_music_stops() {
     // F100: building one broke the sound, on the player's own output and over Bluetooth.
     let wired = "/proc/asound/card0/pcm0p/sub0/status";
-    let radiod = "/run/y2/radiod-state.json";
-    let bluetooth = |running: bool| {
-        json!({"schema": "org.y2linux.radiod/v1", "sequence": 1,
-               "bluetooth": {"service": "ready", "wanted": true, "available": true, "powered": true,
-                             "discovering": false, "bluealsa": true, "preference": "AAC",
-                             "scan": {"state": "idle"}, "devices": [],
-                             "pcms": [{"object": "/o", "device": "/d", "transport": "A2DP-source",
-                                       "mode": "sink", "generation": 1, "running": running}]},
-               "wifi": {"wanted": false, "on": false, "held": false}})
-    };
     for over_bluetooth in [false, true] {
         let fixture = setup();
         let root = &fixture.root;
         enable(root);
         let sound = |on: bool| {
             if over_bluetooth {
-                fixture.put_json(radiod, &bluetooth(on));
+                player::bluetooth_music(fixture.base(), on);
             } else {
                 let text = if on {
                     "state: RUNNING\nowner_pid   : 9\n"
@@ -550,9 +540,11 @@ fn a_report_waits_until_the_music_stops() {
             &json!({"state": "RolledBack", "sequence": 7500}),
         );
         for _ in 0..2 {
-            let _ = run(root);
+            let answering = answering(root, None);
+            run_checks(&answering).unwrap();
             assert!(state::queued(root).is_empty(), "{over_bluetooth}");
-            assert!(!state::state(root).waiting.is_empty());
+            let calls = answering.calls();
+            assert!(calls.is_empty(), "looked for errors: {calls:?}");
         }
         sound(false);
         assert_eq!(
@@ -765,4 +757,52 @@ fn wifi_that_does_not_come_back_reports_only_when_its_network_is_there() {
         fired(root),
         pairs(&[("wifi_failure", "3 repairs without a connection")])
     );
+}
+
+#[test]
+fn a_report_is_given_up_when_music_starts_and_made_later() {
+    let fixture = setup();
+    let root = &fixture.root;
+    enable(root);
+    fixture.put_json(
+        "/data/updates/state.json",
+        &json!({"state": "RolledBack", "sequence": 7500}),
+    );
+    // More times than a build that fails is tried.
+    for _ in 0..=BUILD_ATTEMPTS {
+        player::bluetooth_music(fixture.base(), false);
+        let (base, answers) = (fixture.base().to_owned(), answers(None));
+        let interrupted = command::Scripted::responding(move |argv, _| {
+            // Only a build asks this; the look for errors does not.
+            if argv[0] == "y2-platform" {
+                player::bluetooth_music(&base, true);
+            }
+            let answer = answers
+                .iter()
+                .find(|(a, _)| a.iter().map(String::as_str).eq(argv.iter().copied()));
+            answer.map_or_else(
+                || crate::testing::failed(argv, "fixture").1,
+                |(_, o)| o.clone(),
+            )
+        });
+        let playing = root.clone().with_runner(std::sync::Arc::new(interrupted));
+        let result = serde_json::json!(run_checks(&playing).unwrap());
+        assert_eq!(
+            reports(&result)[0].get("reason"),
+            Some(&Value::from("playing")),
+            "{result}"
+        );
+        assert!(state::queued(root).is_empty());
+        let asked = playing.calls();
+        assert!(
+            !asked.iter().any(|(argv, _)| argv[0] == "df"),
+            "it went on to the last step"
+        );
+    }
+    player::bluetooth_music(fixture.base(), false);
+    assert_eq!(
+        reports(&run(root))[0].get("queued"),
+        Some(&Value::Bool(true))
+    );
+    assert!(state::state(root).waiting.is_empty());
 }

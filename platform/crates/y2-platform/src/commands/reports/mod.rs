@@ -14,7 +14,7 @@ mod secrets;
 pub(crate) mod state;
 mod tarball;
 #[cfg(test)]
-mod test_player;
+pub(crate) mod test_player;
 mod upload;
 mod volume;
 mod weekly;

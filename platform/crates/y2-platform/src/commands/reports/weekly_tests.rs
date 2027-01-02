@@ -111,3 +111,17 @@ fn it_counts_the_week_and_names_nothing() {
     assert!(!text.contains("secret") && !text.contains("Song"));
     assert!(text.len() < 4096);
 }
+
+#[test]
+fn it_waits_for_the_music_on_bluetooth() {
+    let fixture = setup();
+    let root = &fixture.root;
+    state::set_enabled(root, true).unwrap();
+    set(root, true).unwrap();
+    let root = &root.clone().with_answers(vec![]);
+    player::bluetooth_music(fixture.base(), true);
+    assert_eq!(send_due(root, NOW).unwrap(), None);
+    assert_eq!(requests(root), 0);
+    player::bluetooth_music(fixture.base(), false);
+    assert_eq!(send_due(root, NOW).unwrap(), Some("failed"));
+}

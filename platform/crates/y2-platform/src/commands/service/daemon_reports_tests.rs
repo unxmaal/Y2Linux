@@ -170,3 +170,21 @@ fn a_retry_time_that_is_no_number_reads_as_due() {
     service.tick(Some(run), REPORT_FIRST_S, "Online");
     assert!(service.started > 0);
 }
+
+#[test]
+fn a_due_report_waits_for_the_music_on_bluetooth_and_goes_when_it_ends() {
+    let mut service = Service::new();
+    service.key();
+    set_enabled(service.root(), true).unwrap();
+    service.fixture.put(&format!("{QUEUE}/a.tar.gz"), "x");
+    let music = |service: &Service, running| {
+        crate::commands::reports::test_player::bluetooth_music(service.fixture.base(), running);
+    };
+    music(&service, true);
+    let run = service.tick(None, 0.0, "Online");
+    let run = service.tick(Some(run), 3.0, "Online");
+    assert_eq!(service.started, 0, "a run that can send nothing");
+    music(&service, false);
+    service.tick(Some(run), 6.0, "Online");
+    assert_eq!(service.started, 1, "sent at once, not at the next gap");
+}

@@ -846,3 +846,82 @@ fn a_receiver_without_a_new_trigger_gets_the_report_under_the_nearest_old_one() 
         assert!(older.is_none_or(|o| build::TRIGGERS[..11].contains(&o)));
     }
 }
+
+/// What the radio daemon says while music plays over Bluetooth, or after it.
+fn bluetooth_music(fixture: &Fixture, running: bool) {
+    player::bluetooth_music(fixture.base(), running);
+}
+
+/// `report work` with these curl answers; the curl requests it made.
+fn work(root: &Root, answers: Vec<(Vec<String>, command::Outcome)>) -> usize {
+    let answering = root.clone().with_answers(answers);
+    let _ = crate::commands::reports::report(&answering, "work", None, None);
+    let calls = answering.calls();
+    calls.iter().filter(|(argv, _)| argv[0] == "curl").count()
+}
+
+#[test]
+fn a_waiting_report_is_not_sent_while_music_plays_over_bluetooth() {
+    let fixture = setup();
+    let root = &fixture.root;
+    state::set_enabled(root, true).unwrap();
+    let name = text(&queued(root), "name");
+    bluetooth_music(&fixture, true);
+    assert_eq!(
+        work(root, vec![stored(root, &name)]),
+        0,
+        "sent over the radio the music uses"
+    );
+    assert_eq!(queue_names(root), [name.clone()]);
+    bluetooth_music(&fixture, false);
+    assert!(work(root, vec![stored(root, &name)]) >= 1);
+    assert!(!queue_names(root).contains(&name));
+}
+
+#[test]
+fn the_report_the_owner_sends_goes_at_once_and_alone_under_the_music() {
+    let fixture = setup();
+    let root = &fixture.root;
+    state::set_enabled(root, true).unwrap();
+    let mut old = queued(root);
+    earlier(root, &mut old);
+    let (old, mine) = (text(&old, "name"), text(&queued(root), "name"));
+    bluetooth_music(&fixture, true);
+    let answers = || vec![stored(root, &mine), stored(root, &old)];
+    let (result, curls) = send_with(root, answers(), None, Some(&mine));
+    assert_eq!(text(&uploaded(&result, 0), "outcome"), "sent");
+    assert_eq!(curls.len(), 1, "the waiting one went along");
+    assert_eq!(queue_names(root), [old]);
+}
+
+#[test]
+fn music_that_starts_between_two_reports_holds_the_second_back() {
+    let fixture = setup();
+    let root = &fixture.root;
+    state::set_enabled(root, true).unwrap();
+    let mut first = queued(root);
+    earlier(root, &mut first);
+    let second = text(&queued(root), "name");
+    let answers = vec![stored(root, &text(&first, "name")), stored(root, &second)];
+    let base = fixture.base().to_owned();
+    let root = &root
+        .clone()
+        .with_runner(Arc::new(command::Scripted::responding(move |argv, _| {
+            if argv[0] == "curl" {
+                player::bluetooth_music(&base, true);
+            }
+            let answer = answers
+                .iter()
+                .find(|(a, _)| a.iter().map(String::as_str).eq(argv.iter().copied()));
+            answer.map_or_else(
+                || crate::testing::failed(argv, "fixture").1,
+                |(_, o)| o.clone(),
+            )
+        })));
+    let _ = crate::commands::reports::report(root, "work", None, None);
+    let left = queue_names(root);
+    assert!(
+        left.contains(&second) && !left.contains(&text(&first, "name")),
+        "{left:?}"
+    );
+}
