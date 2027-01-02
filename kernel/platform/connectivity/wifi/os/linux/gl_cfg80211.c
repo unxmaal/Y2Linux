@@ -420,7 +420,6 @@ mtk_cfg80211_get_station (
     PARAM_MAC_ADDRESS arBssid;
     UINT_32 u4BufLen, u4Rate;
     INT_32 i4Rssi;
-    PARAM_802_11_STATISTICS_STRUCT_T rStatistics;
 
     prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
     ASSERT(prGlueInfo);
@@ -490,17 +489,6 @@ mtk_cfg80211_get_station (
 
     sinfo->rx_packets = prGlueInfo->rNetDevStats.rx_packets;
 
-    kalMemZero(&rStatistics, sizeof(rStatistics));
-    rStatus = kalIoctl(prGlueInfo, wlanoidQueryStatisticsPL, &rStatistics,
-                      sizeof(rStatistics), TRUE, TRUE, TRUE, FALSE, &u4BufLen);
-    if (rStatus == WLAN_STATUS_SUCCESS) {
-        sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_PACKETS) |
-                         BIT_ULL(NL80211_STA_INFO_TX_FAILED) |
-                         BIT_ULL(NL80211_STA_INFO_TX_RETRIES);
-        sinfo->tx_packets = rStatistics.rTransmittedFragmentCount.QuadPart;
-        sinfo->tx_failed = rStatistics.rFailedCount.QuadPart;
-        sinfo->tx_retries = rStatistics.rRetryCount.QuadPart;
-    }
     return 0;
 }
 

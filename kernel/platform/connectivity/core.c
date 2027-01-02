@@ -327,6 +327,11 @@ static ssize_t psm_show(struct device *dev, struct device_attribute *attr, char 
 	return y2_psm_show(dev_get_drvdata(dev), buf);
 }
 static DEVICE_ATTR_RO(psm);
+static ssize_t wifi_rx_refused_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return y2_wifi_rx_refused_show(buf);
+}
+static DEVICE_ATTR_RO(wifi_rx_refused);
 static DEVICE_ATTR_WO(activate);
 static DEVICE_ATTR_RO(status);
 static ssize_t recover_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
@@ -343,7 +348,7 @@ static ssize_t recover_store(struct device *dev, struct device_attribute *attr, 
 	return n;
 }
 static DEVICE_ATTR_WO(recover);
-static struct attribute *attrs[]={&dev_attr_activate.attr,&dev_attr_status.attr,&dev_attr_recover.attr,&dev_attr_boot_retries.attr,&dev_attr_psm.attr,NULL};
+static struct attribute *attrs[]={&dev_attr_activate.attr,&dev_attr_status.attr,&dev_attr_recover.attr,&dev_attr_boot_retries.attr,&dev_attr_psm.attr,&dev_attr_wifi_rx_refused.attr,NULL};
 static const struct bin_attribute *const bin_attrs[]={&bin_attr_factory,NULL};
 static const struct attribute_group group={.attrs=attrs,.bin_attrs=bin_attrs};
 static int suspend(struct device *dev)
