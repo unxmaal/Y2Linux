@@ -6,6 +6,7 @@
 mod folder;
 mod hostile;
 mod search_ends;
+mod stranger;
 mod strengths;
 mod tapped;
 mod waking;
@@ -1223,6 +1224,14 @@ fn pair_on_paired_headphones_pairs_them_again() {
         .expect("connected after pairing again");
 }
 
+/// The owner's answer to whatever question is shown.
+fn say(accept: bool) -> Request {
+    Request::Confirm {
+        accept,
+        question: None,
+    }
+}
+
 /// The fake's state once `wanted` holds, within `within`.
 fn fake_until(h: &Harness, within: Duration, wanted: impl Fn(&Fake) -> bool) -> Option<Fake> {
     let end = Instant::now() + patience(within);
@@ -1261,7 +1270,7 @@ fn a_car_pairs_from_its_side() {
         .until(Duration::from_secs(5), |s| s.pairing.is_some())
         .expect("the car's number is asked");
     assert_eq!(asked.pairing.expect("question").display, "Confirm 123456");
-    let answer = h.ask(Request::Confirm { accept: true });
+    let answer = h.ask(say(true));
     assert!(answer.contains("\"ok\":true"), "{answer}");
     let _ = h.control.send(Control::Authorize(h._bus.address.clone()));
     let authorized = fake_until(&h, Duration::from_secs(5), |f| f.authorized.is_some());
@@ -1310,7 +1319,7 @@ fn a_car_asks_for_a_pin() {
         pin.len() == 4 && pin.bytes().all(|b| b.is_ascii_digit()),
         "{display}"
     );
-    let answer = h.ask(Request::Confirm { accept: true });
+    let answer = h.ask(say(true));
     assert!(answer.contains("\"ok\":true"), "{answer}");
     let done = fake_until(&h, Duration::from_secs(5), |f| f.pin_answer.is_some())
         .expect("the car's request is answered");
@@ -1318,7 +1327,7 @@ fn a_car_asks_for_a_pin() {
     ask("RequestPinCode");
     h.until(Duration::from_secs(5), |s| s.pairing.is_some())
         .expect("asked again");
-    let answer = h.ask(Request::Confirm { accept: false });
+    let answer = h.ask(say(false));
     assert!(answer.contains("\"ok\":true"), "{answer}");
     let done =
         fake_until(&h, Duration::from_secs(5), |f| f.pin_answer.is_some()).expect("answered");

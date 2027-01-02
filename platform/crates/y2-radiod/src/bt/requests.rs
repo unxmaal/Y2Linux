@@ -63,7 +63,7 @@ impl Controller {
             Request::Connect { address } => self.connect(&address),
             Request::Disconnect { address } => self.user_disconnect(&address),
             Request::Forget { address } => self.forget(&address),
-            Request::Confirm { accept } => match self.confirm(accept) {
+            Request::Confirm { accept, .. } => match self.confirm(accept) {
                 true => Reply::done(),
                 false => Reply::refused("no_pairing_question"),
             },

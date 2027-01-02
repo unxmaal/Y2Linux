@@ -214,7 +214,7 @@ fn the_owner_can_cancel_a_pairing() {
     for (n, cancel) in [
         Request::Disconnect { address: address() },
         Request::Forget { address: address() },
-        Request::Confirm { accept: false },
+        say(false),
         Request::BluetoothPower {
             on: false,
             persist: true,
@@ -354,14 +354,14 @@ fn an_answer_without_a_question_is_refused() {
         return;
     };
     for accept in [true, false] {
-        let answer = h.ask(Request::Confirm { accept });
+        let answer = h.ask(say(accept));
         assert!(answer.contains("no_pairing_question"), "{answer}");
     }
     let _ = h.control.send(Control::Pair);
     h.until(Duration::from_secs(5), |s| s.pairing.is_some())
         .expect("asked");
-    h.done(Request::Confirm { accept: false });
-    let answer = h.ask(Request::Confirm { accept: true });
+    h.done(say(false));
+    let answer = h.ask(say(true));
     assert!(answer.contains("no_pairing_question"), "{answer}");
 }
 

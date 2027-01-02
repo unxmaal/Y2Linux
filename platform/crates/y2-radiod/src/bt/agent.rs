@@ -210,9 +210,12 @@ impl Controller {
                     _ => "Allow audio device?".into(),
                 };
                 self.pairing.pin = pin;
-                self.pairing
-                    .question
-                    .replace((message, Pairing { device, display }, pace::now()));
+                let shown = Pairing {
+                    device,
+                    display,
+                    ..Pairing::default()
+                };
+                self.pairing.question = Some((message, shown, pace::now()));
             }
             _ => {
                 // RequestPasskey (the owner would type the other device's digits here) and
