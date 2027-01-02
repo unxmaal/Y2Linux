@@ -356,6 +356,18 @@ pub fn answers() -> Vec<(Vec<&'static str>, String)> {
     answers
 }
 
+/// The radio daemon's record: music plays over Bluetooth, or its stream is open and silent.
+pub fn bluetooth_music(base: &Path, running: bool) {
+    let state = json!({"schema": "org.y2linux.radiod/v1", "sequence": 1,
+        "bluetooth": {"service": "ready", "wanted": true, "available": true, "powered": true,
+                      "discovering": false, "bluealsa": true, "preference": "AAC",
+                      "scan": {"state": "idle"}, "devices": [],
+                      "pcms": [{"object": "/o", "device": "/d", "transport": "A2DP-source",
+                                "mode": "sink", "generation": 1, "running": running}]},
+        "wifi": {"wanted": true, "on": true, "held": false}});
+    write(base, "/run/y2/radiod-state.json", state.to_string());
+}
+
 /// Every member of a report (tar.gz), and of the archives inside it as `outer!inner`.
 pub fn members(data: &[u8]) -> BTreeMap<String, Vec<u8>> {
     fn read(data: &[u8]) -> Vec<(String, Vec<u8>)> {

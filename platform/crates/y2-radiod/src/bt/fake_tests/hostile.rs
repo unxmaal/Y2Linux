@@ -82,6 +82,13 @@ pub(super) fn hold(
             let _ = connection.send(changed(DEVICE, "org.bluez.Device1"));
         }
         "GetManagedObjects" if fake.deaf && path_is_root(&message) => late.push((None, message)),
+        "GetManagedObjects" if fake.alsa_deaf && !path_is_root(&message) => {
+            late.push((None, message));
+        }
+        "GetManagedObjects" if !fake.alsa_takes.is_zero() && !path_is_root(&message) => {
+            let wait = std::mem::take(&mut fake.alsa_takes);
+            late.push((after(wait), message));
+        }
         "GetManagedObjects" if !fake.look_takes.is_zero() => {
             let wait = std::mem::take(&mut fake.look_takes);
             late.push((after(wait), message));
@@ -100,7 +107,10 @@ pub(super) fn release(fake: &Mutex<Fake>, late: &Late, connection: &Connection) 
         let (due, kept) = late.drain(..).partition(|(at, message)| match at {
             Some(at) => *at <= now,
             None if member(message) == "Pair" => !fake.pair_waits,
-            None if member(message) == "GetManagedObjects" => !fake.deaf,
+            None if member(message) == "GetManagedObjects" => match path_is_root(message) {
+                true => !fake.deaf,
+                false => !fake.alsa_deaf,
+            },
             None => !fake.page_waits || !fake.powered,
         });
         *late = kept;

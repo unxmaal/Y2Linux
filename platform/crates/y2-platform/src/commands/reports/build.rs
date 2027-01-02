@@ -17,7 +17,10 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::PathBuf,
-    sync::{mpsc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
 };
 use y2p_contract::reports::ReportPhase;
 use y2p_core::{command, root::python_strip, Root};
@@ -70,7 +73,7 @@ mod progress;
 mod sources;
 pub use facts::large_json;
 use facts::{hardware, library_statistics, session_projection};
-pub use progress::{Bytes, Progress};
+pub use progress::{Bytes, GivesWay, Progress, PLAYING};
 use sources::{archived, never, Listing, COMMANDS, FILES};
 
 /// The newest `limit` bytes, from the first line start within 4 KiB; and whether it was cut.
@@ -155,8 +158,9 @@ fn parts(path: &str, data: &[u8]) -> Vec<Vec<u8>> {
 fn scrub_files(
     scrubber: &mut Scrubber,
     items: &[(String, Vec<u8>)],
+    gives_way: &GivesWay,
     progress: impl Fn(f64),
-) -> Vec<Vec<u8>> {
+) -> Result<Vec<Vec<u8>>, Failure> {
     let mut jobs: Vec<(usize, &str, Vec<u8>)> = Vec::new();
     for (n, (path, data)) in items.iter().enumerate() {
         for part in parts(path, data) {
@@ -176,6 +180,9 @@ fn scrub_files(
             let mut worker = scrubber.worker();
             let (jobs, next) = (&jobs, &next);
             scope.spawn(move || loop {
+                if gives_way.go_on().is_err() {
+                    break;
+                }
                 let next = next
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -204,11 +211,14 @@ fn scrub_files(
         }
     });
     let mut cleaned = vec![Vec::new(); items.len()];
-    // Every job ran: a worker stops only when the queue is empty.
+    // A worker stops before the queue is empty only for music.
+    if results.iter().any(Option::is_none) {
+        return Err(Failure::value(PLAYING));
+    }
     for ((owner, _, _), clean) in jobs.iter().zip(results) {
         cleaned[*owner].extend(clean.unwrap_or_default());
     }
-    cleaned
+    Ok(cleaned)
 }
 
 /// report.json, the bundle's first member: who made the report, why, from which build, and its
@@ -309,8 +319,10 @@ fn pack(
     index: &mut ReportIndex,
     members: &mut [(String, Vec<u8>)],
     budget: usize,
-) -> Vec<u8> {
+    gives_way: &GivesWay,
+) -> Result<Vec<u8>, Failure> {
     loop {
+        gives_way.go_on()?;
         let mut tar = tarball::Writer::new();
         let body = serde_json::to_string_pretty(index)
             .unwrap_or_default()
@@ -325,7 +337,7 @@ fn pack(
         }
         let packed = tarball::gzip(&tar.finish(), 6, 0);
         if packed.len() <= budget {
-            return packed;
+            return Ok(packed);
         }
         let victim = ["files/", "commands/"].iter().find_map(|kind| {
             (0..members.len())
@@ -334,7 +346,7 @@ fn pack(
                 .max_by_key(|&i| members[i].1.len())
         });
         let Some(victim) = victim else {
-            return packed; // nothing left to cut
+            return Ok(packed); // nothing left to cut
         };
         let (name, data) = &mut members[victim];
         data.drain(..data.len().div_ceil(2));
@@ -364,6 +376,55 @@ fn random_key() -> Result<[u8; 16], Failure> {
     Ok(key)
 }
 
+/// A file read for the report: its path, its bytes and whether they were cut.
+type ReadFile = (String, Vec<u8>, bool);
+
+/// The report's files as read, and each scrubbed.
+fn scrubbed_files(
+    root: &Root,
+    scrubber: &mut Scrubber,
+    progress: &Progress,
+) -> Result<(Vec<ReadFile>, Vec<Vec<u8>>), Failure> {
+    let gives_way = progress.gives_way();
+    let mut seen = std::collections::HashSet::new();
+    let mut files: Vec<ReadFile> = Vec::new();
+    progress.update(ReportPhase::Collect, 0.3, false, Bytes::NONE);
+    let patterns: Vec<&str> = FILES.iter().copied().filter(|p| !p.is_empty()).collect();
+    for (n, pattern) in patterns.iter().enumerate() {
+        gives_way.go_on()?;
+        progress.update(
+            ReportPhase::Collect,
+            0.3 + 0.7 * n as f64 / patterns.len() as f64,
+            false,
+            Bytes::NONE,
+        );
+        let listing = Listing::of(root, pattern);
+        for relative in &listing.paths {
+            let name = archived(relative);
+            if seen.contains(name) || never(relative) {
+                continue;
+            }
+            let Some(file) = listing.open(root, relative) else {
+                continue;
+            };
+            seen.insert(name.to_owned());
+            if let Some((data, cut)) = read_bytes(file) {
+                files.push((relative.clone(), data, cut));
+            }
+        }
+    }
+    progress.update(ReportPhase::Scrub, 0.0, true, Bytes::NONE);
+    let items: Vec<(String, Vec<u8>)> = files
+        .iter()
+        .map(|(r, d, _)| (r.clone(), d.clone()))
+        .collect();
+    let cleaned = scrub_files(scrubber, &items, &gives_way, |fraction| {
+        progress.update(ReportPhase::Scrub, fraction, false, Bytes::NONE)
+    })?;
+    progress.update(ReportPhase::Pack, 0.0, true, Bytes::NONE);
+    Ok((files, cleaned))
+}
+
 /// The complete report (tar.gz bytes) and its index (report.json).
 pub fn build(
     root: &Root,
@@ -377,6 +438,8 @@ pub fn build(
     if triggers.is_empty() || !triggers.iter().all(|t| TRIGGERS.contains(&t.as_str())) {
         return Err(Failure::value("unknown_trigger"));
     }
+    let gives_way = progress.gives_way();
+    gives_way.go_on()?;
     progress.update(ReportPhase::Collect, 0.0, true, Bytes::NONE);
     let known = secrets::secrets(root)?;
     let mut scrubber = Scrubber::new(&known, random_key()?)?;
@@ -459,57 +522,29 @@ pub fn build(
         false,
     );
     // The live commands (≈4 s, mostly waiting) run while the files scrub.
+    let given_up = Arc::new(AtomicBool::new(false));
     let runner = {
-        let root = root.clone();
+        let (root, gives_way, given_up) = (root.clone(), gives_way.clone(), given_up.clone());
         std::thread::spawn(move || {
             COMMANDS
                 .iter()
                 .map(|(name, argv, timeout, limit)| {
-                    (
-                        *name,
-                        command::run_with(&root, argv, *timeout, *limit, true),
-                    )
+                    gives_way.go_on()?;
+                    if given_up.load(Ordering::Relaxed) {
+                        return Err(Failure::value(PLAYING));
+                    }
+                    let outcome = command::run_with(&root, argv, *timeout, *limit, true);
+                    Ok((*name, outcome))
                 })
-                .collect::<Vec<_>>()
+                .collect::<Result<Vec<_>, Failure>>()
         })
     };
-    let mut seen = std::collections::HashSet::new();
-    let mut files: Vec<(String, Vec<u8>, bool)> = Vec::new();
-    progress.update(ReportPhase::Collect, 0.3, false, Bytes::NONE);
-    let patterns: Vec<&str> = FILES.iter().copied().filter(|p| !p.is_empty()).collect();
-    for (n, pattern) in patterns.iter().enumerate() {
-        progress.update(
-            ReportPhase::Collect,
-            0.3 + 0.7 * n as f64 / patterns.len() as f64,
-            false,
-            Bytes::NONE,
-        );
-        let listing = Listing::of(root, pattern);
-        for relative in &listing.paths {
-            let name = archived(relative);
-            if seen.contains(name) || never(relative) {
-                continue;
-            }
-            let Some(file) = listing.open(root, relative) else {
-                continue;
-            };
-            seen.insert(name.to_owned());
-            if let Some((data, cut)) = read_bytes(file) {
-                files.push((relative.clone(), data, cut));
-            }
-        }
-    }
-    progress.update(ReportPhase::Scrub, 0.0, true, Bytes::NONE);
-    let items: Vec<(String, Vec<u8>)> = files
-        .iter()
-        .map(|(r, d, _)| (r.clone(), d.clone()))
-        .collect();
-    let cleaned = scrub_files(&mut scrubber, &items, |fraction| {
-        progress.update(ReportPhase::Scrub, fraction, false, Bytes::NONE)
-    });
-    progress.update(ReportPhase::Pack, 0.0, true, Bytes::NONE);
+    let scrubbed = scrubbed_files(root, &mut scrubber, progress);
+    given_up.store(scrubbed.is_err(), Ordering::Relaxed);
     // The runner thread only collects outcomes (a panic aborts the process before this).
-    let commands = runner.join().unwrap_or_default();
+    let commands = runner.join().unwrap_or_else(|_| Ok(Vec::new()));
+    let (files, cleaned) = scrubbed?;
+    let commands = commands?;
     for (name, result) in commands {
         let output = result.output.clone().unwrap_or_default();
         let (data, cut) = tail(output.as_bytes(), SECTION_MAX);
@@ -543,7 +578,7 @@ pub fn build(
         );
     }
     index.scrubbed = scrubber.counts.clone();
-    let packed = pack(root, &mut index, &mut members, BUDGET);
+    let packed = pack(root, &mut index, &mut members, BUDGET, &gives_way)?;
     progress.update(ReportPhase::Pack, 1.0, true, Bytes::NONE);
     Ok((packed, index))
 }

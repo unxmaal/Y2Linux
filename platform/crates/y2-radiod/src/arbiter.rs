@@ -34,10 +34,10 @@ struct Arbiter {
     desired_wifi: bool,
     bluetooth: Bluetooth,
     wifi: WifiPower,
-    /// Wi-Fi waits for this headset at a wake, until then.
-    hold: Option<(String, Instant)>,
-    /// The connected headset when the sleep began.
-    asleep_with: Option<String>,
+    /// Wi-Fi waits for these headsets at a wake, until then.
+    hold: Option<(Vec<String>, Instant)>,
+    /// The connected headsets when the sleep began.
+    asleep_with: Vec<String>,
     subscribers: Vec<Client>,
     sequence: u64,
     /// A Bluetooth stream played at the last look (Wi-Fi's power save follows it).
@@ -81,7 +81,7 @@ pub fn serve(root: &Root) -> i32 {
         bluetooth: Bluetooth::default(),
         wifi: WifiPower::default(),
         hold: None,
-        asleep_with: None,
+        asleep_with: Vec::new(),
         subscribers: Vec::new(),
         sequence: 0,
         streaming: false,
@@ -216,40 +216,41 @@ impl Arbiter {
                     .bluetooth
                     .devices
                     .iter()
-                    .find(|d| d.connected && d.audio)
-                    .map(|d| d.address.clone());
+                    .filter(|d| d.connected && d.audio)
+                    .map(|d| d.address.clone())
+                    .collect();
                 self.bt.send(request, client);
             }
             other => self.bt.send(other, client),
         }
     }
 
-    /// At a wake: Wi-Fi on now, or once the headset that was connected before the sleep is back
+    /// At a wake: Wi-Fi on now, or once the headsets that were connected before the sleep are back
     /// (at most [`WAKE_HOLD`]).
     fn restore_wifi(&mut self) {
         if !self.wifi.wanted {
             return;
         }
-        match self.asleep_with.take() {
-            Some(address) if self.bluetooth.wanted => {
-                self.hold = Some((address, Instant::now() + WAKE_HOLD));
-                self.wifi.held = true;
-                self.journal.event("wifi_held", serde_json::json!({}));
-                self.publish();
-            }
-            _ => self.apply_wifi(true),
+        let headsets = std::mem::take(&mut self.asleep_with);
+        if headsets.is_empty() || !self.bluetooth.wanted {
+            return self.apply_wifi(true);
         }
+        self.hold = Some((headsets, Instant::now() + WAKE_HOLD));
+        self.wifi.held = true;
+        self.journal.event("wifi_held", serde_json::json!({}));
+        self.publish();
     }
 
     fn release_hold(&mut self, now: Instant) {
-        let Some((address, until)) = &self.hold else {
+        let Some((headsets, until)) = &self.hold else {
             return;
         };
-        let back = self
-            .bluetooth
-            .devices
-            .iter()
-            .any(|d| &d.address == address && d.link == Link::Ready);
+        let devices = &self.bluetooth.devices;
+        let ready = |address: &String| {
+            let mut all = devices.iter();
+            all.any(|d| &d.address == address && d.link == Link::Ready)
+        };
+        let back = headsets.iter().all(ready);
         let gone = !self.bluetooth.wanted || self.bluetooth.service == Service::Failed;
         if back || gone || now >= *until {
             self.journal.event(

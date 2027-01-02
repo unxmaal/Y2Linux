@@ -2,6 +2,7 @@
 //! times a second, in RAM.
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{Cell, PathBuf, Root, PROGRESS};
+use crate::reply::Failure;
 pub use y2p_contract::reports::ReportPhase;
 use y2p_contract::reports::ReportProgress;
 
@@ -41,6 +42,24 @@ impl Bytes {
 pub struct Progress {
     /// Where the record goes and whose clock times it; none for a run nobody watches.
     sink: Option<Sink>,
+    gives_way: GivesWay,
+}
+
+/// Whether a run ends for music (the automatic ones), and whose.
+#[derive(Clone, Default)]
+pub struct GivesWay(Option<Root>);
+
+/// The refusal of a run that ended for music.
+pub const PLAYING: &str = "playing";
+
+impl GivesWay {
+    /// Asked before each step of a run.
+    pub fn go_on(&self) -> Result<(), Failure> {
+        match &self.0 {
+            Some(root) if super::super::checks::playing(root) => Err(Failure::value(PLAYING)),
+            _ => Ok(()),
+        }
+    }
 }
 
 struct Sink {
@@ -61,12 +80,30 @@ impl Progress {
                 start: root.clock().monotonic(),
                 written: Cell::new(0.0),
             }),
+            gives_way: GivesWay::default(),
         }
     }
 
-    /// A run nobody watches (the automatic checks): nothing is written.
+    /// A run nobody watches and nobody asked for (the automatic checks): nothing is written, and it
+    /// ends when music starts.
+    pub fn automatic(root: &Root) -> Progress {
+        Progress {
+            sink: None,
+            gives_way: GivesWay(Some(root.clone())),
+        }
+    }
+
+    /// Nothing is written.
+    #[cfg(test)]
     pub fn quiet() -> Progress {
-        Progress { sink: None }
+        Progress {
+            sink: None,
+            gives_way: GivesWay::default(),
+        }
+    }
+
+    pub fn gives_way(&self) -> GivesWay {
+        self.gives_way.clone()
     }
 
     /// The step `phase` is `fraction` done; written at most every 0.2 s unless `force`d (a step's

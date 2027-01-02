@@ -227,7 +227,14 @@ pub fn verify(root: &Root) -> Result<MediaRecord, Failure> {
     }
     let card = &available[0];
     let slept = slept_ns(root);
-    let mut check = read_only_check(root, card, false, Some(CHECK_SECONDS));
+    // Its reads come after those of the music from this card. Only this thread: what follows holds the
+    // lock others wait for.
+    let checking = || {
+        let _ = y2p_core::sys::give_way();
+        read_only_check(root, card, false, Some(CHECK_SECONDS))
+    };
+    let mut check = std::thread::scope(|scope| scope.spawn(checking).join())
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
     check.background = true;
     if !check.ok && slept_ns(root) - slept > 1_000_000_000 {
         // A check read across a system sleep is no verdict; the service runs it again.

@@ -419,6 +419,12 @@ impl Controller {
         }
         record.pcm_missing_since = None;
         record.profile_asked = false;
+        if self.others_connected(address) {
+            // Its own link is ended: counted, so that it is given up in the end.
+            let record = self.record(address);
+            record.connected_since = None;
+            record.quick_drops += 1;
+        }
         if let Some(Rung::BluealsaRestart | Rung::BluezRestart) =
             self.recover(Rung::BluealsaRestart, Some(address))
         {

@@ -193,46 +193,57 @@ fn number<T: TryFrom<u64>>(p: &PropMap, key: &str) -> Option<T> {
         .and_then(|n| T::try_from(n).ok())
 }
 
-/// The unique name that owns a well-known name, if any.
-pub fn owner(channel: &Channel, name: &str) -> Option<String> {
-    Proxy::new(
+/// The unique name that owns a well-known name, if any; Err when the bus did not say.
+fn owner(channel: &Channel, name: &str) -> Result<Option<String>, String> {
+    let answer = Proxy::new(
         "org.freedesktop.DBus",
         "/org/freedesktop/DBus",
         Duration::from_secs(1),
         channel,
     )
     .method_call("org.freedesktop.DBus", "GetNameOwner", (name,))
-    .map(|(owner,): (String,)| owner)
-    .ok()
+    .map(|(owner,): (String,)| owner);
+    match answer {
+        Ok(owner) => Ok(Some(owner)),
+        Err(e) if e.name() == Some("org.freedesktop.DBus.Error.NameHasNoOwner") => Ok(None),
+        Err(e) => Err(unanswered(&e)),
+    }
 }
 
-/// Read the whole world. Err when BlueZ is there but did not answer in time (the caller keeps what
-/// it knew and counts the miss).
-pub fn observe(channel: &Channel, generations: &mut Generations) -> Result<World, String> {
+fn unanswered(error: &dbus::Error) -> String {
+    error.name().unwrap_or("no answer").to_owned()
+}
+
+/// BlueALSA's owner and streams; Err with the owner, where the bus named one, when BlueALSA is there
+/// but did not answer in time.
+pub type Streams = Result<(Option<String>, Vec<PcmObs>), (Option<String>, String)>;
+
+/// Read BlueZ's half of the world. Err when BlueZ did not answer in time: the caller keeps what it
+/// knew and counts the miss.
+pub fn bluez(channel: &Channel) -> Result<World, String> {
     let mut world = World {
-        bluez: owner(channel, "org.bluez"),
-        bluealsa: owner(channel, "org.bluealsa"),
+        bluez: owner(channel, "org.bluez")?,
         ..World::default()
     };
     if let Some(bluez) = world.bluez.clone() {
         let objects = Proxy::new(bluez.as_str(), "/", pace::real(LOOK_WITHIN), channel)
             .get_managed_objects()
-            .map_err(|e| e.name().unwrap_or("org.bluez: no answer").to_owned())?;
+            .map_err(|e| unanswered(&e))?;
         bluez_objects(&mut world, objects);
     }
-    if let Some(bluealsa) = world.bluealsa.clone() {
-        let objects = Proxy::new(
-            bluealsa.as_str(),
-            "/org/bluealsa",
-            Duration::from_secs(1),
-            channel,
-        )
-        .get_managed_objects()
-        .unwrap_or_default();
-        world.pcms = pcm_objects(objects);
-    }
-    generations.assign(&world.bluealsa, &mut world.pcms);
     Ok(world)
+}
+
+/// Read BlueALSA's half.
+pub fn streams(channel: &Channel) -> Streams {
+    let Some(bluealsa) = owner(channel, "org.bluealsa").map_err(|e| (None, e))? else {
+        return Ok((None, Vec::new()));
+    };
+    let within = Duration::from_secs(1);
+    match Proxy::new(bluealsa.as_str(), "/org/bluealsa", within, channel).get_managed_objects() {
+        Ok(objects) => Ok((Some(bluealsa), pcm_objects(objects))),
+        Err(e) => Err((Some(bluealsa), unanswered(&e))),
+    }
 }
 
 fn bluez_objects(world: &mut World, objects: Objects) {
