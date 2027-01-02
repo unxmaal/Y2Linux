@@ -52,6 +52,8 @@ struct Fake {
     mountinfo: PathBuf,
     phase: PathBuf,
     fs: Vec<(&'static str, String)>,
+    /// blkid's answer when it does not print `fs`.
+    blkid_fails: Option<&'static str>,
     fsck_ok: bool,
     fat_check: Outcome,
     mkfs_ok: bool,
@@ -85,6 +87,7 @@ impl Fake {
         }
         let value = |flag: &str| argv[argv.iter().position(|a| *a == flag).unwrap() + 1].to_owned();
         match argv[0] {
+            "blkid" if self.blkid_fails.is_some() => answer(false, self.blkid_fails, None),
             "blkid" => {
                 let text: Vec<String> = self.fs.iter().map(|(k, v)| format!("{k}={v}")).collect();
                 answer(true, None, Some(&text.join("\n")))
@@ -153,6 +156,7 @@ impl Player {
             mountinfo: fixture.path("/proc/self/mountinfo"),
             phase: fixture.path("/run/reborn-splash/phase"),
             fs: stock(),
+            blkid_fails: None,
             fsck_ok: true,
             fat_check: done(),
             mkfs_ok: true,
@@ -1326,6 +1330,34 @@ fn old_storage_is_not_erased_while_a_kept_file_is_missing() {
     assert_eq!(player.automatic()["state"], "Done");
     for name in ["a.mp3", "b.mp3"] {
         assert!(player.fixture.exists(&format!("{MUSIC}/{KEPT}/{name}")));
+    }
+}
+
+/// y2r-glnk: blkid ends alike for a partition without a filesystem and for one it could not read.
+#[test]
+fn nothing_is_formatted_while_it_is_not_known_what_is_there() {
+    let fat = [&[0xeb, 0x3c, 0x90][..], &[0; 79], b"FAT32   ", &[0; 1 << 17]].concat();
+    for (reason, device) in [
+        ("command_timeout", vec![0; 1 << 17]),
+        ("command_unavailable", vec![0; 1 << 17]),
+        ("command_failed", vec![]),
+        ("command_failed", fat),
+    ] {
+        let player = Player::on_battery();
+        player.old(&[("a.mp3", b"A"), ("b.mp3", b"B")]);
+        player.put_bytes("/dev/mmcblk0p8", &device);
+        player.set(|f| (f.fs, f.blkid_fails) = (stock(), Some(reason)));
+        // One of the two kept files is no longer on Y2DATA.
+        player.put_bytes(&format!("{KEPT_STAGING}/a.mp3"), b"A");
+        let record = json!({"schema": 1, "device": "/dev/mmcblk0p8", "start": START, "size": SIZE,
+                            "serial": STOCK_SERIAL, "phase": "formatting", "files": 2, "bytes": 2});
+        save(player.root(), record.as_object().unwrap()).unwrap();
+        player.automatic();
+        assert!(!player.ran("mkfs.ext4"), "{reason} {}", device.len());
+        player.set(|f| f.blkid_fails = None);
+        assert_eq!(player.automatic()["reason"], "kept_files_missing", "{reason}");
+        assert_eq!(player.automatic()["state"], "Done", "{reason}");
+        assert!(player.fixture.exists(&format!("{MUSIC}/{KEPT}/b.mp3")));
     }
 }
 
