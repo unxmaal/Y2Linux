@@ -1,6 +1,6 @@
 # Make an app
 
-> **Source-contract scope.** Interface 2 is supported from Beta 9.3.80. Interface 3 adds the `music` permission in Beta 10.1, interface 4 `"buttons": "game"` in Beta 10.3. The tool:
+> **Source-contract scope.** Interface 2 is supported from Beta 9.3.80. Interface 3 adds the `music` permission in Beta 10.1, interface 4 `"buttons": "game"` in Beta 10.3, interface 6 the `video` permission in Beta 10.5. The tool:
 > [`sdk/y2app`](../../sdk/y2app). The library: [`sdk/c`](../../sdk/c). What happens underneath:
 > [Programs on Y2Linux](PROGRAMS.md).
 
@@ -114,6 +114,21 @@ a second, and a fast turn has short gaps: ask for careful turning, not for speed
 
 They answer `Y2_WENT_BACK` for Back and `Y2_MUST_END` when the app has to end. Colours: `y2_style`.
 
+**Looking like Reborn.** Copy the two fonts of `sdk/fonts` (with their license `OpenSans-OFL.txt`) into your app: the fonts into
+`assets`, the license beside your own. Then `#include "y2reborn.h"` and call `y2_reborn(p)` once after `y2_open`. All pages above
+now have Reborn's text, colours and round shapes. For pages of your own there are
+
+| | |
+|---|---|
+| `y2_halves_menu` | Rows with icons at the left, a card about the row in focus at the right, as in Reborn's settings |
+| `y2_question` | A question with two answers of your choice |
+| `y2_page`, `y2_write`, `y2_round`, `y2_round_image` | A title, text that ends with "…" where the room ends, round boxes and covers |
+| `y2_tile`, `y2_bar`, `y2_button`, `y2_mark`, `y2_rail` | Icon tiles, progress, buttons, the round select mark, where a list is |
+
+Keep to its rules: blue is for what is on or moving, never for the row in focus; one line under a title at most. An app always has
+Reborn's own look, whatever skin the owner uses. [Media Sync](https://github.com/SchulzCode/Y2Reborn/tree/main/community-apps/media-sync)
+is an example.
+
 ## 5. Permissions
 
 An app gets nothing beyond the screen and the buttons unless its `manifest.json` names it. The owner reads the list before
@@ -126,12 +141,13 @@ installing, so ask for what you use and nothing else.
 | `files` | **Reading** Internal Storage and the SD card | `y2_open_file`, `y2_list` |
 | `vibration` | The motor | `y2_vibrate` |
 | `music` (`"api": 3`) | Adding, listing and removing music in **its own folder**, on Internal Storage and the SD card | `y2_music_load`, `y2_music_load_checked`, `y2_music_add`, `y2_music_list`, `y2_music_remove` |
+| `video` (`"api": 6`) | The same with videos, their subtitles and pictures, in a folder of its own | `y2_video_load`, `y2_video_add`, `y2_video_list`, `y2_video_remove` |
 | `listening` (`"api": 5`) | **Reading** which songs there are and what was played. Not together with `network` | `y2_listening_read` |
 
 The app's own files need none: `y2_save` and `y2_load`. They stay when the app is updated and go when it is removed.
 
 An app is a user of its own on the player. It can't read other apps, the player's settings or passwords, can't change
-music outside its own folder, can't use Bluetooth, and can't start or stop anything. It cannot do more by trying: a call it may not make
+music or videos outside its own folders, can't use Bluetooth, and can't start or stop anything. It cannot do more by trying: a call it may not make
 fails with `EACCES` or `EPERM`, and very few end the app.
 
 **Sound.** `y2_sound_write` takes what fits, about 0.2 seconds, and returns how much that was. Fill it, then
@@ -151,6 +167,11 @@ as a picture takes longer than the piece. Don't count the time of a sound in a `
 
 **A game's round.** Take all events that wait, then move the game on, whatever came: a wheel turned fast sends so many that
 a game which moves on only at `Y2_NOTHING` stands still. Pause when the screen goes dark.
+
+**The screen** goes dark after the time in Settings → Display & Battery → Screen Off After without a button or the wheel. For something that is
+watched, call `y2_keep_lit(p, true)` when it starts and `false` when it pauses or ends. Power still darkens the screen, and on a low
+battery, or after three hours without a button, the player lets go by itself. Before 1.0 Beta 10.6 it has no effect, and every app's screen
+goes dark after a minute.
 
 ```c
 for (;;) {
@@ -183,6 +204,10 @@ In the simulator's scripts it asks nobody; `Y2_SIM_NEARBY` names a port of your 
 the app's folder `App Music/<id>`. It is there whole or not at all, and Reborn finds it when the app is left. An app that
 syncs with a server is explained in [Sync apps](SYNC-APPS.md), with an example that works.
 
+**Adding videos.** `y2_video_load` does the same in `App Videos/<id>`. `Film (2020).srt` and `Film (2020).jpg` beside `Film (2020).mp4`
+are its subtitles and its picture. [What the player shows](../VIDEO.md): H.264 up to the screen's size is the safe choice, HEVC and AV1
+don't play. Look at `y2_battery(p, &charging)` before work that takes an hour.
+
 **What was played.** `y2_listening_read(p)` gives all songs with their tags and every play: when, how many seconds were heard, and
 whether the song was finished or skipped. You read no tags and no `.scrobbler.log`. Show `y2_working` before it and read it once: it
 can't change while your app is open.
@@ -210,7 +235,8 @@ can't change while your app is open.
 }
 ```
 
-`api` is the interface the app needs: 2, or 3 for the permission `music`, 4 for `"buttons": "game"`, 5 for `listening`. An older player then says that it needs a newer
+`api` is the interface the app needs: 2, or 3 for the permission `music`, 4 for `"buttons": "game"`, 5 for `listening`, 6 for
+`video` and `y2_battery`. An older player then says that it needs a newer
 Y2Linux.
 
 Keep `id` for good: it is the app's folder and its saved files. `version` is any short text. Pictures and other data go
@@ -241,11 +267,13 @@ If it ends by itself, the last lines it wrote to `stderr` are on the player in
 | [news](../../sdk/news/news.c) | The internet, writing with the wheel |
 | [music-sync](../../sdk/music-sync) | Music from a server: login, choosing, loading, removing; with a small server to try it |
 
-`y2app sim reader --files FOLDER` uses `FOLDER/internal` and `FOLDER/sd` as the storages. For an app with `music` they are in
+`y2app sim reader --files FOLDER` uses `FOLDER/internal` and `FOLDER/sd` as the storages. For an app with `music` or `video` they are in
 `build/sim/files` unless you say otherwise, and `--card full`, `missing` or `damaged` shows how it does without a good card.
+`--battery 12` is an almost empty battery, `12+` one that charges.
 
-An app with `listening` gets a made-up history, the same each time and ending yesterday. Try `--listening empty` (a new player) and
-`--listening none` as well, or give it a file in [the player's format](PROGRAMS.md#what-was-played).
+An app with `listening` gets a made-up history, the same each time and ending yesterday. Its songs have paths but no files, so
+`y2_open_file()` fails for them, as with a card that was taken out. Try `--listening empty` (a new player) and `--listening none` as
+well, or give it a file in [the player's format](PROGRAMS.md#what-was-played).
 
 ## 9. Pictures without a window
 

@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #define DEVICES 8
+#define LIT_AGAIN 30000              /* ms; the session waits 90 s for it */
 #define ITEMS 8                      /* connectors, encoders and modes looked at */
 typedef struct { uint32_t handle, fb, pitch; size_t size; uint8_t *pixels; } buffer;
 typedef struct {
@@ -32,6 +33,7 @@ typedef struct {
     struct drm_mode_modeinfo mode;
     buffer buffers[2];
     int shown;                       /* the buffer on the screen */
+    int64_t lit_said;                /* when the session last heard that the screen has to stay on */
     bool set, ready, menu;            /* menu: Power was held, the app has yet to hear it */
     char line[512];
     size_t used;
@@ -154,11 +156,11 @@ int y2i_music_storages(y2_program *p, y2_storage storages[2]) {
     y2_json_free(told);
     return count;
 }
-void *y2i_music_open(y2_program *p, const char *path, int64_t size) {
+void *y2i_music_open(y2_program *p, bool video, const char *path, int64_t size) {
     (void)p;
     int *file = malloc(sizeof(*file));
     if (!file) return NULL;
-    *file = ask_music("music_add", path, size, NULL);
+    *file = ask_music(video ? "video_add" : "music_add", path, size, NULL);
     if (*file >= 0) return file;
     int error = *file == -2 ? errno : EIO;
     free(file);
@@ -209,15 +211,15 @@ int y2i_music_end(void *file, bool keep) {
     errno = error;
     return done;
 }
-int y2i_music_list(y2_program *p, const char *storage) {
+int y2i_music_list(y2_program *p, bool video, const char *storage) {
     (void)p;
-    int fd = ask_music("music_list", storage, -1, NULL);
+    int fd = ask_music(video ? "video_list" : "music_list", storage, -1, NULL);
     if (fd == -1) errno = EIO;
     return fd < 0 ? -1 : fd;
 }
-int y2i_music_remove(y2_program *p, const char *path) {
+int y2i_music_remove(y2_program *p, bool video, const char *path) {
     (void)p;
-    int fd = ask_music("music_remove", path, -1, NULL);
+    int fd = ask_music(video ? "video_remove" : "music_remove", path, -1, NULL);
     if (fd >= 0) close(fd);
     return fd == -2 ? -1 : 0;
 }
@@ -225,6 +227,14 @@ int y2i_music_remove(y2_program *p, const char *path) {
 static int number(const char *answer, const char *key) {
     const char *at = strstr(answer, key);
     return at ? atoi(at + strlen(key)) : -1;
+}
+int y2_battery(y2_program *p, bool *charging) {
+    (void)p;
+    char answer[256];
+    int fd = ask("{\"op\":\"battery\"}\n", answer, sizeof(answer));
+    if (fd >= 0) close(fd);
+    if (charging) *charging = strstr(answer, "\"charging\":true");
+    return strstr(answer, "\"percent\":null") ? -1 : number(answer, "\"percent\":");
 }
 int y2i_volume(y2_program *p, int steps) {
     (void)p;
@@ -262,6 +272,12 @@ bool y2i_online(y2_program *p) {
 }
 void y2i_awake(y2_program *p, bool on) {
     say((player *)p, on ? "{\"op\":\"keep_awake\",\"on\":true}\n" : "{\"op\":\"keep_awake\",\"on\":false}\n");
+}
+
+void y2i_lit(y2_program *p, bool on) {
+    player *y = (player *)p;
+    y->lit_said = y2_ms();
+    say(y, on ? "{\"op\":\"keep_lit\",\"on\":true}\n" : "{\"op\":\"keep_lit\",\"on\":false}\n");
 }
 
 /* ---- The screen ---- */
@@ -491,6 +507,8 @@ y2_event y2_wait(y2_program *p, int ms) {
                     return (y2_event){.kind = e.value ? Y2_PRESSED : Y2_RELEASED, .button = e.code};
         }
         int64_t left = until - y2_ms();
+        /* Said again while the app goes on: the session darkens the screen of one that hangs. */
+        if (p->keep_lit && p->lit && y2_ms() - y->lit_said >= LIT_AGAIN) y2i_lit(p, true);
         if (ms >= 0 && left <= 0) return (y2_event){.kind = Y2_NOTHING};
         struct pollfd fds[DEVICES + 1];
         for (int i = 0; i < y->button_count; i++) fds[i] = (struct pollfd){.fd = y->buttons[i], .events = POLLIN};

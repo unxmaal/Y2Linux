@@ -12,7 +12,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::{music, sandbox};
 use crate::{
-    commands::power::unix,
+    commands::power::{published::PowerState, unix},
     reply::{At, Failure},
 };
 use serde::{Deserialize, Serialize};
@@ -46,12 +46,43 @@ pub struct Answer {
     pub reason: Option<String>,
 }
 
+/// Percent at which the home's Battery Saver turns on by itself too.
+const LOW: i64 = 15;
+
+/// The answer to `battery`.
+#[derive(Debug, Serialize)]
+pub struct Battery {
+    ok: bool,
+    /// 0 to 100, as the home shows it; none while it isn't known.
+    percent: Option<i64>,
+    charging: bool,
+}
+
+impl Battery {
+    /// So low that nothing but the owner keeps the screen on.
+    pub fn is_low(&self) -> bool {
+        !self.charging && self.percent.is_some_and(|percent| percent <= LOW)
+    }
+
+    pub fn read(root: &Root) -> Self {
+        let state = PowerState::read(root);
+        let reading = state.battery.reading();
+        Self {
+            ok: true,
+            percent: reading.percent,
+            charging: reading.charging,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Request {
     Ready,
     ScreenIsOff,
     MenuTaken,
     KeepAwake(bool),
+    /// It is watched without a button: the screen stays on.
+    KeepLit(bool),
     Open(String),
     Close,
     /// To the home; with an id, the one the owner chose just now.
@@ -60,12 +91,14 @@ pub enum Request {
     File(String),
     /// The songs there are and what was played, to read.
     Listening,
-    /// The app's own folders of music.
+    /// The app's own folders of music and videos.
     Music(music::Ask),
     /// The output on, at the app's volume.
     Sound,
     SoundOff,
     Volume(i32),
+    /// How full the battery is.
+    Battery,
     /// A platform request with its id, to answer with [`Server::result`].
     Status(Value),
     SleepPrepare(Value),
@@ -121,6 +154,7 @@ impl Request {
             ("screen_is_off", _) => Request::ScreenIsOff,
             ("menu_taken", _) => Request::MenuTaken,
             ("keep_awake", _) => Request::KeepAwake(line.on),
+            ("keep_lit", _) => Request::KeepLit(line.on),
             ("open", Value::String(id)) => Request::Open(id),
             ("close", _) => Request::Close,
             ("home", Value::String(id)) => Request::Home(Some(id)),
@@ -128,9 +162,17 @@ impl Request {
             ("file", _) => Request::File(line.path),
             ("listening", _) => Request::Listening,
             ("music_storages", _) => Request::Music(music::Ask::Storages),
-            ("music_add", _) => Request::Music(music::Ask::Add(line.path, line.size)),
-            ("music_list", _) => Request::Music(music::Ask::List(line.path)),
-            ("music_remove", _) => Request::Music(music::Ask::Remove(line.path)),
+            ("music_add", _) => {
+                Request::Music(music::Ask::Add(&music::MUSIC, line.path, line.size))
+            }
+            ("music_list", _) => Request::Music(music::Ask::List(&music::MUSIC, line.path)),
+            ("music_remove", _) => Request::Music(music::Ask::Remove(&music::MUSIC, line.path)),
+            ("video_add", _) => {
+                Request::Music(music::Ask::Add(&music::VIDEOS, line.path, line.size))
+            }
+            ("video_list", _) => Request::Music(music::Ask::List(&music::VIDEOS, line.path)),
+            ("video_remove", _) => Request::Music(music::Ask::Remove(&music::VIDEOS, line.path)),
+            ("battery", _) => Request::Battery,
             ("sound", _) => Request::Sound,
             ("sound_off", _) => Request::SoundOff,
             ("volume", _) => Request::Volume(line.change),
@@ -142,7 +184,11 @@ impl Request {
     pub fn only_from_program(&self) -> bool {
         matches!(
             self,
-            Request::Ready | Request::ScreenIsOff | Request::MenuTaken | Request::KeepAwake(_)
+            Request::Ready
+                | Request::ScreenIsOff
+                | Request::MenuTaken
+                | Request::KeepAwake(_)
+                | Request::KeepLit(_)
         )
     }
 
@@ -155,6 +201,7 @@ impl Request {
             | Request::Sound
             | Request::SoundOff
             | Request::Volume(_)
+            | Request::Battery
             | Request::Close => true,
             Request::Open(_)
             | Request::Home(_)
@@ -162,9 +209,11 @@ impl Request {
             | Request::SleepPrepare(_)
             | Request::SleepRestore { .. }
             | Request::Unknown => false,
-            Request::Ready | Request::ScreenIsOff | Request::MenuTaken | Request::KeepAwake(_) => {
-                true
-            }
+            Request::Ready
+            | Request::ScreenIsOff
+            | Request::MenuTaken
+            | Request::KeepAwake(_)
+            | Request::KeepLit(_) => true,
         }
     }
 }

@@ -108,6 +108,11 @@ size_t y2_font_fit(const y2_font *, const char *text, int width);
 bool y2_lit(const y2_program *);
 /* Keep the player awake while the screen is dark (it plays sound, it copies files). */
 void y2_keep_awake(y2_program *, bool on);
+/* Keep the screen on without a button press, for what is watched or read along: a film, a score, a timer. The screen
+ * costs the most battery of all, so end it with the film, and while it is paused. Power still darkens the screen, and the
+ * player lets go of it on a low battery, after three hours without a button, and when y2_wait isn't called any more.
+ * Without it the screen goes dark after the time the owner chose. Players before 1.0 Beta 10.6 take no notice. */
+void y2_keep_lit(y2_program *, bool on);
 
 /* ---- The app's own files (no permission needed) -------------------------------------------- */
 
@@ -210,6 +215,23 @@ int y2_music_list(y2_program *, const char *storage, y2_music_file **files);
 int y2_music_remove(y2_program *, const char *path);
 /* What the last of these (errno) means, in words for the owner. */
 const char *y2_music_problem(int error);
+
+/* ---- Adding videos: permission "video" (manifest: "api": 6) ----------------------------------- */
+
+/* As with music, in a folder of its own: "App Videos/<id>". Reborn shows what is there in Videos. Allowed are mp4, m4v, mov,
+ * mkv, webm and avi, subtitles of the same name beside them (srt, ass, ssa, vtt) and pictures (jpg, png). y2_music_storages,
+ * y2_music_name, y2_music_write, y2_music_keep, y2_music_drop and y2_music_problem are for both.
+ * The player shows H.264, MPEG-4 (Xvid), VP8 and VP9, on 480 x 360: have a server make larger ones smaller. An SD card with
+ * FAT32 takes no file of 4 GB or more (errno EFBIG). */
+int y2_video_load(y2_program *, const char *url, const char *const *headers, const char *path, const y2_music_check *);
+y2_music *y2_video_add(y2_program *, const char *path, int64_t size);
+int y2_video_list(y2_program *, const char *storage, y2_music_file **files);
+int y2_video_remove(y2_program *, const char *path);
+
+/* ---- The battery ("api": 6) ------------------------------------------------------------------- */
+
+/* 0 to 100, as Reborn shows it, and whether it is charging (or NULL); -1 when it isn't known. For a warning before long work. */
+int y2_battery(y2_program *, bool *charging);
 
 /* ---- Sound: permission "sound" ------------------------------------------------------------- */
 
