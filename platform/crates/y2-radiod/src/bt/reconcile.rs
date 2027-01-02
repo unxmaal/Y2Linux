@@ -10,6 +10,11 @@ const POWER_ON_DEADLINE: Duration = Duration::from_secs(100);
 const POWER_OFF_DEADLINE: Duration = Duration::from_secs(15);
 /// After a look BlueZ did not answer the next one comes this much later (twice that after two).
 const MISSED_LOOK: Duration = Duration::from_secs(2);
+/// Streams that a BlueALSA without an answer last showed count as they were this long: a few looks.
+const STREAMS_KEPT: Duration = Duration::from_secs(10);
+/// How long a silent BlueZ is left alone under music: about a song. Sound goes on without it; keys on
+/// the headphones, volume and new connections do not.
+pub(super) const SILENT_UNDER_MUSIC: Duration = Duration::from_secs(300);
 
 impl Controller {
     /// Read the world again when a signal said something changed (and once a minute regardless).
@@ -24,28 +29,91 @@ impl Controller {
         let Some(bus) = &self.bus else {
             return;
         };
-        match world::observe(&bus.channel, &mut self.generations) {
+        let (bluez, streams) = (world::bluez(&bus.channel), world::streams(&bus.channel));
+        let mut new = match bluez {
             Ok(mut new) => {
                 self.observe_misses = 0;
-                self.end_orphans(&new);
-                self.playing_only_with_a_lease(&mut new);
-                let old = std::mem::replace(&mut self.world, new);
-                self.transitions(&old, now);
+                self.bluez_silent = None;
+                new.bluealsa = self.world.bluealsa.clone();
+                new.pcms = self.world.pcms.clone();
+                new
             }
             Err(error) => {
-                self.observe_misses += 1;
-                // What the signal told of is still unseen.
-                self.look_again = Some(pace::now() + MISSED_LOOK * self.observe_misses);
-                self.journal.event(
-                    "observe_missed",
-                    serde_json::json!({"error": error, "misses": self.observe_misses}),
-                );
-                if self.observe_misses >= 3 {
-                    self.observe_misses = 0;
-                    self.recover(Rung::BluezRestart, None);
-                }
+                self.bluez_missed(&error, now);
+                self.world.clone()
             }
+        };
+        match streams {
+            Ok((owner, pcms)) => {
+                self.streams_unseen = None;
+                (new.bluealsa, new.pcms) = (owner, pcms);
+                self.generations.assign(&new.bluealsa, &mut new.pcms);
+            }
+            Err((owner, error)) => self.streams_missed(&mut new, owner, &error),
         }
+        self.end_orphans(&new);
+        self.playing_only_with_a_lease(&mut new);
+        let old = std::mem::replace(&mut self.world, new);
+        self.transitions(&old, now);
+    }
+
+    /// BlueZ did not answer: what the signal told of is still unseen.
+    fn bluez_missed(&mut self, error: &str, now: Instant) {
+        self.observe_misses += 1;
+        self.bluez_silent.get_or_insert(now);
+        self.look_again = Some(pace::now() + MISSED_LOOK * self.observe_misses.min(5));
+        self.journal.event(
+            "observe_missed",
+            serde_json::json!({"error": error, "misses": self.observe_misses}),
+        );
+    }
+
+    /// BlueALSA did not answer: its streams stay as they were for a while, except where the link or
+    /// BlueALSA itself is another one now.
+    fn streams_missed(&mut self, new: &mut world::World, owner: Option<String>, error: &str) {
+        let now = pace::now();
+        let first = self.streams_unseen.is_none();
+        let since = *self.streams_unseen.get_or_insert(now);
+        let kept = now.duration_since(since) < STREAMS_KEPT;
+        if first || (!kept && !new.pcms.is_empty()) {
+            self.journal.event(
+                "streams_unseen",
+                serde_json::json!({"error": error, "kept": kept}),
+            );
+        }
+        if !kept || (owner.is_some() && owner != new.bluealsa) {
+            new.pcms.clear();
+        }
+        if owner.is_some() {
+            new.bluealsa = owner;
+        }
+        let devices = &new.devices;
+        new.pcms.retain(|pcm| {
+            devices
+                .values()
+                .any(|d| d.path == pcm.device && d.connected)
+        });
+        let next = now + if kept { MISSED_LOOK } else { STREAMS_KEPT };
+        self.look_again = Some(self.look_again.map_or(next, |at| at.min(next)));
+    }
+
+    /// Music plays over Bluetooth.
+    fn plays(&self) -> bool {
+        self.streams.keys().any(|a| self.world.running(a))
+    }
+
+    /// A BlueZ that stays silent is started again: at once when nothing plays (the restart ends every
+    /// link), else when the music stops, at the latest after `SILENT_UNDER_MUSIC`.
+    fn restart_silent_bluez(&mut self, now: Instant) {
+        let Some(since) = self.bluez_silent.filter(|_| self.observe_misses >= 3) else {
+            return;
+        };
+        if self.plays() && now.duration_since(since) < SILENT_UNDER_MUSIC {
+            return;
+        }
+        self.observe_misses = 0;
+        self.bluez_silent = None;
+        self.recover(Rung::BluezRestart, None);
     }
 
     /// BlueALSA reports a stream Running until its keep-alive after the player closed it has passed
@@ -268,6 +336,7 @@ impl Controller {
     }
 
     pub(super) fn reconcile(&mut self, now: Instant) {
+        self.restart_silent_bluez(now);
         if self.world.bluez.is_some() {
             self.register_agent();
         }
@@ -544,9 +613,24 @@ impl Controller {
         }
     }
 
-    /// Take a recovery step for a problem that calls for `wanted` first; which one ran.
+    /// Whether a step that ends every link would end another device's too.
+    pub(super) fn others_connected(&self, address: &str) -> bool {
+        self.plays() || self.world.connected_audio().any(|d| d.address != address)
+    }
+
+    /// Take a recovery step for a problem that calls for `wanted` first; which one ran. One device's
+    /// problem never costs another its link: then only its own is ended, and no step is used up.
     pub(super) fn recover(&mut self, wanted: Rung, address: Option<&str>) -> Option<Rung> {
         let now = pace::now();
+        if let Some(address) = address.filter(|a| self.others_connected(a)) {
+            let step = Rung::CancelPage;
+            self.journal
+                .event("recovery", serde_json::json!({"step": step.name()}));
+            self.ladder.show(step, now);
+            self.disconnect(address, Kind::Cancel(address.to_owned()));
+            self.dirty = true;
+            return Some(step);
+        }
         let Some(rung) = self.ladder.choose(wanted, now) else {
             self.fail(
                 "bluetooth_recovery_exhausted",

@@ -9,6 +9,7 @@ mod search_ends;
 mod stranger;
 mod strengths;
 mod tapped;
+mod uninterrupted;
 mod waking;
 
 use super::*;
@@ -141,6 +142,9 @@ struct Fake {
     vanishes: bool,
     /// The next look at the devices is answered this late.
     look_takes: Duration,
+    /// The next look at BlueALSA's streams is answered this late; it hangs while `alsa_deaf`.
+    alsa_takes: Duration,
+    alsa_deaf: bool,
     /// BlueZ hangs: it shows its objects to nobody.
     deaf: bool,
     /// BlueALSA runs the stream.
@@ -516,6 +520,8 @@ enum Control {
     Arrive,
     /// Something changed (as set in the fake).
     Changed,
+    /// BlueALSA ends: its name leaves the bus.
+    AlsaEnds,
     /// A car pairs from its side: BlueZ asks the agent to confirm its number.
     Pair,
     /// BlueZ bonded the car.
@@ -552,6 +558,10 @@ fn act(fake: &Arc<Mutex<Fake>>, control: Control, connection: &Connection) {
             return;
         }
         Control::Changed => {}
+        Control::AlsaEnds => {
+            let _ = connection.release_name("org.bluealsa");
+            return;
+        }
         Control::Bond => fake.lock().expect("fake").paired = true,
         Control::Authorize(bus) => {
             let (fake, agent) = (fake.clone(), agent());

@@ -2,6 +2,7 @@
 use super::*;
 use crate::bt::{Handle, Order};
 use std::os::unix::net::UnixStream;
+use y2p_contract::radiod::Device;
 
 fn client() -> (Client, UnixStream) {
     let (ours, theirs) = UnixStream::pair().expect("pair");
@@ -22,7 +23,7 @@ fn arbiter(name: &str) -> (Arbiter, Receiver<Order>, std::path::PathBuf) {
         bluetooth: Bluetooth::default(),
         wifi: WifiPower::default(),
         hold: None,
-        asleep_with: None,
+        asleep_with: Vec::new(),
         subscribers: Vec::new(),
         sequence: 0,
         streaming: false,
@@ -82,7 +83,7 @@ fn a_second_subscribe_on_one_connection_adds_no_listener() {
 fn only_root_may_quiesce_restore_restart_and_reload() {
     let (mut arbiter, told, dir) = arbiter("kept");
     arbiter.wifi.wanted = true;
-    arbiter.asleep_with = Some("12:34:56:78:90:AB".into());
+    arbiter.asleep_with = vec!["12:34:56:78:90:AB".into()];
     let kept = || {
         let (wifi, bluetooth) = (Radio::Wifi, Radio::Bluetooth);
         [
@@ -105,7 +106,7 @@ fn only_root_may_quiesce_restore_restart_and_reload() {
     }
     assert_eq!(told.try_iter().count(), 0, "the controller hears nothing");
     assert_eq!(arbiter.sequence, 0, "and nothing is published");
-    assert!(arbiter.asleep_with.is_some());
+    assert!(!arbiter.asleep_with.is_empty());
     // The player's own requests go on, and root's four.
     ask(&mut arbiter, Request::Scan { on: true }, server::PLAYER);
     assert_eq!(told.try_iter().count(), 1);
@@ -246,4 +247,41 @@ fn the_streams_path_names_its_link() {
     assert_eq!(link("/org/bluez/hci0"), None);
     assert_eq!(link("/org/bluez/x/dev_12_34_56_78_90_AB"), None);
     assert_eq!(link(""), None);
+}
+
+/// Two headsets were connected before the sleep. One that is back does not let Wi-Fi power up
+/// while the other still connects.
+#[test]
+fn wifi_waits_at_a_wake_for_every_headset_that_was_connected() {
+    let (mut arbiter, _told, dir) = arbiter("two-headsets");
+    let device = |address: &str| Device {
+        address: address.into(),
+        connected: true,
+        audio: true,
+        link: Link::Ready,
+        ..Device::default()
+    };
+    arbiter.wifi.wanted = true;
+    arbiter.bluetooth.wanted = true;
+    arbiter.bluetooth.devices = vec![device("12:34:56:78:90:AB"), device("12:34:56:78:90:CD")];
+    let ask = |arbiter: &mut Arbiter, request: Request| {
+        let (ours, _theirs) = UnixStream::pair().expect("pair");
+        arbiter.event(Event::Request(request, Client::for_tests_as(ours, 0)));
+    };
+    ask(
+        &mut arbiter,
+        Request::Quiesce {
+            radio: Radio::Bluetooth,
+        },
+    );
+    for d in &mut arbiter.bluetooth.devices {
+        d.link = Link::Waiting;
+    }
+    ask(&mut arbiter, Request::Restore { radio: Radio::Wifi });
+    for (headset, held) in [(0, true), (1, false)] {
+        arbiter.bluetooth.devices[headset].link = Link::Ready;
+        arbiter.release_hold(Instant::now());
+        assert_eq!(arbiter.hold.is_some(), held, "headset {headset} is back");
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
 }

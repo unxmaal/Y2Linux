@@ -1896,3 +1896,60 @@ mod repair_tests;
 
 #[path = "media_repair_limit_tests.rs"]
 mod repair_limit_tests;
+
+/// The nice value and the I/O class of this thread, which a command started by it gets.
+fn politeness() -> (i32, libc::c_long) {
+    // SAFETY: both calls only read the calling thread's priorities.
+    unsafe {
+        (
+            libc::getpriority(libc::PRIO_PROCESS, 0),
+            libc::syscall(libc::SYS_ioprio_get, 1, 0) >> 13,
+        )
+    }
+}
+
+#[test]
+fn the_background_check_gives_way_to_the_music_from_that_card() {
+    const IDLE: libc::c_long = 3;
+    let before = politeness();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let card = Card::new("vfat");
+    let asked = Arc::clone(&seen);
+    card.special(move |argv, timeout| {
+        let child = std::process::Command::new("cut")
+            .args(["-d", " ", "-f", "19", "/proc/self/stat"])
+            .output()
+            .unwrap();
+        let child = String::from_utf8_lossy(&child.stdout).trim().to_owned();
+        asked
+            .lock()
+            .unwrap()
+            .push((argv[0].to_owned(), timeout, politeness(), child));
+        (argv[0] == "fsck.fat").then(|| match timeout < CHECK_SECONDS {
+            true => answer(false, Some("command_timeout"), None),
+            false => done(""),
+        })
+    });
+    card.operation("mount");
+    assert_eq!(
+        pair(&card.verify(), "state", "read_only"),
+        json!(["Ready", "protected"])
+    );
+    let seen = seen.lock().unwrap();
+    for (program, timeout, polite, child) in seen.iter() {
+        if program == "fsck.fat" && *timeout == CHECK_SECONDS {
+            assert_eq!(
+                (*polite, child.as_str()),
+                ((19, IDLE), "19"),
+                "the background check"
+            );
+        } else {
+            // The owner waits for the card, and a mount holds the lock others wait for.
+            assert_eq!(*polite, before, "{program}");
+        }
+    }
+    assert!(seen
+        .iter()
+        .any(|(_, timeout, ..)| *timeout == CHECK_SECONDS));
+    assert_eq!(politeness(), before);
+}
