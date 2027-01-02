@@ -2805,6 +2805,31 @@ nicRxSDIOReceiveRFBs (
 
 
 #if CFG_SDIO_RX_AGG
+#if CFG_SDIO_RX_ENHANCE
+#error "nicRxSDIOAggReceiveRFBs may read a port more than once"
+#endif
+
+/* The chip's length fits the receive buffer, and the header's length fits the chip's. */
+static ENUM_RX_REFUSED_T
+nicRxCheckLengths (
+    IN const HIF_RX_HEADER_T *prHdr,
+    IN UINT_32 u4ChipLen
+    )
+{
+    UINT_32 u4Min = HIF_RX_HDR_SIZE + (prHdr->ucHerderLenOffset & HIF_RX_HDR_HEADER_OFFSET_MASK);
+
+    if (u4ChipLen < EVENT_HDR_SIZE || u4ChipLen > CFG_RX_MAX_PKT_SIZE) {
+        return RX_REFUSED_CHIP_LENGTH;
+    }
+    if ((prHdr->u2PacketType & HIF_RX_HDR_PACKET_TYPE_MASK) == HIF_RX_PKT_TYPE_EVENT) {
+        u4Min = EVENT_HDR_SIZE;
+    }
+    if (prHdr->u2PacketLen < u4Min || prHdr->u2PacketLen > u4ChipLen) {
+        return RX_REFUSED_HEADER_LENGTH;
+    }
+    return RX_REFUSED_NUM;
+}
+
 /*----------------------------------------------------------------------------*/
 /*!
 * @brief Read frames from the data port for SDIO with Rx aggregation enabled
@@ -2826,7 +2851,7 @@ nicRxSDIOAggReceiveRFBs (
     P_SW_RFB_T prSwRfb = (P_SW_RFB_T)NULL;
     UINT_32 u4RxLength;
     UINT_32 i, rxNum;
-    UINT_32 u4RxAggCount = 0, u4RxAggLength = 0;
+    UINT_32 u4RxAggCount = 0, u4RxAggLength = 0, u4Done;
     UINT_32 u4RxAvailAggLen, u4CurrAvailFreeRfbCnt;
     PUINT_8 pucSrcAddr;
     P_HIF_RX_HEADER_T prHifRxHdr;
@@ -2894,86 +2919,95 @@ nicRxSDIOAggReceiveRFBs (
                 continue;
             }
 
-#if CFG_SDIO_RX_ENHANCE
-            u4RxAvailAggLen = CFG_RX_COALESCING_BUFFER_SIZE - (sizeof(ENHANCE_MODE_DATA_STRUCT_T) + 4/* extra HW padding */);
-#else
-            u4RxAvailAggLen = CFG_RX_COALESCING_BUFFER_SIZE;
-#endif
-            u4RxAggCount = 0;
+            /* One read takes as many whole frames as the buffer holds; the next takes the rest. */
+            for (u4Done = 0; u4Done < u2RxPktNum; u4Done += u4RxAggCount) {
+                u4RxAvailAggLen = CFG_RX_COALESCING_BUFFER_SIZE;
+                u4RxAggCount = 0;
+                u4RxLength = 0;
 
-            for (i = 0; i < u2RxPktNum ; i++) {
-                u4RxLength = (rxNum == 0 ?
-                        (UINT_32)prEnhDataStr->rRxInfo.u.au2Rx0Len[i] :
-                        (UINT_32)prEnhDataStr->rRxInfo.u.au2Rx1Len[i]);
+                for (i = u4Done; i < u2RxPktNum ; i++) {
+                    u4RxLength = (rxNum == 0 ?
+                            (UINT_32)prEnhDataStr->rRxInfo.u.au2Rx0Len[i] :
+                            (UINT_32)prEnhDataStr->rRxInfo.u.au2Rx1Len[i]);
 
-                if (!u4RxLength) {
-                    ASSERT(0);
-                    break;
-                }
-
-                if (ALIGN_4(u4RxLength + HIF_RX_HW_APPENDED_LEN) < u4RxAvailAggLen) {
-                    if (u4RxAggCount < u4CurrAvailFreeRfbCnt) {
-                        u4RxAvailAggLen -= ALIGN_4(u4RxLength + HIF_RX_HW_APPENDED_LEN);
-                        u4RxAggCount++;
-                    }
-                    else {
-                        // no FreeSwRfb for rx packet
-                        ASSERT(0);
+                    if (!u4RxLength || ALIGN_4(u4RxLength + HIF_RX_HW_APPENDED_LEN) > u4RxAvailAggLen) {
                         break;
                     }
+                    u4RxAvailAggLen -= ALIGN_4(u4RxLength + HIF_RX_HW_APPENDED_LEN);
+                    u4RxAggCount++;
                 }
-                else {
-                    // CFG_RX_COALESCING_BUFFER_SIZE is not large enough
-                    ASSERT(0);
+
+                if (!u4RxAggCount) {
+                    nicRxRefused(RX_REFUSED_CHIP_LENGTH);
+                    RX_INC_CNT(prRxCtrl, RX_DROP_TOTAL_COUNT);
+                    if (!u4RxLength) {
+                        break;
+                    }
+                    /* Larger than the whole buffer: read it off the port in pieces. */
+                    u4RxLength = ALIGN_4(u4RxLength + HIF_RX_HW_APPENDED_LEN);
+                    while (u4RxLength) {
+                        u4RxAggLength = min_t(UINT_32, u4RxLength, CFG_RX_COALESCING_BUFFER_SIZE);
+                        HAL_READ_RX_PORT(prAdapter,
+                                     rxNum,
+                                     u4RxAggLength,
+                                     prRxCtrl->pucRxCoalescingBufPtr,
+                                     CFG_RX_COALESCING_BUFFER_SIZE);
+                        u4RxLength -= u4RxAggLength;
+                    }
+                    u4RxAggCount = 1;
+                    continue;
+                }
+
+                u4RxAggLength = (CFG_RX_COALESCING_BUFFER_SIZE - u4RxAvailAggLen);
+
+                HAL_READ_RX_PORT(prAdapter,
+                             rxNum,
+                             u4RxAggLength,
+                             prRxCtrl->pucRxCoalescingBufPtr,
+                             CFG_RX_COALESCING_BUFFER_SIZE);
+                if (!fgResult) {
+                    DBGLOG(RX, ERROR, ("Read RX Agg Packet Error\n"));
                     break;
                 }
-            }
 
-            u4RxAggLength = (CFG_RX_COALESCING_BUFFER_SIZE - u4RxAvailAggLen);
-            //DBGLOG(RX, INFO, ("u4RxAggCount = %d, u4RxAggLength = %d\n",
-            //            u4RxAggCount, u4RxAggLength));
+                pucSrcAddr = prRxCtrl->pucRxCoalescingBufPtr;
+                for (i = u4Done; i < u4Done + u4RxAggCount; i++) {
+                    UINT_16 u2PktLength;
+                    ENUM_RX_REFUSED_T eRefused;
 
-            HAL_READ_RX_PORT(prAdapter,
-                         rxNum,
-                         u4RxAggLength,
-                         prRxCtrl->pucRxCoalescingBufPtr,
-                         CFG_RX_COALESCING_BUFFER_SIZE);
-            if (!fgResult) {
-                DBGLOG(RX, ERROR, ("Read RX Agg Packet Error\n"));
-                continue;
-            }
+                    u2PktLength = (rxNum == 0 ?
+                            prEnhDataStr->rRxInfo.u.au2Rx0Len[i] :
+                            prEnhDataStr->rRxInfo.u.au2Rx1Len[i]);
 
-            pucSrcAddr = prRxCtrl->pucRxCoalescingBufPtr;
-            for (i = 0; i < u4RxAggCount; i++) {
-                UINT_16 u2PktLength;
+                    eRefused = nicRxCheckLengths((P_HIF_RX_HEADER_T)pucSrcAddr, u2PktLength);
+                    if (eRefused != RX_REFUSED_NUM) {
+                        nicRxRefused(eRefused);
+                        RX_INC_CNT(prRxCtrl, RX_DROP_TOTAL_COUNT);
+                        pucSrcAddr += ALIGN_4(u2PktLength + HIF_RX_HW_APPENDED_LEN);
+                        continue;
+                    }
 
-                u2PktLength = (rxNum == 0 ?
-                        prEnhDataStr->rRxInfo.u.au2Rx0Len[i] :
-                        prEnhDataStr->rRxInfo.u.au2Rx1Len[i]);
+                    KAL_ACQUIRE_SPIN_LOCK(prAdapter, SPIN_LOCK_RX_QUE);
+                    QUEUE_REMOVE_HEAD(&prRxCtrl->rFreeSwRfbList, prSwRfb, P_SW_RFB_T);
+                    KAL_RELEASE_SPIN_LOCK(prAdapter, SPIN_LOCK_RX_QUE);
 
-                KAL_ACQUIRE_SPIN_LOCK(prAdapter, SPIN_LOCK_RX_QUE);
-                QUEUE_REMOVE_HEAD(&prRxCtrl->rFreeSwRfbList, prSwRfb, P_SW_RFB_T);
-                KAL_RELEASE_SPIN_LOCK(prAdapter, SPIN_LOCK_RX_QUE);
+                    ASSERT(prSwRfb);
+                    kalMemCopy(prSwRfb->pucRecvBuff, pucSrcAddr,
+                            ALIGN_4(u2PktLength + HIF_RX_HW_APPENDED_LEN));
 
-                ASSERT(prSwRfb);
-                kalMemCopy(prSwRfb->pucRecvBuff, pucSrcAddr,
-                        ALIGN_4(u2PktLength + HIF_RX_HW_APPENDED_LEN));
+                    prHifRxHdr = prSwRfb->prHifRxHdr;
+                    ASSERT(prHifRxHdr);
 
-                prHifRxHdr = prSwRfb->prHifRxHdr;
-                ASSERT(prHifRxHdr);
+                    prSwRfb->ucPacketType = (UINT_8)(prHifRxHdr->u2PacketType & HIF_RX_HDR_PACKET_TYPE_MASK);
+                    prSwRfb->ucStaRecIdx = (UINT_8)(prHifRxHdr->ucStaRecIdx);
 
-                prSwRfb->ucPacketType = (UINT_8)(prHifRxHdr->u2PacketType & HIF_RX_HDR_PACKET_TYPE_MASK);
-                //DBGLOG(RX, TRACE, ("ucPacketType = %d\n", prSwRfb->ucPacketType));
+                    KAL_ACQUIRE_SPIN_LOCK(prAdapter, SPIN_LOCK_RX_QUE);
+                    QUEUE_INSERT_TAIL(&prRxCtrl->rReceivedRfbList, &prSwRfb->rQueEntry);
+                    RX_INC_CNT(prRxCtrl, RX_MPDU_TOTAL_COUNT);
+                    KAL_RELEASE_SPIN_LOCK(prAdapter, SPIN_LOCK_RX_QUE);
 
-                prSwRfb->ucStaRecIdx = (UINT_8)(prHifRxHdr->ucStaRecIdx);
-
-                KAL_ACQUIRE_SPIN_LOCK(prAdapter, SPIN_LOCK_RX_QUE);
-                QUEUE_INSERT_TAIL(&prRxCtrl->rReceivedRfbList, &prSwRfb->rQueEntry);
-                RX_INC_CNT(prRxCtrl, RX_MPDU_TOTAL_COUNT);
-                KAL_RELEASE_SPIN_LOCK(prAdapter, SPIN_LOCK_RX_QUE);
-
-                pucSrcAddr += ALIGN_4(u2PktLength + HIF_RX_HW_APPENDED_LEN);
-                //prEnhDataStr->au4RxLength[i] = 0;
+                    pucSrcAddr += ALIGN_4(u2PktLength + HIF_RX_HW_APPENDED_LEN);
+                }
             }
 
 #if CFG_SDIO_RX_ENHANCE
@@ -3035,7 +3069,7 @@ nicRxSetupRFB (
 
     if (!prSwRfb->pvPacket) {
         kalMemZero(prSwRfb, sizeof(SW_RFB_T));
-        pvPacket = kalPacketAlloc(prAdapter->prGlueInfo, CFG_RX_MAX_PKT_SIZE,
+        pvPacket = kalPacketAlloc(prAdapter->prGlueInfo, ALIGN_4(CFG_RX_MAX_PKT_SIZE + HIF_RX_HW_APPENDED_LEN),
             &pucRecvBuff);
         if (pvPacket == NULL) {
             return WLAN_STATUS_RESOURCES;

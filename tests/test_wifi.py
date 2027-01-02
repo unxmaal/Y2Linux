@@ -18,7 +18,133 @@ def legacy_function(path, name):
     return function(source, name)
 
 
+TYPES = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#define IN
+#define OUT
+#define VOID void
+#define ASSERT(...)
+#define DEBUGFUNC(...)
+#define DBGLOG(...)
+#define TRUE true
+#define FALSE false
+#define kalMemCopy memcpy
+typedef uint8_t UINT_8, *PUINT_8;
+typedef uint16_t UINT_16;
+typedef uint32_t UINT_32, *PUINT_32;
+typedef uint64_t UINT_64;
+typedef bool BOOLEAN;
+typedef int BOOL;
+typedef void *PVOID;
+typedef unsigned WLAN_STATUS;
+#define WLAN_STATUS_SUCCESS 0
+#define WLAN_STATUS_INVALID_LENGTH 0xc0010014
+'''
+
+
 class Wifi(unittest.TestCase):
+    def test_a_refused_frame_leaves_the_next_one_readable(self):
+        source = re.sub(r'\b(nicRx\w+) \(', r'\1(', (WIFI/'nic/nic_rx.c').read_text())
+        check = function(source, 'nicRxCheckLengths')
+        loop = function(source.replace('VOID\nnicRxSDIOAgg', 'static VOID\nnicRxSDIOAgg'),
+                        'nicRxSDIOAggReceiveRFBs')
+        setup = function(source.replace('WLAN_STATUS\nnicRxSetupRFB', 'static WLAN_STATUS\nnicRxSetupRFB'),
+                         'nicRxSetupRFB')
+        room = re.search(r'kalPacketAlloc\(prAdapter->prGlueInfo, (.+),\n', setup).group(1)
+        refused = re.search(r'typedef enum _ENUM_RX_REFUSED_T \{.*?\} ENUM_RX_REFUSED_T;',
+                            (WIFI/'include/nic/nic_rx.h').read_text(), re.S).group(0)
+        config = (WIFI/'include/config.h').read_text()
+        size = re.search(r'#define CFG_RX_MAX_PKT_SIZE .*?\)', config).group(0)
+        queue = (WIFI/'include/queue.h').read_text().replace('#include "gl_typedef.h"', '')
+        run_c(TYPES + queue + size + '\n' + refused + r'''
+#define ALIGN_4(n) (((n) + 3u) & ~3u)
+#define min_t(t, a, b) ((t)(a) < (t)(b) ? (t)(a) : (t)(b))
+#define CFG_RX_COALESCING_BUFFER_SIZE (17 * CFG_RX_MAX_PKT_SIZE)
+#define HIF_RX_HW_APPENDED_LEN 4
+#define HIF_RX_HDR_SIZE 12
+#define EVENT_HDR_SIZE 8
+#define HIF_RX_HDR_PACKET_TYPE_MASK 3
+#define HIF_RX_HDR_HEADER_OFFSET_MASK 3
+#define HIF_RX_PKT_TYPE_EVENT 1
+enum { RX_MPDU_TOTAL_COUNT, RX_DROP_TOTAL_COUNT };
+typedef struct { UINT_16 u2PacketLen, u2PacketType; UINT_8 ucHerderLenOffset, flags; UINT_16 seq;
+ UINT_8 ucStaRecIdx, rest[3]; } HIF_RX_HEADER_T, *P_HIF_RX_HEADER_T;
+_Static_assert(sizeof(HIF_RX_HEADER_T) == HIF_RX_HDR_SIZE, "header");
+typedef struct { QUE_ENTRY_T rQueEntry; PUINT_8 pucRecvBuff; P_HIF_RX_HEADER_T prHifRxHdr;
+ UINT_8 ucPacketType, ucStaRecIdx; } SW_RFB_T, *P_SW_RFB_T;
+typedef struct { QUE_T rFreeSwRfbList, rReceivedRfbList; PUINT_8 pucRxCoalescingBufPtr; UINT_64 count[2]; } *P_RX_CTRL_T;
+typedef struct { struct { union { struct { UINT_16 u2NumValidRx0Len, u2NumValidRx1Len,
+ au2Rx0Len[16], au2Rx1Len[16]; } u; }; } rRxInfo; } *P_ENHANCE_MODE_DATA_STRUCT_T, *P_SDIO_CTRL_T;
+typedef struct { P_SDIO_CTRL_T prSDIOCtrl; __typeof__(*(P_RX_CTRL_T)0) rRxCtrl; } *P_ADAPTER_T;
+#define KAL_SPIN_LOCK_DECLARATION()
+#define KAL_ACQUIRE_SPIN_LOCK(...)
+#define KAL_RELEASE_SPIN_LOCK(...)
+#define RX_INC_CNT(c, n) ((c)->count[n]++)
+static unsigned refused[RX_REFUSED_NUM];
+static void nicRxRefused(ENUM_RX_REFUSED_T why) { refused[why]++; }
+#pragma clang diagnostic ignored "-Wunused-but-set-variable" /* prSDIOCtrl, for a mode that is off */
+/* Each port hands out its bytes in order, whatever the size of a read. */
+static UINT_8 port[2][16 * 65540]; static unsigned put[2], taken[2];
+static void take(unsigned p, unsigned n, PUINT_8 to, unsigned room) {
+ assert(n && n <= room && taken[p] + n <= put[p]); memcpy(to, port[p] + taken[p], n); taken[p] += n; }
+#define HAL_READ_RX_PORT(a, p, n, to, room) take(p, n, to, room)
+''' + check + loop + r'''
+enum { ROOM = ''' + room + r''' };
+static __typeof__(*(P_ADAPTER_T)0) a; static __typeof__(*(P_SDIO_CTRL_T)0) status;
+static UINT_8 wanted[32], n_wanted;
+static void start(void) {
+ memset(&a, 0, sizeof(a)); memset(&status, 0, sizeof(status)); memset(refused, 0, sizeof(refused));
+ memset(put, 0, sizeof(put)); memset(taken, 0, sizeof(taken)); n_wanted = 0; a.prSDIOCtrl = &status;
+ a.rRxCtrl.pucRxCoalescingBufPtr = aligned_alloc(8, CFG_RX_COALESCING_BUFFER_SIZE + 8 - CFG_RX_COALESCING_BUFFER_SIZE % 8);
+ QUEUE_INITIALIZE(&a.rRxCtrl.rFreeSwRfbList); QUEUE_INITIALIZE(&a.rRxCtrl.rReceivedRfbList);
+ for (unsigned i = 0; i < 40; i++) {
+  P_SW_RFB_T r = calloc(1, sizeof(*r)); r->pucRecvBuff = malloc(ROOM + 8);
+  memset(r->pucRecvBuff + ROOM, 0x5a, 8); r->prHifRxHdr = (P_HIF_RX_HEADER_T)r->pucRecvBuff;
+  QUEUE_INSERT_TAIL(&a.rRxCtrl.rFreeSwRfbList, &r->rQueEntry);
+ }
+}
+static void frame(unsigned p, unsigned chip, unsigned header, unsigned type, bool good) {
+ HIF_RX_HEADER_T h = {.u2PacketLen = header, .u2PacketType = type, .ucStaRecIdx = put[p] / 4 % 251};
+ UINT_8 *at = port[p] + put[p]; UINT_16 *n = p ? &status.rRxInfo.u.u2NumValidRx1Len : &status.rRxInfo.u.u2NumValidRx0Len;
+ (p ? status.rRxInfo.u.au2Rx1Len : status.rRxInfo.u.au2Rx0Len)[(*n)++] = chip;
+ memset(at, h.ucStaRecIdx, ALIGN_4(chip + 4)); memcpy(at, &h, sizeof(h)); put[p] += ALIGN_4(chip + 4);
+ if (good) wanted[n_wanted++] = h.ucStaRecIdx;
+}
+static void finish(unsigned bad) {
+ nicRxSDIOAggReceiveRFBs(&a);
+ assert(a.rRxCtrl.rReceivedRfbList.u4NumElem == n_wanted && a.rRxCtrl.count[RX_MPDU_TOTAL_COUNT] == n_wanted);
+ assert(a.rRxCtrl.rFreeSwRfbList.u4NumElem == 40u - n_wanted && a.rRxCtrl.count[RX_DROP_TOTAL_COUNT] == bad);
+ for (unsigned i = 0; i < n_wanted; i++) {
+  P_SW_RFB_T r; QUEUE_REMOVE_HEAD(&a.rRxCtrl.rReceivedRfbList, r, P_SW_RFB_T);
+  assert(r->ucStaRecIdx == wanted[i]);
+  for (unsigned k = HIF_RX_HDR_SIZE; k < r->prHifRxHdr->u2PacketLen; k++) assert(r->pucRecvBuff[k] == wanted[i]);
+  for (unsigned k = 0; k < 8; k++) assert(r->pucRecvBuff[ROOM + k] == 0x5a);
+ }
+ assert(!status.rRxInfo.u.u2NumValidRx0Len && !status.rRxInfo.u.u2NumValidRx1Len);
+}
+int main(void) {
+ /* The largest frame passes, sixteen on each port. */
+ start(); for (unsigned i = 0; i < 32; i++) frame(i / 16, CFG_RX_MAX_PKT_SIZE, CFG_RX_MAX_PKT_SIZE, 0, true);
+ finish(0); assert(taken[0] == put[0] && taken[1] == put[1]);
+ /* Good frames before, between and after refused ones; refused last; then the other port. */
+ start();
+ frame(0, 100, 100, 0, true); frame(0, CFG_RX_MAX_PKT_SIZE + 1, 100, 0, false); frame(0, 61, 61, 0, true);
+ frame(0, 64, 65, 0, false); frame(0, 1514, 1514, 0, true); frame(0, 64, 11, 0, false); frame(0, 9, 8, 1, true);
+ frame(0, 64, 7, 1, false); frame(0, 65535, 64, 0, false); frame(0, 40, 38, 0, true); frame(0, 4, 4, 0, false);
+ frame(1, 200, 200, 0, true); frame(1, 3000, 3000, 0, false);
+ finish(7); assert(refused[RX_REFUSED_CHIP_LENGTH] == 4 && refused[RX_REFUSED_HEADER_LENGTH] == 3);
+ assert(taken[0] == put[0] && taken[1] == put[1]);
+ /* More than one read's worth. */
+ start(); for (unsigned i = 0; i < 15; i++) frame(0, 3900, 3900, 0, false);
+ frame(0, 300, 300, 0, true); finish(15); assert(taken[0] == put[0]);
+}
+''')
+
     def test_tx_power_oid_completes_on_actual_command_queue_transmit(self):
         callbacks = '\n'.join(legacy_function(WIFI/'nic/nic_cmd_event.c', n)
                               for n in ('nicCmdEventSetCommon', 'nicOidCmdTimeoutCommon'))
