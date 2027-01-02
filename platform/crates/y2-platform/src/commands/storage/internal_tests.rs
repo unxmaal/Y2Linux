@@ -1336,7 +1336,13 @@ fn old_storage_is_not_erased_while_a_kept_file_is_missing() {
 /// y2r-glnk: blkid ends alike for a partition without a filesystem and for one it could not read.
 #[test]
 fn nothing_is_formatted_while_it_is_not_known_what_is_there() {
-    let fat = [&[0xeb, 0x3c, 0x90][..], &[0; 79], b"FAT32   ", &[0; 1 << 17]].concat();
+    let fat = [
+        &[0xeb, 0x3c, 0x90][..],
+        &[0; 79],
+        b"FAT32   ",
+        &[0; 1 << 17],
+    ]
+    .concat();
     for (reason, device) in [
         ("command_timeout", vec![0; 1 << 17]),
         ("command_unavailable", vec![0; 1 << 17]),
@@ -1355,10 +1361,23 @@ fn nothing_is_formatted_while_it_is_not_known_what_is_there() {
         player.automatic();
         assert!(!player.ran("mkfs.ext4"), "{reason} {}", device.len());
         player.set(|f| f.blkid_fails = None);
-        assert_eq!(player.automatic()["reason"], "kept_files_missing", "{reason}");
+        assert_eq!(
+            player.automatic()["reason"],
+            "kept_files_missing",
+            "{reason}"
+        );
         assert_eq!(player.automatic()["state"], "Done", "{reason}");
         assert!(player.fixture.exists(&format!("{MUSIC}/{KEPT}/b.mp3")));
     }
+}
+
+#[test]
+fn a_partition_read_as_empty_is_formatted_with_the_record() {
+    let player = Player::on_battery();
+    player.put_bytes("/dev/mmcblk0p8", &[0; 1 << 17]);
+    player.set(|f| f.blkid_fails = Some("command_failed"));
+    player.resume_from("formatting", stock(), &[("a.mp3", b"A")]);
+    assert!(player.ran("mkfs.ext4"));
 }
 
 /// 390 MB to keep never fits a test's /data with the reserve (its tmpfs has 256 MB).
