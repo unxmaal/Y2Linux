@@ -447,7 +447,7 @@ fn a_program_is_checked_before_it_is_copied() {
     refused("exec", json!("bin/other"), "no_program_file");
     refused("id", json!("../x"), "manifest_id");
     refused("id", json!("player"), "part_of_the_system");
-    refused("api", json!(6), "needs_newer_player");
+    refused("api", json!(7), "needs_newer_player");
     refused("buttons", json!("game"), "manifest_buttons"); // since interface 4
     refused(
         "permissions",
@@ -456,7 +456,7 @@ fn a_program_is_checked_before_it_is_copied() {
     );
     // One for a newer player says so, whatever else in it is unknown here.
     let mut newer = written.clone();
-    newer["api"] = json!(6);
+    newer["api"] = json!(7);
     newer["permissions"] = json!(["telepathy"]);
     player.fixture.put_json(&manifest, &newer);
     let refusal = install::install(root, &folder).unwrap_err();
@@ -466,6 +466,7 @@ fn a_program_is_checked_before_it_is_copied() {
         ("app", json!(["sound", "sound"]), "manifest_permissions"),
         ("app", json!(["music"]), "manifest_permissions"), // since interface 3
         ("app", json!(["listening"]), "manifest_permissions"), // since interface 5
+        ("app", json!(["video"]), "manifest_permissions"), // since interface 6
         ("home", json!(["sound"]), "manifest_home_needs_full_access"),
     ] {
         let mut changed = written.clone();
@@ -522,7 +523,7 @@ fn with_app_at(scale: f64, permissions: Value, body: &str) -> Player {
     player.image_home("while :; do sleep 0.02; done");
     let body = TALK.replace("os.environ['LOG']", &format!("{:?}", player.log_path())) + body;
     let folder = player.offer("tool", "app", &format!("#!/usr/bin/env python3\n{body}\n"));
-    let manifest = json!({"schema": 1, "id": "tool", "name": "Tool", "version": "1", "api": 5,
+    let manifest = json!({"schema": 1, "id": "tool", "name": "Tool", "version": "1", "api": 6,
         "role": "app", "exec": "bin/run", "permissions": permissions});
     player
         .fixture
@@ -531,6 +532,28 @@ fn with_app_at(scale: f64, permissions: Value, body: &str) -> Player {
     player.start(stop);
     player.wait("the home", |p| p.front().as_deref() == Some("player"));
     player
+}
+
+#[test]
+fn an_apps_screen_stays_on_while_it_is_watched_and_then_goes_dark_after_the_owners_time() {
+    let body = "import time\nsay('{\"op\":\"ready\"}')\nsay('{\"op\":\"keep_lit\",\"on\":true}')\n\
+                time.sleep(1.5)\nlog.write('over\\n')\nsay('{\"op\":\"keep_lit\",\"on\":false}')\n\
+                for line in s.makefile(): log.write(line)\n";
+    let mut player = with_app(json!([]), body);
+    // Half a second of the test's clock; the session's own time would be three.
+    player.fixture.put("/run/y2/screen-timeout", "10\n");
+    let opened = Instant::now();
+    player.ask("open", Some("tool")).unwrap();
+    let dark = r#"{"event":"screen_off"}"#;
+    player.wait("dark", |p| p.count(dark) == 1);
+    let log = player.log();
+    let at = |line: &str| log.iter().position(|l| l == line);
+    assert!(at("over") < at(dark), "{log:?}");
+    assert!(
+        opened.elapsed() < Duration::from_secs(4),
+        "the owner's time"
+    );
+    player.stop().unwrap();
 }
 
 /// Ask over the socket and keep the answer (and what came with it) in the log.
@@ -907,8 +930,8 @@ def session(**line):
         if answer.get('reason') != 'busy': break
         time.sleep(0.01)
     return answer, [socket.socket(fileno=f) for f in fds]
-def add(path, data, size=None, end=True):
-    answer, came = session(op='music_add', path=path, **({} if size is None else {'size': size}))
+def add(path, data, size=None, end=True, op='music_add'):
+    answer, came = session(op=op, path=path, **({} if size is None else {'size': size}))
     if not came: return answer['reason']
     try:
         for at in range(0, len(data), 1000):
@@ -918,8 +941,8 @@ def add(path, data, size=None, end=True):
         came[0].sendall(bytes(4))
     except OSError: pass
     return json.loads(came[0].makefile().readline()).get('reason', 'added')
-def listed(storage):
-    answer, came = session(op='music_list', path=storage)
+def listed(storage, op='music_list'):
+    answer, came = session(op=op, path=storage)
     if not came: return answer['reason']
     lines = [json.loads(l) for l in came[0].makefile()]
     assert lines.pop() == {'ok': True}
@@ -993,6 +1016,38 @@ fn an_app_adds_music_to_its_own_folder_alone() {
         let windows = p.fixture.json("/run/y2/sd-write.json");
         windows["holders"] == json!({}) && !p.fixture.exists(&format!("{own}/.incoming"))
     });
+    player.stop().unwrap();
+}
+
+#[test]
+fn videos_have_a_folder_and_a_permission_of_their_own() {
+    let body = format!(
+        "{MUSIC}\n\
+         note('add', add('sd/Home/Film.mp4', b'x' * 2500, 2500, op='video_add'), add('sd/Home/Film.srt', b'1', op='video_add'))\n\
+         note('no', add('sd/a.mp3', b'x', op='video_add'), add('sd/a.mp3', b'x'), listed('sd'))\n\
+         note('list', listed('sd', op='video_list'))\n\
+         note('remove', session(op='video_remove', path='sd/Home/Film.srt')[0]['ok'], listed('sd', op='video_list'))\n\
+         note('where', len(session(op='music_storages')[0]['storages']))\n\
+         note('battery', *session(op='battery')[0].values())\nnote('done')\ntime.sleep(60)"
+    );
+    let mut player = with_app(json!(["video"]), &body);
+    with_card(&player);
+    let battery = json!({"battery": {"percent": 63, "charging": true}});
+    player.fixture.put_json("/run/y2/power.json", &battery);
+    player.ask("open", Some("tool")).unwrap();
+    player.wait("its work", |p| p.count("done") == 1);
+    for line in [
+        "add added added",
+        "no not_video not_allowed not_allowed",
+        "list sd/Home/Film.mp4=2500 sd/Home/Film.srt=1",
+        "remove True sd/Home/Film.mp4=2500",
+        "where 2",
+        "battery True 63 True",
+    ] {
+        assert_eq!(player.count(line), 1, "{line}: {:?}", player.log());
+    }
+    let own = "/media/sd/App Videos/tool/Home/Film.mp4";
+    assert!(player.fixture.exists(own));
     player.stop().unwrap();
 }
 

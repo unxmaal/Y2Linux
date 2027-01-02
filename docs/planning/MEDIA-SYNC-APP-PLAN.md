@@ -1,6 +1,6 @@
 # Media Sync: music and videos from your own servers, in one app
 
-Status: accepted by the owner, 2027-01-01. Step 1 is done, step 2 is in the store. Checked against Y2Linux `fb89b7c2` and Y2Reborn `064e5296`
+Status: accepted by the owner, 2027-01-01. Steps 1 to 3 are built: music and the new look, then movies and shows with 1.0 Beta 10.5. Checked against Y2Linux `fb89b7c2` and Y2Reborn `064e5296`
 (1.0 Beta 10.4.7).
 
 ## Goal
@@ -50,12 +50,15 @@ no app in the store does either yet.
 
 ```text
 Media Sync                     Home Jellyfin
-  Sync all                       Sync now
-  Home Jellyfin   412 songs      Music             3 playlists, 5 artists
-  Navidrome       Not synced     Videos            2 shows, 4 films
-  Add server                     Server            Signed in as luca
-  Settings                       Remove server
+  Sync Now        Last: 2 h ago  Sync This Server
+  Home Jellyfin   412 songs      Playlists         3 chosen
+  Navidrome       Not synced yet Artists, Albums   5 chosen
+  Add Server                     Movies, Shows     (with step 5)
+  Settings                       Account, Remove Server
 ```
+
+- **Version 2 looks like Reborn:** rows at the left and a card about the row in focus at the right, covers when choosing and while it
+  syncs. The look is in the SDK (`y2reborn.h`), so other apps can have it too.
 
 - **Music:** playlists, favorites, artists, albums. A chosen artist includes albums added later.
 - **Videos:** films and shows. For a show: all episodes, or only the next unwatched ones (3, 5 or 10).
@@ -145,13 +148,15 @@ search, and videos.
 
 ## Steps
 
+Version 2 of the app is the new look, without videos; the videos come with version 3.
+
 | Step | Result | System release? |
 | --- | --- | --- |
 | 1. Try the unknowns | Finding servers, phone form, a converted video: each tried on the player | No |
 | 2. Music | Several servers, Subsonic and Jellyfin, easy connecting. **Version 1 in the store**, runs on Beta 10.1 and later | No |
 | 3. The mark | Song Info and icons in Reborn | Yes |
 | 4. `video` permission | Y2Linux, SDK and simulator | Yes, the same one as step 3 |
-| 5. Videos | Jellyfin films and shows. **Version 2 in the store**, needs that release | No |
+| 5. Videos | Jellyfin films and shows. **Version 3 in the store**, needs that release | No |
 | 6. Plex, then Emby | One file each | No |
 
 Before step 6: whether downloads by other apps need Plex Pass or Emby Premiere has to be tried on real servers.
@@ -172,6 +177,18 @@ An update of the app keeps its servers.
 
 **Owed:** Jellyfin from the player itself with a code; the QR code scanned by a real phone; a large library; the SD card pulled during a
 sync; a full SD card; battery use of a long sync.
+
+**Version 2, on the player with the public Navidrome demo:** browsing playlists with covers, a sync of an album with the screen off for
+half a minute, stopping and going on, the result and the start page. The app takes 11 MB of memory. An app learns neither the time zone
+nor the battery, so there is no clock and no battery in its title line.
+
+**Steps 3 to 5, in the simulator with a real Jellyfin 12.4 (version 3 of the app):** two films and the next three episodes of a show. HEVC
+and large files came converted to 480×270, small H.264 as it was, each with its picture, text subtitles beside it. A second sync loaded
+nothing. Two episodes marked as watched on the server: the app asked, removed both and brought the next two. With the converter killed
+in the middle the film was not kept, and came whole the next time.
+
+**Left out:** what was watched on the player is not reported to the server, because an app can't see it. Albums are marked when every
+song in them is synced.
 
 ## Decisions
 

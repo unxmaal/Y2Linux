@@ -37,6 +37,70 @@ full verification boundary. Do not rehash the unchanged entire source tree or
 redo ROM/SPFT provenance without relevant cause. A documentation-only request
 never triggers a build or hardware operation to fill a missing audit datum.
 
+## Apps follow the owner's screen time, and may keep the screen on: scope audit — 2027-01-01
+
+**Boundary:** a new call of the program interface inside the 1.0 feature freeze. [Y2Reborn #437](https://github.com/SchulzCode/Y2Reborn/issues/437) asks for it; the owner decided on
+2027-01-01 to build and release it.
+
+**Evidence:** reading the code: the session darkened the screen of every app after a fixed 60 seconds, whatever Screen Off After said. One player's report estimates
+about 150 mA with the screen on, roughly 8 hours from a full battery.
+
+| Part | Before | With this change |
+| --- | --- | --- |
+| Time until dark in an app | 60 seconds | Screen Off After, as Reborn leaves it in `/run/y2/screen-timeout`; 60 seconds without it |
+| Screen on without a button | not possible | `y2_keep_lit`, said again every 30 seconds by the SDK |
+| What ends it | | the app, Power, 90 seconds without hearing from the app, 15 % battery, three hours without a button |
+| Permission, `api` | | none, unchanged: older players take no notice |
+| Kernel, partitions, sleep | | unchanged |
+
+**Gate decision:** build, host tests, a test build on the owner's player, then release.
+
+## Books, an e-reader app: scope audit — 2027-01-01
+
+**Boundary:** e-books stood under "After 1.0" in the feature baseline, and [#151](https://github.com/SchulzCode/Y2Linux/issues/151) was closed on
+2026-12-15 because a reader "would be a whole second app to keep working". The app store exists since then, and the owner changed the decision
+on 2027-01-01: a reader as an app of its own. Nothing of it goes into Reborn.
+
+| Part | With this change |
+| --- | --- |
+| System, kernel, partitions, SDK | unchanged: interface 2, permission `files` (reading) alone, no internet |
+| Reborn | unchanged |
+| App | `community-apps/book-reader` in Y2Reborn: EPUB, FB2, HTML, Markdown and plain text. No DRM, no PDF |
+| Files from outside | every size is limited, fonts in books are not used; tests damage books at random under the compiler's memory checks |
+
+**Evidence, on the owner's player (1.0 Beta 10.5):** a chapter of *Moby Dick* (62 KB) is laid out in 27 ms, a page of text drawn in under 10 ms; a cover that fills the
+page takes 0.6 s the first time. 4 MB of memory, no CPU time while a page is only shown. Dark after 60 s, back with Power; place and bookmark
+were saved, and Reborn came back. The owner tried it the same day and likes it.
+
+**Gate decision:** version 1 may be built and tried on the owner's player. Publishing it is a decision of the owner, after they have read with it.
+The owner decided on 2027-01-01 to put it into the store, with a short guide as its first book.
+
+**Owed on the player:** the battery used in an hour of reading.
+
+## Apps may add videos, and ask for the battery (interface 6): scope audit — 2027-01-01
+
+**Boundary:** a new permission for apps inside the 1.0 feature freeze, and videos from a new source. Owner request 2027-01-01: "do the sdk
+update and media sync 3 now". It is steps 2 and 3 of the entry below.
+
+**Evidence (origin, limits):** the findings of the entry below, on the owner's player; a real Jellyfin 12.4 on a PC, with the app in the
+simulator; then build 380 on the owner's player, with that server over USB: two films and three episodes, then a film of two hours with the
+screen off (360 MB in 75 s, app at 7 MB of memory, no card error).
+
+| Part | Now | With this change | Checked |
+| --- | --- | --- | --- |
+| Writing to the storages | `App Music/<id>`, by the session | also `App Videos/<id>`, the same code with other file kinds | session tests: own folder, own permission, wrong kinds refused |
+| Large files | songs, written back at the end | written back every 16 MB, so that the last step doesn't wait for a gigabyte | 360 MB at 4.7 MB/s on the player's card, no growth of memory |
+| 4 GB on FAT32 | never reached | the SDK says so beforehand, the app leaves such a file out | test |
+| Converted videos | | the app checks the pieces and the length of the MP4 and keeps none that is short | converter killed on purpose: not kept, whole the next time |
+| Battery | an app can't see it | percent and charging, for every app; nothing else | session and SDK tests |
+| Reborn | | a cloud at synced songs, videos, albums and playlists, in every skin; "Synced By" in Song Info | tests, pictures of all shipped skins |
+| Long converted films | Reborn refused one of two hours: opening a file may read 32 MB, and each piece's header is read (45 MB) | for MP4 a quarter of the file's size more, and every folder is looked through once after the update | found on the player with build 380; a test with 3,000 pieces fails without the change |
+| Kernel, partitions, decoder | | unchanged | |
+
+**Gate decision:** build, host tests and a test build on the owner's player. Publishing stays a decision of the owner.
+
+**Owed on the player:** a long film over Wi-Fi instead of USB, its battery use, a card pulled during a sync.
+
 ## Media Sync, our own sync app: scope audit — 2027-01-01
 
 **Boundary:** the entry of 2026-12-29 said "no sync service of our own". The owner changed that on 2027-01-01: one app for music

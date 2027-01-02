@@ -56,11 +56,12 @@ server. Ten minutes here can save you weeks:
 
 ## 3. At home on the player
 
-- **Use the SDK's pages** (`y2_menu`, `y2_message`, `y2_confirm`, `y2_enter_text`, `y2_choose_storage`, `y2_working`). People know
+- **Use the SDK's pages** (`y2_menu`, `y2_message`, `y2_confirm`, `y2_question`, `y2_enter_text`, `y2_choose_storage`, `y2_working`). People know
   them, and they get better with the SDK. Draw your own only for what they can't show. If one lacks something,
   [tell us](https://github.com/SchulzCode/Y2Linux/issues/new/choose) instead of copying it.
 - **Buttons mean what they mean everywhere:** the wheel moves, Select opens, Back goes one page back.
-- **Leave playing to Reborn.** An app that brings music puts it into the library with the `music` permission. A second player
+- **Leave playing to Reborn.** An app that brings music or videos puts them into the library with the `music` or
+  `video` permission. A second player
   is a lot of code, uses more battery and can't use Bluetooth headphones.
 - **Only the permissions you use.** `files` to read one setup file is too much: ask on the player instead.
 - **Ask before deleting,** and let Back stop anything that takes longer than a second.
@@ -68,6 +69,8 @@ server. Ten minutes here can save you weeks:
 - **Readable at arm's length.** The screen is small: `Y2_NORMAL` for what matters, `Y2_SMALL` for notes, strong contrast, and nothing said by
   colour alone. Long titles are cut with `y2_text_fit`, not drawn over the edge.
 - **Easy on the battery.** Nothing moves while nothing happens, and `y2_keep_awake` is on only while something is copied or played.
+  `y2_keep_lit` is for what is watched without a button (a film, a score, a timer): end it on pause and at the end. For reading, the time the
+  owner chose in Settings is enough.
 
 ## 4. Honest with the owner
 
@@ -94,7 +97,7 @@ A person reads every line before an app is accepted. Code that is easy to read g
 - **Don't trust what comes from outside.** A server's answer can be too long, empty or wrong. Check sizes and ids before they
   become part of a path or an address, use `snprintf`, and look at what every call returns.
 - **No secrets in logs,** and none in the source.
-- **Every way out cleans up:** `free` what you got, end `y2_keep_awake`, close the sound, and go home on `Y2_MUST_END` from every page.
+- **Every way out cleans up:** `free` what you got, end `y2_keep_awake` and `y2_keep_lit`, close the sound, and go home on `Y2_MUST_END` from every page.
 - **Copy from the [recipes](APP-RECIPES.md):** settings, addresses, error words, long lists and downloads, tried already.
 - **Wait with `y2_wait`,** and draw only when something changed and `y2_lit` is true.
 
