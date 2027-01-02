@@ -1,5 +1,8 @@
 /* Adding music and videos to the app's own folders. The backend (y2player.c, y2sim.c) has the storages; names, loading from the web
  * and the words for what went wrong are here. SPDX-License-Identifier: MIT */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "y2internal.h"
 #include "y2json.h"
 #include <errno.h>

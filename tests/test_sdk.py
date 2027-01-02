@@ -3,6 +3,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -87,6 +88,18 @@ class ManifestTest(unittest.TestCase):
         names = contract.split('pub enum Permission {')[1].split('}')[0]
         for permission in y2app.PERMISSIONS:
             self.assertIn(permission.title().replace('_', '') + ',', names)
+
+
+class SourceTest(unittest.TestCase):
+    def test_functions_musl_hides_have_their_switch_before_the_first_header(self):
+        hidden = re.compile(r"\b(strcasestr|strchrnul|memmem|mempcpy|v?asprintf)\s*\(")
+        bare = []
+        for path in sorted(SDK.rglob("*.c")):
+            text = path.read_text(encoding="utf-8")
+            head = text.split("#include", 1)[0]
+            if hidden.search(text) and "#define _GNU_SOURCE" not in head:
+                bare.append(str(path.relative_to(SDK)))
+        self.assertEqual(bare, [])
 
 
 class ProgramTest(unittest.TestCase):
