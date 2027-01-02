@@ -19,6 +19,7 @@ use crate::reply::{At, Failure};
 use serde::Serialize;
 use std::{
     fs::File,
+    io::Read,
     os::fd::AsFd,
     path::{Path, PathBuf},
 };
@@ -95,17 +96,32 @@ pub(crate) fn partition(root: &Root) -> Option<PathBuf> {
     (found.len() == 1).then(|| found[0].clone())
 }
 
+/// What is on the partition; nothing when it is not known, or not there.
 fn probe(root: &Root, entry: &Path) -> Properties {
+    look(root, entry).unwrap_or_default()
+}
+
+/// What is on the partition, empty properties for no filesystem; `None` when it is not known.
+fn look(root: &Root, entry: &Path) -> Option<Properties> {
     let device = format!("/dev/{}", name(entry));
     let answer = command::run(
         root,
         &["blkid", "-p", "-o", "export", &device],
         command::TIMEOUT,
     );
-    if !answer.ok {
-        return Properties::default();
+    if answer.ok {
+        return Some(Properties::parse(answer.output.as_deref()));
     }
-    Properties::parse(answer.output.as_deref())
+    // blkid ends alike without a filesystem and when it could not read.
+    let nothing = answer.reason.as_deref() == Some("command_failed")
+        && is_readable_without_fat(&root.path(&device));
+    nothing.then(Properties::default)
+}
+
+fn is_readable_without_fat(device: &Path) -> bool {
+    let mut start = vec![0; 1 << 17];
+    let read = File::open(device).and_then(|mut d| d.read_exact(&mut start));
+    read.is_ok() && ![54, 82].iter().any(|at| start[*at..].starts_with(b"FAT"))
 }
 
 fn valid(props: &Properties) -> bool {

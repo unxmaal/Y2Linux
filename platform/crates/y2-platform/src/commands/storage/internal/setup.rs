@@ -11,7 +11,8 @@ use super::provision::{
     copy_verified, found, makedirs, media_folder, migrate, sha256, sync, tree, Target,
 };
 use super::{
-    lock_runtime, mkfs, mount_locked, partition, probe, valid, LEGACY_MUSIC, MUSIC, SIZE, START,
+    lock_runtime, look, mkfs, mount_locked, partition, probe, valid, LEGACY_MUSIC, MUSIC, SIZE,
+    START,
 };
 use crate::reply::At;
 use crate::reply::{atomic_json, atomic_json_mode, write_text, Failure};
@@ -479,7 +480,9 @@ fn setup_locked(
         if !release_view(root, OLD) || !unmount_old(root) {
             return note(root, SetupState::Failed, Some("old_storage_busy"));
         }
-        let props = probe(root, &entry);
+        let Some(props) = look(root, &entry) else {
+            return note(root, SetupState::Failed, Some("old_storage_check_failed"));
+        };
         if !valid(&props) {
             // A FAT there must be the recorded one.
             if props.get("TYPE") == Some("vfat") {
