@@ -218,15 +218,18 @@ rateGetRateSetFromIEs (
         //ASSERT(prIeSupportedRate->ucLength <= ELEM_MAX_LEN_SUP_RATES);
         ASSERT(prIeSupportedRate->ucLength <= RATE_NUM);
 
+        /* The element may hold more rates than the array declares. */
+        const UINT_8 *pucRates = (const UINT_8 *)prIeSupportedRate + ELEM_HDR_LEN;
+
         for (i = 0; i < prIeSupportedRate->ucLength; i++) {
-            ucRate = prIeSupportedRate->aucSupportedRates[i] & RATE_MASK;
+            ucRate = pucRates[i] & RATE_MASK;
 
             /* Search all valid data rates */
             for (j = 0; j < sizeof(aucDataRate)/sizeof(UINT_8); j++) {
                 if (ucRate == aucDataRate[j]) {
                     u2OperationalRateSet |= BIT(j);
 
-                    if (prIeSupportedRate->aucSupportedRates[i] & RATE_BASIC_BIT) {
+                    if (pucRates[i] & RATE_BASIC_BIT) {
                         u2BSSBasicRateSet |= BIT(j);
                     }
 
@@ -235,7 +238,7 @@ rateGetRateSetFromIEs (
             }
 
             if ((j == sizeof(aucDataRate)/sizeof(UINT_8)) &&
-                (prIeSupportedRate->aucSupportedRates[i] & RATE_BASIC_BIT)) {
+                (pucRates[i] & RATE_BASIC_BIT)) {
                 fgIsUnknownBSSBasicRate = TRUE; /* A data rate not list in the aucDataRate[] */
             }
         }

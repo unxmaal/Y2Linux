@@ -2850,6 +2850,10 @@ qmHandleRxPackets(
 
             pucEthDestAddr = prCurrSwRfb->pvHeader;
             ucNetTypeIdx = HIF_RX_HDR_GET_NETWORK_IDX(prHifRxHdr);
+            if (ucNetTypeIdx >= NETWORK_TYPE_INDEX_NUM) {
+                nicRxRefused(RX_REFUSED_NETWORK);
+                ucNetTypeIdx = NETWORK_TYPE_AIS_INDEX;
+            }
 
             prBssInfo = &(prAdapter->rWifiVar.arBssInfo[ucNetTypeIdx]);
             //DBGLOG_MEM8(QM, TRACE,prCurrSwRfb->pvHeader, 16);
@@ -3557,6 +3561,11 @@ qmHandleEventRxAddBa(
     u4Tid = (((prEventRxAddBa->u2BAParameterSet)& BA_PARAM_SET_TID_MASK)
             >> BA_PARAM_SET_TID_MASK_OFFSET);
 
+    if (u4Tid >= CFG_RX_MAX_BA_TID_NUM) {
+        nicRxRefused(RX_REFUSED_TID);
+        return;
+    }
+
     u4WinSize = (((prEventRxAddBa->u2BAParameterSet)& BA_PARAM_SET_BUFFER_SIZE_MASK)
             >> BA_PARAM_SET_BUFFER_SIZE_MASK_OFFSET);
 
@@ -3746,6 +3755,11 @@ qmDelRxBaEntry(
     }
 #endif
 
+    if (ucTid >= CFG_RX_MAX_BA_TID_NUM) {
+        nicRxRefused(RX_REFUSED_TID);
+        return;
+    }
+
     /* Remove the BA entry for the same (STA, TID) tuple if it exists */
     prRxBaEntry = prStaRec->aprRxReorderParamRefTbl[ucTid];
 
@@ -3859,7 +3873,7 @@ mqmProcessAssocReq (
             switch (IE_ID(pucIE)) {
             case ELEM_ID_WMM:
 
-            if((WMM_IE_OUI_TYPE(pucIE) == VENDOR_OUI_TYPE_WMM) &&
+            if((IE_LEN(pucIE) >= 5) && (WMM_IE_OUI_TYPE(pucIE) == VENDOR_OUI_TYPE_WMM) &&
                 (!kalMemCmp(WMM_IE_OUI(pucIE),aucWfaOui,3))){
 
                     switch(WMM_IE_OUI_SUBTYPE(pucIE)){
@@ -3986,7 +4000,7 @@ mqmProcessAssocRsp (
         IE_FOR_EACH(pucIE, u2IELength, u2Offset) {
             switch (IE_ID(pucIE)) {
             case ELEM_ID_WMM:
-                    if((WMM_IE_OUI_TYPE(pucIE) == VENDOR_OUI_TYPE_WMM) &&
+                    if((IE_LEN(pucIE) >= 5) && (WMM_IE_OUI_TYPE(pucIE) == VENDOR_OUI_TYPE_WMM) &&
                         (!kalMemCmp(WMM_IE_OUI(pucIE),aucWfaOui,3))){
 
                             switch(WMM_IE_OUI_SUBTYPE(pucIE)){
@@ -4089,7 +4103,7 @@ mqmParseEdcaParameters (
         switch (IE_ID(pucIE)) {
         case ELEM_ID_WMM:
 
-            if((WMM_IE_OUI_TYPE(pucIE) == VENDOR_OUI_TYPE_WMM) &&
+            if((IE_LEN(pucIE) >= 5) && (WMM_IE_OUI_TYPE(pucIE) == VENDOR_OUI_TYPE_WMM) &&
                 (!kalMemCmp(WMM_IE_OUI(pucIE),aucWfaOui,3))){
 
                 switch(WMM_IE_OUI_SUBTYPE(pucIE)){
@@ -4229,7 +4243,7 @@ mqmProcessScanResult(
     IE_FOR_EACH(pucIE, u2IELength, u2Offset) {
         switch (IE_ID(pucIE)) {
         case ELEM_ID_WMM:
-            if((WMM_IE_OUI_TYPE(pucIE) == VENDOR_OUI_TYPE_WMM) &&
+            if((IE_LEN(pucIE) >= 5) && (WMM_IE_OUI_TYPE(pucIE) == VENDOR_OUI_TYPE_WMM) &&
                 (!kalMemCmp(WMM_IE_OUI(pucIE),aucWfaOui,3))){
 
                 switch(WMM_IE_OUI_SUBTYPE(pucIE)){
@@ -4761,6 +4775,10 @@ qmHandleEventBssAbsencePresence(
     BOOLEAN fgIsNetAbsentOld;
 
     prEventBssStatus = (P_EVENT_BSS_ABSENCE_PRESENCE_T)prEvent;
+    if (prEventBssStatus->ucNetTypeIdx >= NETWORK_TYPE_INDEX_NUM) {
+        nicRxRefused(RX_REFUSED_NETWORK);
+        return;
+    }
     prBssInfo = &(prAdapter->rWifiVar.arBssInfo[prEventBssStatus->ucNetTypeIdx]);
     fgIsNetAbsentOld = prBssInfo->fgIsNetAbsent;
     prBssInfo->fgIsNetAbsent = prEventBssStatus->fgIsAbsent;

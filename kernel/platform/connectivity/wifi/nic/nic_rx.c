@@ -1587,6 +1587,104 @@ nicRxProcessDataPacket (
 }
 
 
+/* The part of an event's body its handler cannot do without. */
+static UINT_32
+nicRxEventMinBody (
+    IN UINT_8 ucEID
+    )
+{
+    switch (ucEID) {
+    case EVENT_ID_CMD_RESULT:
+        return OFFSET_OF(EVENT_CMD_RESULT, aucReserved);
+    case EVENT_ID_RX_ADDBA:
+        return sizeof(EVENT_RX_ADDBA_T) - EVENT_HDR_SIZE;
+    case EVENT_ID_RX_DELBA:
+        return sizeof(EVENT_RX_DELBA_T) - EVENT_HDR_SIZE;
+    case EVENT_ID_LINK_QUALITY:
+        return OFFSET_OF(EVENT_LINK_QUALITY, ucMediumBusyPercentage);
+    case EVENT_ID_STATISTICS:
+        return sizeof(EVENT_STATISTICS);
+    case EVENT_ID_MIC_ERR_INFO:
+        return sizeof(EVENT_MIC_ERR_INFO);
+    case EVENT_ID_SCAN_DONE:
+        return OFFSET_OF(EVENT_SCAN_DONE, rSparseChannel);
+    case EVENT_ID_TX_DONE:
+        return OFFSET_OF(EVENT_TX_DONE_T, u2SequenceNumber);
+    case EVENT_ID_SLEEPY_NOTIFY:
+        return OFFSET_OF(EVENT_SLEEPY_NOTIFY, aucReserved);
+    case EVENT_ID_CH_PRIVILEGE:
+        return sizeof(EVENT_CH_PRIVILEGE_T);
+    case EVENT_ID_BSS_ABSENCE_PRESENCE:
+        return OFFSET_OF(EVENT_BSS_ABSENCE_PRESENCE_T, aucReserved) - EVENT_HDR_SIZE;
+    case EVENT_ID_STA_CHANGE_PS_MODE:
+        return sizeof(EVENT_STA_CHANGE_PS_MODE_T) - EVENT_HDR_SIZE;
+    case EVENT_ID_BSS_BEACON_TIMEOUT:
+        return OFFSET_OF(EVENT_BSS_BEACON_TIMEOUT_T, aucReserved);
+    case EVENT_ID_ROAMING_STATUS:
+        return sizeof(ROAMING_PARAM_T);
+    case EVENT_ID_SEND_DEAUTH:
+        return OFFSET_OF(WLAN_MAC_HEADER_T, aucAddr3);
+    case EVENT_ID_ACCESS_REG:
+        return sizeof(CMD_ACCESS_REG);
+    case EVENT_ID_SW_DBG_CTRL:
+        return OFFSET_OF(CMD_SW_DBG_CTRL_T, u4DebugCnt);
+    case EVENT_ID_BASIC_CONFIG:
+        return OFFSET_OF(EVENT_BASIC_CONFIG, rMyMacAddr) + MAC_ADDR_LEN;
+    case EVENT_ID_MAC_MCAST_ADDR:
+        return OFFSET_OF(EVENT_MAC_MCAST_ADDR, arAddress);
+    case EVENT_ID_ACCESS_EEPROM:
+        return sizeof(EVENT_ACCESS_EEPROM);
+    case EVENT_ID_STA_STATISTICS:
+        return OFFSET_OF(EVENT_STA_STATISTICS_T, ucStaRecIdx);
+#if CFG_SUPPORT_BUILD_DATE_CODE
+    case EVENT_ID_BUILD_DATE_CODE:
+        return sizeof(EVENT_BUILD_DATE_CODE);
+#endif
+    case EVENT_ID_GET_AIS_BSS_INFO:
+        return OFFSET_OF(EVENT_AIS_BSS_INFO_T, fgIsNetActive);
+    default:
+        return 0;
+    }
+}
+
+/* The command behind a refused answer fails now instead of waiting for its time limit. */
+static VOID
+nicRxFailShortAnswer (
+    IN P_ADAPTER_T    prAdapter,
+    IN P_WIFI_EVENT_T prEvent
+    )
+{
+    P_CMD_INFO_T prCmdInfo;
+
+    switch (prEvent->ucEID) {
+    case EVENT_ID_CMD_RESULT:
+    case EVENT_ID_LINK_QUALITY:
+    case EVENT_ID_STATISTICS:
+    case EVENT_ID_ACCESS_REG:
+    case EVENT_ID_SW_DBG_CTRL:
+    case EVENT_ID_BASIC_CONFIG:
+    case EVENT_ID_MAC_MCAST_ADDR:
+    case EVENT_ID_ACCESS_EEPROM:
+    case EVENT_ID_STA_STATISTICS:
+#if CFG_SUPPORT_BUILD_DATE_CODE
+    case EVENT_ID_BUILD_DATE_CODE:
+#endif
+    case EVENT_ID_GET_AIS_BSS_INFO:
+        break;
+    default:
+        return;
+    }
+
+    prCmdInfo = nicGetPendingCmdInfo(prAdapter, prEvent->ucSeqNum);
+    if (prCmdInfo == NULL) {
+        return;
+    }
+    if (prCmdInfo->fgIsOid) {
+        kalOidComplete(prAdapter->prGlueInfo, prCmdInfo->fgSetQuery, 0, WLAN_STATUS_FAILURE);
+    }
+    cmdBufFreeCmdInfo(prAdapter, prCmdInfo);
+}
+
 /*----------------------------------------------------------------------------*/
 /*!
 * @brief Process HIF event packet
@@ -1617,6 +1715,16 @@ nicRxProcessEventPacket (
 
     prEvent = (P_WIFI_EVENT_T) prSwRfb->pucRecvBuff;
     prGlueInfo = prAdapter->prGlueInfo;
+
+    if (prEvent->u2PacketLen < EVENT_HDR_SIZE + nicRxEventMinBody(prEvent->ucEID)) {
+        nicRxRefused(RX_REFUSED_EVENT_LENGTH);
+        RX_INC_CNT(&prAdapter->rRxCtrl, RX_DROP_TOTAL_COUNT);
+        nicRxFailShortAnswer(prAdapter, prEvent);
+        nicRxReturnRFB(prAdapter, prSwRfb);
+        return;
+    }
+    /* What the event leaves out reads as zero, not as the frame before it. */
+    kalMemZero(prSwRfb->pucRecvBuff + prEvent->u2PacketLen, CFG_RX_MAX_PKT_SIZE - prEvent->u2PacketLen);
 
     // Event Handling
     switch(prEvent->ucEID) {
@@ -1862,14 +1970,19 @@ nicRxProcessEventPacket (
 
             prAuthEvent->rStatus.eStatusType = ENUM_STATUS_TYPE_CANDIDATE_LIST;
 
-            u4LenOfUsedBuffer = (UINT_32)(prEvent->u2PacketLen - 8);
+            u4LenOfUsedBuffer = (UINT_32)(prEvent->u2PacketLen - EVENT_HDR_SIZE);
+            if (u4LenOfUsedBuffer > sizeof(prAdapter->aucIndicationEventBuffer)
+                    - OFFSET_OF(PARAM_AUTH_EVENT_T, arRequest)) {
+                nicRxRefused(RX_REFUSED_EVENT_LENGTH);
+                break;
+            }
 
             prAuthEvent->arRequest[0].u4Length = u4LenOfUsedBuffer;
 
             cp = (PUINT_8)&prAuthEvent->arRequest[0];
 
             /* Status type: PMKID Candidatelist Event */
-            kalMemCopy(cp, (P_EVENT_PMKID_CANDIDATE_LIST_T)(prEvent->aucBuffer), prEvent->u2PacketLen - 8);
+            kalMemCopy(cp, (P_EVENT_PMKID_CANDIDATE_LIST_T)(prEvent->aucBuffer), u4LenOfUsedBuffer);
 
             kalIndicateStatusAndComplete(prAdapter->prGlueInfo,
                 WLAN_STATUS_MEDIA_SPECIFIC_INDICATION,
@@ -2224,7 +2337,7 @@ nicRxProcessEventPacket (
 	{
 		UINT32 u4CodeId;
 		printk("[wlan-fw] function sequence: ");
-		for(u4CodeId=0; u4CodeId<1000; u4CodeId++)
+		for(u4CodeId=0; u4CodeId<1000 && u4CodeId<prEvent->u2PacketLen-EVENT_HDR_SIZE; u4CodeId++)
 			printk("%d ", prEvent->aucBuffer[u4CodeId]);
 		printk("\n\n");
 	}
@@ -3446,6 +3559,8 @@ nicRxWaitResponse (
             return WLAN_STATUS_FAILURE;
         }
         else {
+            /* What the answer leaves out reads as zero. */
+            kalMemZero(pucRspBuffer, u4MaxRespBufferLen);
             HAL_PORT_RD(prAdapter,
                         ucPortIdx == 0 ? MCR_WRDR0 : MCR_WRDR1,
                         u4PktLen,

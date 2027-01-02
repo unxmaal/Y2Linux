@@ -145,6 +145,21 @@ int main(void) {
 }
 ''')
 
+    def test_a_long_wps_element_is_refused(self):
+        store = legacy_function(WIFI/'common/wlan_oid.c', 'wlanoidSetWSCAssocInfo')
+        run_c(TYPES + r'''
+struct glue { UINT_8 aucWSCAssocInfoIE[200], after[8]; UINT_16 u2WSCAssocInfoIELen; };
+typedef struct { struct glue *prGlueInfo; } *P_ADAPTER_T;
+''' + store + r'''
+int main(void) {
+ static struct glue g; __typeof__(*(P_ADAPTER_T)0) a = {&g}; UINT_8 in[257]; UINT_32 n = 0;
+ memset(in, 7, sizeof(in));
+ assert(wlanoidSetWSCAssocInfo(&a, in, 200, &n) == WLAN_STATUS_SUCCESS && n == 200 && g.u2WSCAssocInfoIELen == 200);
+ assert(wlanoidSetWSCAssocInfo(&a, in, 201, &n) == WLAN_STATUS_INVALID_LENGTH && !g.u2WSCAssocInfoIELen);
+ for (unsigned i = 0; i < 8; i++) assert(!g.after[i]);
+}
+''')
+
     def test_tx_power_oid_completes_on_actual_command_queue_transmit(self):
         callbacks = '\n'.join(legacy_function(WIFI/'nic/nic_cmd_event.c', n)
                               for n in ('nicCmdEventSetCommon', 'nicOidCmdTimeoutCommon'))
@@ -275,6 +290,7 @@ int main(void) {
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 #define IN
 #define OUT
 #define ASSERT assert
@@ -297,12 +313,13 @@ static UINT_32 kalGetTimeTick(void) { return 1 + slept_us / 1000; }
 static void usleep_range(unsigned low, unsigned high) { assert(low && low < high); slept_us += low; }
 #define HAL_MCR_RD(a, r, v) (*(v) = slept_us >= answer_after_us ? 12 : 0)
 #define HAL_PORT_RD(a, p, l, b, m) ((b)[0] = 7)
+#define kalMemZero(p, n) memset(p, 0, n)
 ''' + wait + r'''
 int main(void) {
- UINT_8 reply[16] = {0}; UINT_32 length = 0; int adapter;
+ UINT_8 reply[16] = {[15] = 9}; UINT_32 length = 0; int adapter;
  answer_after_us = 3000;
  assert(nicRxWaitResponse(&adapter, 0, reply, sizeof(reply), &length) == WLAN_STATUS_SUCCESS);
- assert(length == 12 && reply[0] == 7 && slept_us == 3000);
+ assert(length == 12 && reply[0] == 7 && !reply[15] && slept_us == 3000);
  /* A chip that never answers still ends in the timeout. */
  answer_after_us = -1u;
  assert(nicRxWaitResponse(&adapter, 0, reply, sizeof(reply), &length) == WLAN_STATUS_FAILURE);

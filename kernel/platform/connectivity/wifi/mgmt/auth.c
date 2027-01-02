@@ -215,7 +215,7 @@
 ********************************************************************************
 */
 APPEND_IE_ENTRY_T txAuthIETable[] = {
-    { (ELEM_HDR_LEN + ELEM_MAX_LEN_CHALLENGE_TEXT), authAddIEChallengeText }
+    { (ELEM_HDR_LEN + 255 /* the most a length byte can say */), authAddIEChallengeText }
 };
 
 HANDLE_IE_ENTRY_T rxAuthIETable[] = {

@@ -8989,6 +8989,9 @@ wlanoidSetWapiAssocInfo (
     prAdapter->rWifiVar.rConnSettings.u4WapiSelectedPairwiseCipher = u4PairSuite;
     prAdapter->rWifiVar.rConnSettings.u4WapiSelectedGroupCipher = u4GroupSuite;
 
+    if (u4SetBufferLen > sizeof(prAdapter->prGlueInfo->aucWapiAssocInfoIEs)) {
+        return WLAN_STATUS_INVALID_LENGTH;
+    }
     kalMemCopy(prAdapter->prGlueInfo->aucWapiAssocInfoIEs,  pvSetBuffer, u4SetBufferLen);
     prAdapter->prGlueInfo->u2WapiAssocInfoIESz = (UINT_16)u4SetBufferLen;
     DBGLOG(SEC, TRACE, ("Assoc Info IE sz %ld\n", u4SetBufferLen));
@@ -9206,6 +9209,11 @@ wlanoidSetWSCAssocInfo (
 
     if(u4SetBufferLen == 0)
         return WLAN_STATUS_INVALID_LENGTH;
+
+    if (u4SetBufferLen > sizeof(prAdapter->prGlueInfo->aucWSCAssocInfoIE)) {
+        prAdapter->prGlueInfo->u2WSCAssocInfoIELen = 0;
+        return WLAN_STATUS_INVALID_LENGTH;
+    }
 
     *pu4SetInfoLen = u4SetBufferLen;
 
