@@ -27,14 +27,14 @@ that needs no account and no phone. Stock Android can be put back later.
 ## What this fork adds
 
 This repository is a fork of [SchulzCode/Y2Linux](https://github.com/SchulzCode/Y2Linux), based on its 1.0 Beta 10.6.
-The picture compares the two as of 29 December 2026.
+The picture compares the two as of 2 January 2027.
 
 <p align="center">
-  <img src="docs/images/fork-features.png" alt="Two boxes of features side by side, upstream and this fork. Both: Cover Flow, audiobooks, lyrics, internet and FM radio, Bluetooth, equalizer, sleep timer, Last.fm, skins, skin store. Only upstream: app store, app sandbox, app toolkit. Only this fork: star ratings, smart playlists, podcasts, visualizers, stopwatch and timer, Hold lock, Tailscale access, updates over SSH, a player without root, photos." width="100%">
+  <img src="docs/images/fork-features.png" alt="Two boxes of features side by side, upstream and this fork. Both: Cover Flow, audiobooks, podcasts, videos, For You mixes, lyrics, internet and FM radio, Bluetooth, equalizer, sleep timer, Last.fm, skins, skin store. Only upstream: app store, app sandbox, app toolkit. Only this fork: star ratings, smart playlists, podcast feeds, visualizers, photos, voice memos, alarm clock, stopwatch and timer, Hold lock, composers, Tailscale access, updates over SSH, a player without root." width="100%">
 </p>
 
-- **In the player:** star ratings, smart playlists, a podcasts folder, visualizers, a stopwatch and timer, and a lock for
-  the buttons. Instructions are in the [Reborn readme](https://github.com/unxmaal/Y2Reborn#using-each-feature).
+- **In the player:** star ratings, smart playlists, podcast feeds, visualizers, photos, voice memos, alarms, a stopwatch
+  and timer, and a lock for the buttons. Instructions are in the [Reborn readme](https://github.com/unxmaal/Y2Reborn#using-each-feature).
 - **In the system:** Reborn runs without root rights, the player can be reached over Tailscale, and an image can be
   installed over SSH.
 - **In the build:** the image is put together in layers with Docker's buildx on the building computer. A new build repeats
@@ -177,9 +177,9 @@ first: stock Android has to format the storage again.
 - **Internet radio:** stations that stream only in HLS, such as the BBC, do not play.
 - **SD card as a USB stick:** experimental, and tried with Linux only.
 
-The technical list is in the [current platform state](docs/CURRENT_PLATFORM_STATE.md). This fork has no issue tracker.
-Report a problem to [upstream](https://github.com/SchulzCode/Y2Linux/issues) only if it also occurs with upstream's
-release.
+The technical list is in the [current platform state](docs/CURRENT_PLATFORM_STATE.md). Report a problem
+with this fork in [its issues](https://github.com/unxmaal/Y2Linux/issues), and to
+[upstream](https://github.com/SchulzCode/Y2Linux/issues) only if it also occurs with upstream's release.
 
 ## Supported hardware
 
