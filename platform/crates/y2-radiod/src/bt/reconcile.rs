@@ -582,7 +582,8 @@ impl Controller {
         record.connected_since = None;
         record.quick_drops += 1;
         record.cancels += 1;
-        if record.cancels >= links::QUICK_DROPS {
+        let often = record.cancels >= links::QUICK_DROPS;
+        if often && self.owners(address) {
             self.recover(Rung::PowerCycle, Some(address));
             return;
         }
@@ -615,7 +616,13 @@ impl Controller {
 
     /// Whether a step that ends every link would end another device's too.
     pub(super) fn others_connected(&self, address: &str) -> bool {
-        self.plays() || self.world.connected_audio().any(|d| d.address != address)
+        let other = |d: &world::Dev| d.address != address && self.owners(&d.address);
+        self.plays() || self.world.connected_audio().any(other)
+    }
+
+    /// Paired, or being let in now; the link of any other device costs nobody a step.
+    fn owners(&self, address: &str) -> bool {
+        (self.world.devices.get(address)).is_some_and(|d| d.paired) || self.letting_in(address)
     }
 
     /// Take a recovery step for a problem that calls for `wanted` first; which one ran. One device's
