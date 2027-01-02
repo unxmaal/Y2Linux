@@ -64,16 +64,20 @@ static int y2_clock_read(void *context, unsigned address, unsigned *value)
 /* Callers own either the childless lifecycle mutex or the MUSB lock and have
  * already quiesced the controller. BC1.1 and first registration must use the
  * same clock owner even before there is a MUSB runtime-PM device. */
+static void y2_usb_phy_low(void);
+static void y2_usb_phy_back(void);
 static int y2_usb_bus_gate(void)
 {
     unsigned mask;
     int ret;
     if (!y2_usb_clock_enabled) return 0;
+    y2_usb_phy_low();
     clk_disable(y2_usb_bus_clock);
     if (y2_ccf_usb_read(0x10003018, &mask) || !(mask & BIT(10))) {
         ret = clk_enable(y2_usb_bus_clock);
         y2_usb_clock_enabled = !ret;
         y2_usb_clock_failures++;
+        if (!ret) y2_usb_phy_back();
         return ret ? ret : -EIO;
     }
     y2_usb_clock_enabled = false;
@@ -93,6 +97,7 @@ static int y2_usb_bus_restore(void)
         y2_usb_clock_failures++; return -EIO;
     }
     y2_usb_clock_restores++;
+    y2_usb_phy_back();
     return 0;
 }
 struct y2_usb_mapping { void __iomem *mac, *phy; };
@@ -1490,6 +1495,41 @@ static ssize_t phy_savecurrent_store(struct device *dev, struct device_attribute
     return count;
 }
 static DEVICE_ATTR_RW(phy_savecurrent);
+/* The same while awake with no cable (y2_usb_phy_low below); 0 brings the PHY back at once. */
+static bool y2_phy_idle_enabled = true;
+static struct y2_phy_idle y2_phy_idle;
+static ssize_t phy_idle_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "enabled=%u low=%u broken=%u saves=%u restores=%u mismatches=%u\n",
+        READ_ONCE(y2_phy_idle_enabled), y2_phy_idle.low, y2_phy_idle.broken,
+        y2_phy_idle.saves, y2_phy_idle.restores, y2_phy_idle.mismatches);
+}
+static ssize_t phy_idle_store(struct device *dev, struct device_attribute *attr,
+                              const char *buf, size_t count)
+{
+    bool value;
+    int ret = 0;
+    if (!capable(CAP_SYS_ADMIN)) return -EPERM;
+    if (kstrtobool(buf, &value)) return -EINVAL;
+    mutex_lock(&y2_usb_lifecycle);
+    WRITE_ONCE(y2_phy_idle_enabled, value);
+    /* Through the clock's owner once, so the new choice holds from now on. */
+    if (y2_usb_phy && !y2_usb_finished && !READ_ONCE(y2_live.result)) {
+        if (y2_usb_child) {
+            ret = pm_runtime_resume_and_get(&y2_usb_child->dev);
+            if (!ret) {
+                pm_runtime_mark_last_busy(&y2_usb_child->dev);
+                pm_runtime_put_autosuspend(&y2_usb_child->dev);
+            }
+        } else if (!y2_usb_clock_enabled) {
+            ret = y2_usb_bus_restore();
+            if (!ret) ret = y2_usb_bus_gate();
+        }
+    }
+    mutex_unlock(&y2_usb_lifecycle);
+    return ret < 0 ? ret : count;
+}
+static DEVICE_ATTR_RW(phy_idle);
 /* F47: what the preloader handed over and what was undone; writing 1 or 0
  * sets UART0 + 0x90 as the preloader's switch does (reproduction only). */
 static ssize_t uart_switch_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -1511,7 +1551,7 @@ static ssize_t uart_switch_store(struct device *dev, struct device_attribute *at
 static DEVICE_ATTR_RW(uart_switch);
 static struct attribute *y2_usb_attrs[] = { &dev_attr_status.attr, &dev_attr_rxdiag.attr,
     &dev_attr_rx_late_pio.attr, &dev_attr_rx_dma.attr, &dev_attr_rx_dma_eps.attr,
-    &dev_attr_phy_savecurrent.attr, &dev_attr_uart_switch.attr, NULL };
+    &dev_attr_phy_savecurrent.attr, &dev_attr_phy_idle.attr, &dev_attr_uart_switch.attr, NULL };
 ATTRIBUTE_GROUPS(y2_usb);
 static int y2_role_set(struct usb_role_switch *sw, enum usb_role role)
 {
@@ -1624,10 +1664,25 @@ static void y2_phy_io_delay(void *context, unsigned us) { udelay(us); }
 static const struct y2_phy_io y2_phy_io = {
     .read = y2_phy_io_read, .write = y2_phy_io_write, .delay = y2_phy_io_delay,
 };
+/* Called by the clock's owner right before it goes off and right after it is
+ * back, so no register access can meet a low PHY. Only a looked-at, absent
+ * cable counts; with one in, BC1.1 or a session needs the PHY. */
+static void y2_usb_phy_low(void)
+{
+    if (!READ_ONCE(y2_phy_idle_enabled) || y2_phy_saved_valid || !y2_usb_phy || y2_usb_finished ||
+        READ_ONCE(y2_live.result) || !y2_live.polls || (READ_ONCE(y2_live.chrdet) & 0x10020)) return; /* in, or not readable */
+    y2_phy_idle_enter(&y2_phy_io, &y2_phy_idle);
+}
+static void y2_usb_phy_back(void)
+{
+    unsigned bad = y2_usb_phy ? y2_phy_idle_leave(&y2_phy_io, &y2_phy_idle) : 0;
+    if (bad) pr_err("Y2USB PHY idle restore: %u byte(s) differ; off until restart\n", bad);
+}
 static int y2_usb_suspend_noirq(struct device *dev)
 {
     struct y2_pwrap_snapshot power;
     y2_phy_saved_valid = false;
+    if (y2_phy_idle.low) { y2_phy_skip = "already_low"; goto skip; }
     if (!READ_ONCE(y2_phy_savecurrent_enabled)) { y2_phy_skip = "disabled"; goto skip; }
     if (!y2_usb_phy || y2_usb_finished || READ_ONCE(y2_live.result)) { y2_phy_skip = "usb_stopped"; goto skip; }
     if (y2_usb_child && !READ_ONCE(y2_usb_detached)) { y2_phy_skip = "session"; goto skip; }

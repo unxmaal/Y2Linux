@@ -322,6 +322,8 @@ static void queue_delayed_work(int queue,int *work,unsigned delay){assert(delay=
 ''' + ''.join(function(clocks, n) for n in ('y2_disable', 'y2_peri_enable', 'y2_ccf_usb_claim')) + r'''
 static void clk_disable(int clock){assert(refs==1);--refs;y2_disable(&owner.hw);}
 static int clk_enable(int clock){assert(!refs);++refs;return y2_peri_enable(&owner.hw);}
+static void y2_usb_phy_low(void){}
+static void y2_usb_phy_back(void){}
 ''' + ''.join(function(usb, n) for n in ('y2_usb_bus_gate', 'y2_usb_bus_restore', 'y2_usb_begin')) + r'''
 static void reset(void){
  owner.inherited=true;y2_usb_clock=&owner;mask=0;refs=1;scheduled=phases=failures=gate_writes=0;
@@ -393,6 +395,8 @@ static void udelay(unsigned delay){assert(y2_usb_lifecycle && refs==1);}
 static int pm_runtime_resume_and_get(int *dev){if(pm_error)return pm_error;++pm_refs;return 0;}
 static void pm_runtime_mark_last_busy(int *dev){assert(pm_refs==1);}
 static void pm_runtime_put_autosuspend(int *dev){assert(pm_refs==1);--pm_refs;}
+static void y2_usb_phy_low(void){}
+static void y2_usb_phy_back(void){}
 ''' + ''.join(function(source, n) for n in ('y2_usb_bus_gate', 'y2_usb_bus_restore',
                   'y2_bc11_pm_release', 'y2_usb_bc11_begin', 'y2_usb_bc11_end')) + r'''
 int main(void){
@@ -455,6 +459,8 @@ static unsigned readb(void *p){return *(unsigned char *)p;}
 static void clk_disable(int clock){assert(owner.lock && refs==1);refs--;mask|=BIT(10);}
 static int clk_enable(int clock){if(fail_enable)return -EIO;assert(!refs);refs++;mask&=~BIT(10);return 0;}
 static int y2_ccf_usb_read(unsigned address,unsigned *value){assert(address==0x10003018);*value=mask;return 0;}
+static void y2_usb_phy_low(void){}
+static void y2_usb_phy_back(void){}
 ''' + ''.join(function(source, n) for n in ('y2_usb_bus_gate', 'y2_usb_bus_restore',
                                           'y2_musb_runtime_gate', 'y2_musb_runtime_clock')) + r'''
 int main(void){

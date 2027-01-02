@@ -12,7 +12,10 @@
  * Here it runs only across system sleep with no cable and no live session,
  * and the wake side writes every touched byte back to its saved value in the
  * vendor usb_phy_recover order, so the existing reconnect checks (0x68..0x6e,
- * session 0x6c/0x6d) see exactly the recovered state they were proven with. */
+ * session 0x6c/0x6d) see exactly the recovered state they were proven with.
+ *
+ * y2_phy_idle does the same while awake, as stock does: low exactly while the
+ * bus clock is off with no cable, back before the next register access. */
 struct y2_phy_io {
 	void *context;
 	unsigned (*read)(void *context, unsigned offset);
@@ -85,5 +88,30 @@ static inline unsigned y2_phy_restore(const struct y2_phy_io *io,
 		if (io->read(io->context, y2_phy_save_offsets[i]) != saved[i])
 			mismatches++;
 	return mismatches;
+}
+struct y2_phy_idle {
+	unsigned char saved[Y2_PHY_SAVE_REGS];
+	unsigned char low, broken;
+	unsigned saves, restores, mismatches;
+};
+static inline void y2_phy_idle_enter(const struct y2_phy_io *io, struct y2_phy_idle *idle)
+{
+	if (idle->low || idle->broken) return;
+	y2_phy_save(io, idle->saved);
+	y2_phy_savecurrent(io);
+	idle->low = 1;
+	idle->saves++;
+}
+/* One failed restore ends it until the next start: USB is the rescue path. */
+static inline unsigned y2_phy_idle_leave(const struct y2_phy_io *io, struct y2_phy_idle *idle)
+{
+	unsigned bad;
+	if (!idle->low) return 0;
+	idle->low = 0;
+	bad = y2_phy_restore(io, idle->saved);
+	if (bad) bad = y2_phy_restore(io, idle->saved);
+	if (bad) { idle->mismatches++; idle->broken = 1; }
+	else idle->restores++;
+	return bad;
 }
 #endif
