@@ -835,6 +835,41 @@ fn unplugging_or_pulling_the_card_ends_the_lend() {
     }
 }
 
+/// y2r-as82: with both holding the card, each writes over the other.
+#[test]
+fn a_card_the_drive_does_not_let_go_of_is_not_mounted_again() {
+    for end in ["unplugged", "restarted", "unreadable"] {
+        let mut usb = Usb::new();
+        lending_card(&usb);
+        usb.ready();
+        usb.tick();
+        usb.fixture.put("/proc/self/mountinfo", MOUNT);
+        assert_eq!(disk(&usb.tick()), ("Lent", None), "{end}");
+        // A file with a text that takes no writing, not even root's.
+        let file = usb.fixture.path(&format!("{GADGET}/{LUN_FILE}"));
+        fs::remove_file(&file).unwrap();
+        link("/proc/version", &file).unwrap();
+        match end {
+            "unplugged" => usb.cable("not attached"),
+            "restarted" => usb.service.lend_recovered = false,
+            _ => drop(usb.fixture.put("/run/y2/sd-lent.json", "{")),
+        }
+        for _ in 0..2 {
+            usb.tick();
+            assert_eq!(mount_refusal(&usb).as_deref(), Some("sd_on_computer"));
+            assert!(!usb.fixture.exists("/run/y2/media-lifecycle.json"), "{end}");
+        }
+        // It let go after all.
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, "").unwrap();
+        usb.cable("not attached");
+        usb.tick();
+        assert!(!usb.fixture.exists("/run/y2/sd-lent.json"), "{end}");
+        let lifecycle = usb.fixture.root.json_object("/run/y2/media-lifecycle.json");
+        assert_eq!(lifecycle.get("retry"), Some(&json!(true)), "{end}");
+    }
+}
+
 #[test]
 fn the_switch_off_or_an_ext4_card_lends_nothing() {
     let mut usb = Usb::new();
