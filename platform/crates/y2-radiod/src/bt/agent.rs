@@ -317,6 +317,12 @@ impl Controller {
         pairing.chain(again).next()
     }
 
+    /// The owner pairs this device now, or just said yes to it.
+    pub(super) fn letting_in(&self, address: &str) -> bool {
+        self.own_pairing().is_some_and(|own| own == address)
+            || (self.pairing.welcomed.as_ref()).is_some_and(|(path, _, _)| is_device(path, address))
+    }
+
     /// The owner chose the device to pair: another one's question ends, and nobody else finds the
     /// player. It stays Pairable, without which BlueZ would not save this pairing either.
     pub(super) fn only_for(&mut self, address: &str) {
