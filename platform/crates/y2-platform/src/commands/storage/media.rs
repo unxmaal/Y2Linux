@@ -41,7 +41,7 @@ pub use window::{unwritable, window_expired, write_window, write_window_within};
 pub fn can_write(root: &Root) -> bool {
     let (claim, mount) = window::sd_state(root);
     mount.is_some_and(|m| {
-        m.has_option("rw") || matches!(claim.read_only(), Some(ReadOnly::Protected))
+        !m.read_only() || matches!(claim.read_only(), Some(ReadOnly::Protected))
     })
 }
 
@@ -432,6 +432,10 @@ fn admit(
     }
     if filesystem == "vfat" {
         options += ",utf8=1";
+    }
+    if filesystem == "ext4" {
+        // Left out, the card's own superblock decides, and it can ask for a kernel panic.
+        options += ",errors=remount-ro";
     }
     let result = command::run(
         root,

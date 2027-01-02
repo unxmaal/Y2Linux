@@ -47,9 +47,15 @@ impl Mount {
         self.options.iter().any(|o| o == option)
     }
 
-    /// Read-only at the mount or at the superblock.
+    /// Read-only at the mount or at the superblock, or stopped by the kernel.
     pub fn read_only(&self) -> bool {
-        self.has_option("ro") || self.super_options.iter().any(|o| o == "ro")
+        self.has_option("ro") || self.super_options.iter().any(|o| o == "ro") || self.stopped()
+    }
+
+    /// Whether the kernel met an error on this ext4 and writes no more until it is mounted anew. A
+    /// mount that was `rw` still says so.
+    pub fn stopped(&self) -> bool {
+        self.super_options.iter().any(|o| o == "emergency_ro")
     }
 }
 
@@ -145,6 +151,9 @@ mod tests {
         assert_eq!(mounts[1].filesystem, "exfat");
         assert_eq!(mounts[1].super_options, ["rw", "uid=0"]);
         assert!(mounts[0].read_only() && !mounts[1].read_only() && mounts[1].has_option("rw"));
+        let stopped = "51 1 179:9 / /media/sd rw - ext4 /dev/a rw,errors=remount-ro,emergency_ro\n";
+        assert!(mountinfo(stopped)[0].stopped() && mountinfo(stopped)[0].read_only());
+        assert!(!mounts[0].stopped());
         assert_eq!(unescape("a\\040b\\x\\011"), "a b\\x\t");
         assert_eq!(
             serde_json::to_string(&mounts[0].value()).unwrap(),

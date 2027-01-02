@@ -3,7 +3,8 @@
 use super::super::records::{MediaRecord, ReadOnly};
 use super::super::sys::{maintenance, mkdir_io, statvfs, try_lock, wall_seconds};
 use super::away::Away;
-use super::{candidates, cards_in_slot, milliseconds, owned_mount, prefix, runtime, Card, SD};
+use super::window::sd_state;
+use super::{candidates, cards_in_slot, milliseconds, prefix, runtime, Card, SD};
 use crate::commands::power::published::{Battery, PowerState};
 use crate::commands::storage::records::OnPlayer;
 use crate::reply::{atomic_json, Failure};
@@ -53,16 +54,11 @@ fn repairer(filesystem: &str) -> Option<&'static [&'static str]> {
 /// The card the player marked: mounted read-only by us after its check (the claim), or refused
 /// and still inserted (the last operation record).
 pub(super) fn marked_for_repair(root: &Root) -> Option<MediaRecord> {
-    let old = mounts_at(root, SD);
-    let claim = MediaRecord::claim(root);
-    if old.len() == 1
-        && owned_mount(root, &old[0])
-        && claim.mount_id == Some(old[0].mount_id)
-        && ReadOnly::damaged(claim.read_only())
-    {
+    let (claim, mount) = sd_state(root);
+    if mount.is_some() && ReadOnly::damaged(claim.read_only()) {
         return Some(claim);
     }
-    if old.is_empty() && MediaRecord::refused(root).is_some() {
+    if mounts_at(root, SD).is_empty() && MediaRecord::refused(root).is_some() {
         return Some(MediaRecord::last(root));
     }
     None

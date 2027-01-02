@@ -114,7 +114,7 @@ fn walked(
         return Ok(None);
     }
     mkdir(&root.path(PLACE), 0o700)?;
-    let options = "rw,nosuid,nodev,noexec,noatime";
+    let options = "rw,nosuid,nodev,noexec,noatime,errors=remount-ro";
     let argv = ["mount", "-t", "ext4", "-o", options, &card.device, PLACE];
     let result = command::run(root, &argv, MOUNT_SECONDS);
     let there = mounts_at(root, PLACE);
