@@ -636,7 +636,7 @@ fn described(waiting: &Waiting, boot: &str, alone: bool) -> String {
 }
 
 /// Whether the player plays sound now, on its own output or over Bluetooth.
-fn playing(root: &Root) -> bool {
+pub(super) fn playing(root: &Root) -> bool {
     crate::commands::connectivity::radiod::streaming(root)
         || root
             .glob("/proc/asound/card*/pcm*p/sub*/status")
@@ -647,6 +647,19 @@ fn playing(root: &Root) -> bool {
             })
 }
 
+/// What waits for a report while music plays, if anything does.
+fn waits_for_music(state: &Reports) -> Vec<super::upload::Queued> {
+    let Some(first) = state.waiting.first() else {
+        return Vec::new();
+    };
+    vec![super::upload::Queued {
+        reason: Some(super::build::PLAYING),
+        trigger: Some(first.trigger.clone()),
+        triggers: Some(state.waiting.iter().map(|w| w.trigger.clone()).collect()),
+        ..Default::default()
+    }]
+}
+
 /// `report check`: queue one report for the triggers fired in this check and those still waiting from
 /// earlier ones (when enabled).
 ///
@@ -654,10 +667,14 @@ fn playing(root: &Root) -> bool {
 /// within seconds) and one report carries all of them; one report each sent near copies against the
 /// daily limit. A trigger leaves the record only with its report: `check` marks it as seen, so one the
 /// day's limit or a failed build held back waits here. So does one that fires while music plays: building
-/// a report broke the sound (F100), and the breaks then reported themselves.
+/// a report broke the sound (F100), and the breaks then reported themselves. Looking for errors reads
+/// the whole kernel log and asks Reborn, so that waits too; a report begun before the music is given up.
 pub fn run_checks(root: &Root) -> Result<Vec<super::upload::Queued>, Failure> {
     if !Reports::load(root).enabled() {
         return Ok(Vec::new());
+    }
+    if playing(root) {
+        return Ok(waits_for_music(&Reports::load(root)));
     }
     update_history(root)?;
     let boot = root.boot_id().unwrap_or_default();
@@ -691,12 +708,7 @@ pub fn run_checks(root: &Root) -> Result<Vec<super::upload::Queued>, Failure> {
     // On the record before the report is built: a crash or power cut while building loses nothing.
     state.save(root)?;
     if playing(root) {
-        return Ok(vec![super::upload::Queued {
-            reason: Some("playing"),
-            trigger: state.waiting.first().map(|w| w.trigger.clone()),
-            triggers: Some(state.waiting.iter().map(|w| w.trigger.clone()).collect()),
-            ..Default::default()
-        }]);
+        return Ok(waits_for_music(&state));
     }
     let mut fired = state.waiting.clone();
     fired.append(&mut again);
@@ -713,11 +725,11 @@ pub fn run_checks(root: &Root) -> Result<Vec<super::upload::Queued>, Failure> {
         .map(|w| described(w, &boot, alone))
         .collect::<Vec<_>>()
         .join("; ");
-    let queued = super::upload::queue(root, &triggers, &detail, None, &Progress::quiet());
+    let queued = super::upload::queue(root, &triggers, &detail, None, &Progress::automatic(root));
     let mut state = Reports::load(root);
     match &queued {
         Ok(result) if result.queued => state.waiting.clear(),
-        // The day's limit: they wait for tomorrow.
+        // The day's limit: they wait for tomorrow. Music: for its end.
         Ok(_) => {}
         Err(_) => {
             state.waiting.iter_mut().for_each(|w| w.attempts += 1);

@@ -212,7 +212,7 @@ pub(super) struct Reports {
 /// Start `report work` (new triggers, then the upload queue) in its own process: building a report
 /// takes ≈10 s of every core and an upload waits on the network, so neither may stall this loop. Only
 /// with reports on and an upload key in this build; due every REPORT_CHECK_S, or sooner when a queued
-/// report may be sent and Wi-Fi is online.
+/// report may be sent, Wi-Fi is online and no music plays over Bluetooth.
 pub(super) fn error_reports(
     root: &Root,
     network: &crate::commands::observation::snapshot::Wifi,
@@ -239,6 +239,7 @@ pub(super) fn error_reports(
     let send = match due {
         Due::None => false,
         _ if !online || now < run.send_after.unwrap_or(0.0) => false,
+        _ if crate::commands::connectivity::radiod::streaming(root) => false,
         Due::At(at) => at <= time::wall(),
     };
     if !(check || send) {

@@ -142,7 +142,7 @@ fn report(root: &Root, action: &str, to: Option<&str>, topic: Option<&str>) -> O
         },
         "upload" => upload::upload(root, None, None).map(|run| serde_json::json!(run)),
         "work" => checks::run_checks(root).map(|reports| {
-            let upload = upload::upload_now(root, None, None);
+            let upload = upload::upload_waiting(root);
             let mut done = serde_json::json!({"reports": reports, "upload": upload});
             let now = upload::wall(root);
             if let (Ok(Some(became)), Some(done)) =

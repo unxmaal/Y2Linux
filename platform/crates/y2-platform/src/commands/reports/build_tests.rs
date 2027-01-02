@@ -125,7 +125,7 @@ fn parallel_scrubbing_matches_one_process_and_tokens_hold_across_files() {
         .map(|(path, data)| scrub::blob(&mut one, path, data))
         .collect();
     let mut together = Scrubber::new(&known, key).unwrap();
-    let parallel = scrub_files(&mut together, &items, |_| {});
+    let parallel = scrub_files(&mut together, &items, &GivesWay::default(), |_| {}).unwrap();
     assert!(parallel == alone);
     assert_eq!(together.counts, one.counts);
     let token = one.text(SSID);
@@ -247,7 +247,9 @@ fn a_report_that_cannot_shrink_further_still_ends() {
                 &mut ReportIndex::default(),
                 &mut members,
                 budget,
+                &GivesWay::default(),
             )
+            .unwrap()
             .len()
         };
         let _ = done.send((packed(16 << 10), packed(1)));
@@ -271,7 +273,9 @@ fn a_report_cuts_its_files_before_any_command_output() {
         &mut ReportIndex::default(),
         &mut members,
         16 << 10,
-    );
+        &GivesWay::default(),
+    )
+    .unwrap();
     assert_eq!(members[0].1.len(), 8 << 10);
     assert!(members[1].1.len() < 32 << 10 && !members[1].1.is_empty());
 }

@@ -8,6 +8,7 @@ use super::{
     state::{self, Lost, Reports, Retry, QUEUE},
     tarball,
 };
+use crate::commands::connectivity::radiod::streaming;
 use crate::reply::{mkdir_parents, Failure};
 use serde::Serialize;
 use std::{
@@ -76,7 +77,11 @@ pub fn queue(
         }
     }
     let install = value.install_id.clone();
-    let (data, index) = build::build(root, triggers, detail, topic, install, now, progress)?;
+    let built = build::build(root, triggers, detail, topic, install, now, progress);
+    if matches!(&built, Err(Failure::Value(why)) if *why == build::PLAYING) {
+        return Ok(not_queued(build::PLAYING));
+    }
+    let (data, index) = built?;
     let directory = root.path(QUEUE);
     mkdir_parents(&directory, 0o700)?;
     let report_id = index.report_id.clone().unwrap_or_default();
@@ -225,8 +230,12 @@ fn upload_blocked(root: &Root) -> Result<Option<&'static str>, Failure> {
     Ok(None)
 }
 
-/// `upload_blocked` for the weekly summary: the same rules.
+/// `upload_blocked` for what nobody asked for: it waits for the music too, which shares its radio with
+/// Wi-Fi when it plays over Bluetooth.
 pub(super) fn blocked(root: &Root) -> Result<Option<&'static str>, Failure> {
+    if streaming(root) {
+        return Ok(Some(build::PLAYING));
+    }
     upload_blocked(root)
 }
 
@@ -250,15 +259,39 @@ fn queued_index(data: &[u8]) -> Option<ReportIndex> {
 ///
 /// `first` (Send Report Now) is the owner's new report: it goes first and the progress follows it;
 /// once it is stored, the others go too without waiting for their retry time (the connection has
-/// just worked).
+/// just worked), unless music plays over Bluetooth.
 pub fn upload(
     root: &Root,
     progress: Option<&build::Progress>,
     first: Option<&str>,
 ) -> Result<UploadRun, Failure> {
+    upload_as(root, progress, first, Asked::ByOwner)
+}
+
+/// `report work`'s upload: nobody waits for it, so it waits for the music.
+pub fn upload_waiting(root: &Root) -> UploadRun {
+    not_failing(upload_as(root, None, None, Asked::ByNobody))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    ByOwner,
+    ByNobody,
+}
+
+fn upload_as(
+    root: &Root,
+    progress: Option<&build::Progress>,
+    first: Option<&str>,
+    asked: Asked,
+) -> Result<UploadRun, Failure> {
     let _lease = crate::commands::workload::Lease::take(root, "NetworkTransfer")?;
     let now = wall(root);
-    if let Some(blocked) = upload_blocked(root)? {
+    let blocked = match asked {
+        Asked::ByOwner => upload_blocked(root)?,
+        Asked::ByNobody => blocked(root)?,
+    };
+    if let Some(blocked) = blocked {
         return Ok(UploadRun::not_run(blocked));
     }
     let directory = root.path(QUEUE);
@@ -274,7 +307,7 @@ pub fn upload(
     let Some(key) = state::upload_key(root) else {
         return Ok(UploadRun::not_run("no_upload_key"));
     };
-    upload_queue(root, now, &key, progress, first)
+    upload_queue(root, now, &key, progress, first, asked)
 }
 
 /// What one queued report's run came to (`outcome`).
@@ -352,6 +385,7 @@ fn upload_queue(
     key: &str,
     progress: Option<&build::Progress>,
     first: Option<&str>,
+    asked: Asked,
 ) -> Result<UploadRun, Failure> {
     let mut value = Reports::load(root);
     let mut queued = state::queued(root);
@@ -367,6 +401,11 @@ fn upload_queue(
     let mut results = Vec::new();
     for path in &queued {
         let name = state::name(path);
+        // The owner's own report goes; what only goes along waits, as everything does by itself.
+        let goes_along = first.is_some_and(|first| first != name);
+        if (asked == Asked::ByNobody || goes_along) && streaming(root) {
+            break;
+        }
         if let Some(entry) = retries.get_mut(&name).filter(|entry| entry.clock_unset) {
             entry.since.get_or_insert(now);
         }
@@ -484,7 +523,11 @@ pub fn upload_now(
     progress: Option<&build::Progress>,
     first: Option<&str>,
 ) -> UploadRun {
-    upload(root, progress, first).unwrap_or_else(|error| {
+    not_failing(upload(root, progress, first))
+}
+
+fn not_failing(run: Result<UploadRun, Failure>) -> UploadRun {
+    run.unwrap_or_else(|error| {
         UploadRun::not_run(match &error {
             Failure::Os { class, .. } => class,
             Failure::Value(text) => text,
