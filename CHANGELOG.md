@@ -8,7 +8,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 
 ## Not in an image yet
 
-- Wi-Fi driver: lengths of received frames and events are checked, and what is refused is counted by reason. Reading the signal strength no longer waits 2 seconds for an answer that never comes. (#N)
+- Wi-Fi driver: lengths of received frames and events are checked, and what does not fit is counted by reason. Reading the signal strength no longer waits 2 seconds for an answer that never comes. (#N)
 - The storage of the old player is formatted only when the player knows what is on it. Before, when it could not be read in the middle of setting up Internal Storage, it counted as empty, and a file to be kept that was missing by then was lost. And the SD card lent to a computer as a drive comes back to the player only when the drive has really let go of it; otherwise both could have written to it. Both were found by tests, not on a player. (#173)
 - Upstream's 1.0.0-beta.9.3.81 to 10.4.10 are in: Linux 6.18.71, newer libraries and USB program, a display that starts more reliably, Wi-Fi that switches on without breaking Bluetooth music, a charging screen without torn frames, a battery percentage that falls when charging has stopped, and logs that say more. An update whose first start shows no picture is tried once more before it goes back. The player keeps its own user without root rights, its charging limits and its way back. Upstream's apps and store stay switched off. (#172)
 - Four tests of the player's session could fail on a slow computer, because the session went on before the test had looked: once the light was on again, once an app or a picture had ended. They now leave time for the look. Nothing on the player changes. (#171)

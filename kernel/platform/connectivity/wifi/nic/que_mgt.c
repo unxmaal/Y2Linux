@@ -2851,7 +2851,7 @@ qmHandleRxPackets(
             pucEthDestAddr = prCurrSwRfb->pvHeader;
             ucNetTypeIdx = HIF_RX_HDR_GET_NETWORK_IDX(prHifRxHdr);
             if (ucNetTypeIdx >= NETWORK_TYPE_INDEX_NUM) {
-                nicRxRefused(RX_REFUSED_NETWORK);
+                nicRxRefused(RX_REFUSED_NETWORK, ucNetTypeIdx, NETWORK_TYPE_INDEX_NUM, 0);
                 ucNetTypeIdx = NETWORK_TYPE_AIS_INDEX;
             }
 
@@ -3562,7 +3562,7 @@ qmHandleEventRxAddBa(
             >> BA_PARAM_SET_TID_MASK_OFFSET);
 
     if (u4Tid >= CFG_RX_MAX_BA_TID_NUM) {
-        nicRxRefused(RX_REFUSED_TID);
+        nicRxRefused(RX_REFUSED_TID, u4Tid, CFG_RX_MAX_BA_TID_NUM, EVENT_ID_RX_ADDBA);
         return;
     }
 
@@ -3756,7 +3756,7 @@ qmDelRxBaEntry(
 #endif
 
     if (ucTid >= CFG_RX_MAX_BA_TID_NUM) {
-        nicRxRefused(RX_REFUSED_TID);
+        nicRxRefused(RX_REFUSED_TID, ucTid, CFG_RX_MAX_BA_TID_NUM, EVENT_ID_RX_DELBA);
         return;
     }
 
@@ -4776,7 +4776,8 @@ qmHandleEventBssAbsencePresence(
 
     prEventBssStatus = (P_EVENT_BSS_ABSENCE_PRESENCE_T)prEvent;
     if (prEventBssStatus->ucNetTypeIdx >= NETWORK_TYPE_INDEX_NUM) {
-        nicRxRefused(RX_REFUSED_NETWORK);
+        nicRxRefused(RX_REFUSED_NETWORK, prEventBssStatus->ucNetTypeIdx, NETWORK_TYPE_INDEX_NUM,
+                     EVENT_ID_BSS_ABSENCE_PRESENCE);
         return;
     }
     prBssInfo = &(prAdapter->rWifiVar.arBssInfo[prEventBssStatus->ucNetTypeIdx]);
