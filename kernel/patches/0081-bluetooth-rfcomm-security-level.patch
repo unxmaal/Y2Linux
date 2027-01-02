@@ -1,0 +1,14 @@
+A Bluetooth channel remembers the security level it needs, and is closed or refused when the link is
+no longer at it, or encryption is not on yet. Upstream commit a858aa593b9b67ffc5bb81c566d6da16c85fd5a8
+(after 6.18.71), fitted: no enhanced credit mode, which this kernel does not build.
+
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -855,6 +855,7 @@
+ 	/* Set MTU to 0 so L2CAP can auto select the MTU */
+ 	l2cap_pi(sk)->chan->imtu = 0;
+ 	l2cap_pi(sk)->chan->sec_level = sec_level;
++	l2cap_pi(sk)->chan->min_sec_level = sec_level;
+ 	if (l2cap_ertm)
+ 		l2cap_pi(sk)->chan->mode = L2CAP_MODE_ERTM;
+ 	release_sock(sk);

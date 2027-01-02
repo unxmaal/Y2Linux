@@ -1,0 +1,26 @@
+A Bluetooth channel remembers the security level it needs, and is closed or refused when the link is
+no longer at it, or encryption is not on yet. Upstream commit a858aa593b9b67ffc5bb81c566d6da16c85fd5a8
+(after 6.18.71), fitted: no enhanced credit mode, which this kernel does not build.
+
+--- a/include/net/bluetooth/l2cap.h
++++ b/include/net/bluetooth/l2cap.h
+@@ -540,7 +540,11 @@
+ 	__u8		chan_type;
+ 	__u8		chan_policy;
+ 
++	/* sec_level follows the link once it is encrypted; min_sec_level is
++	 * what the channel requires.
++	 */
+ 	__u8		sec_level;
++	__u8		min_sec_level;
+ 
+ 	__u8		ident;
+ 
+@@ -968,6 +972,7 @@
+ int l2cap_add_scid(struct l2cap_chan *chan,  __u16 scid);
+ 
+ struct l2cap_chan *l2cap_chan_create(void);
++bool l2cap_chan_sec_level_ok(struct l2cap_chan *chan);
+ void l2cap_chan_close(struct l2cap_chan *chan, int reason);
+ void l2cap_chan_close_unlocked(struct l2cap_chan *chan, int reason);
+ int l2cap_chan_connect(struct l2cap_chan *chan, __le16 psm, u16 cid,
