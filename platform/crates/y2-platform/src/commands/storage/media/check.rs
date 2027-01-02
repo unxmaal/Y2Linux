@@ -11,13 +11,13 @@ use crate::commands::storage::records::OnPlayer;
 use crate::reply::{atomic_json, At, Failure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::time::Instant;
+use std::{fs::File, io::Read, time::Instant};
 use y2p_core::{
     command,
     lenient::Shaped,
     mounts::mounts_at,
     py::truthy,
-    storage_media::{fat_benign_only, fat_findings, fat_other_shapes},
+    storage_media::{check_memory, fat_benign_only, fat_cut_short, fat_findings, fat_other_shapes},
     Root,
 };
 
@@ -38,6 +38,30 @@ const READ_ONLY_FALLBACK: [&str; 2] = ["vfat", "exfat"];
 
 pub(super) fn fallback_filesystem(filesystem: &str) -> bool {
     READ_ONLY_FALLBACK.contains(&filesystem)
+}
+
+/// Why a check did not finish when it was not its time: it was ended, or it was never begun because
+/// the card needs more memory than a check gets.
+pub(super) const ENDED: &str = "check_ended";
+pub(super) const TOO_LARGE: &str = "check_needs_more_memory";
+
+/// The memory a checker needs for the card, its files left out; `None` when the card does not say.
+pub(super) fn needs(root: &Root, device: &str, filesystem: &str) -> Option<u64> {
+    let mut boot = Vec::new();
+    let device = File::open(root.path(device)).ok()?;
+    device.take(512).read_to_end(&mut boot).ok()?;
+    check_memory(&boot, filesystem)
+}
+
+/// Whether a checker that failed was ended before it had looked at everything. Its word for "out of
+/// memory" is 8, `fsck.fat` only leaves its last line out.
+fn cut_short(filesystem: &str, result: &command::Outcome, exit: Option<i32>) -> bool {
+    match result.reason.as_deref() {
+        Some("command_killed") => true,
+        Some("command_failed") if filesystem == "vfat" => fat_cut_short(result.output.as_deref()),
+        Some("command_failed") => exit == Some(8),
+        _ => false,
+    }
 }
 
 /// The admission check, never a repair. Benign findings pass with `finding`, and every run names
@@ -62,7 +86,22 @@ pub(super) fn read_only_check(
     });
     argv.push(&card.device);
     let started = Instant::now();
-    let result = command::run_with(root, &argv, timeout, command::LIMIT, true);
+    let fits =
+        needs(root, &card.device, filesystem).is_none_or(|bytes| bytes <= command::CHECK_MEMORY);
+    let (mut result, exit) = if fits {
+        command::run_status_with(root, &argv, timeout, command::LIMIT, true)
+    } else {
+        let outcome = command::Outcome {
+            ok: false,
+            reason: Some(TOO_LARGE.into()),
+            output: None,
+        };
+        (outcome, None)
+    };
+    if cut_short(filesystem, &result, exit) {
+        result.reason = Some(ENDED.into());
+    }
+    let unfinished = ["command_timeout", ENDED, TOO_LARGE];
     let mut check = Check {
         ok: result.ok,
         reason: result.reason.clone(),
@@ -78,7 +117,11 @@ pub(super) fn read_only_check(
         background: false,
     };
     let output = result.output.as_deref();
-    if result.reason.as_deref() == Some("command_timeout") {
+    if result
+        .reason
+        .as_deref()
+        .is_some_and(|reason| unfinished.contains(&reason))
+    {
         check.findings = Some(vec!["timeout".into()]);
     } else if !result.ok
         && result.reason.as_deref() == Some("command_failed")

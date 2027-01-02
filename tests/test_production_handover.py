@@ -124,11 +124,11 @@ y2_partition_problem() { echo 'named userdata'; }
         result,events,log=self.exercise()
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('switching to Buildroot',log)
-        sequence=['y2-offline-charge', 'mount -t ext4 -o ro,noload /dev/mmcblk0p7 /newdata',
-                  'umount /newdata', 'mount -t ext4 -o ro,noload /dev/mmcblk0p5 /newroot',
+        sequence=['y2-offline-charge', 'mount -t ext4 -o ro,noload,errors=remount-ro /dev/mmcblk0p7 /newdata',
+                  'umount /newdata', 'mount -t ext4 -o ro,noload,errors=remount-ro /dev/mmcblk0p5 /newroot',
                   'e2fsck -p /dev/mmcblk0p5','e2fsck -p /dev/mmcblk0p7',
-                  'mount -t ext4 -o rw /dev/mmcblk0p5 /newroot',
-                  'mount -t ext4 -o rw,nosuid,nodev /dev/mmcblk0p7 /newroot/data',
+                  'mount -t ext4 -o rw,errors=continue /dev/mmcblk0p5 /newroot',
+                  'mount -t ext4 -o rw,nosuid,nodev,errors=continue /dev/mmcblk0p7 /newroot/data',
                   'mount --bind /run/y2/modules /newroot/lib/modules',
                   'mount --move /proc /newroot/proc','mount --move /sys /newroot/sys',
                   'mount --move /run /newroot/run','mount --move /tmp /newroot/tmp',
@@ -138,6 +138,14 @@ y2_partition_problem() { echo 'named userdata'; }
         self.assertEqual(positions,sorted(positions))
         self.assertNotIn('mmcblk1',events)
 
+    def test_no_value_in_a_superblock_stops_the_start(self):
+        # Left out, a mount takes what to do after an error from the superblock, a panic too.
+        for name in ('init', 'recovery.sh'):
+            lines=[line for line in (ROOT/'initramfs/production'/name).read_text().splitlines() if 'mount -t ext4' in line]
+            self.assertGreater(len(lines), 1)
+            for line in lines:
+                self.assertRegex(line, r'mount -t ext4 -o \S*errors=(continue|remount-ro) ', name)
+
     def test_missing_identity_schema_and_fsck_stay_in_rescue(self):
         for failure in ('missing','schema','fsck','boot-metadata'):
             with self.subTest(failure=failure):
@@ -145,7 +153,7 @@ y2_partition_problem() { echo 'named userdata'; }
                 self.assertEqual(result.returncode,99,result.stderr)
                 self.assertIn('RESCUE ',events)
                 self.assertNotIn('switch_root ',events)
-                self.assertNotIn('mount -t ext4 -o rw ',events)
+                self.assertNotIn('mount -t ext4 -o rw',events)
                 if failure == 'boot-metadata': self.assertNotIn('mount -t ext4',events)
 
     def test_modules_that_cannot_be_copied_end_in_rescue(self):
@@ -161,13 +169,13 @@ y2_partition_problem() { echo 'named userdata'; }
         result, events, _ = self.exercise('update-continue')
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertLess(events.index('e2fsck -p /dev/mmcblk0p7'),events.index('y2-update-core boot-check'))
-        self.assertLess(events.index('y2-update-core boot-check'),events.index('mount -t ext4 -o ro,noload /dev/mmcblk0p5 /newroot'))
+        self.assertLess(events.index('y2-update-core boot-check'),events.index('mount -t ext4 -o ro,noload,errors=remount-ro /dev/mmcblk0p5 /newroot'))
         self.assertIn('BUILDROOT INIT',events)
         result, events, _ = self.exercise('update-recover')
         self.assertEqual(result.returncode,99,result.stderr)
         self.assertIn('reboot -f',events)
         self.assertNotIn('poweroff',events)
-        self.assertNotIn('mount -t ext4 -o ro,noload /dev/mmcblk0p5',events)
+        self.assertNotIn('mount -t ext4 -o ro,noload,errors=remount-ro /dev/mmcblk0p5',events)
         # The owner's switch (restart.json) turns off, as after an install.
         _, off, _ = self.exercise('update-recover-off')
         self.assertIn('poweroff -f',off)
@@ -175,7 +183,7 @@ y2_partition_problem() { echo 'named userdata'; }
         self.assertNotIn('switch_root ',events)
         result, events, _ = self.exercise('update-attention')
         self.assertEqual(result.returncode,99,result.stderr)
-        self.assertNotIn('mount -t ext4 -o rw /dev/mmcblk0p5',events)
+        self.assertNotIn('mount -t ext4 -o rw,errors=continue /dev/mmcblk0p5',events)
         self.assertNotIn('poweroff',events)
 
     def trial(self, during, seconds=300, health=True, before=''):
@@ -249,7 +257,7 @@ y2_partition_problem() { echo 'named userdata'; }
         # OTA-46: restart into the new system by default.
         result, events, log = self.exercise(cmdline='rdinit=/init y2.recovery=1')
         self.assertEqual(result.returncode,98,result.stderr)
-        sequence=['y2-platform-start','e2fsck -p /dev/mmcblk0p7','mount -t ext4 -o rw,nosuid,nodev /dev/mmcblk0p7 /newdata',
+        sequence=['y2-platform-start','e2fsck -p /dev/mmcblk0p7','mount -t ext4 -o rw,nosuid,nodev,errors=continue /dev/mmcblk0p7 /newdata',
                   'y2-update-core recovery','umount /newdata','reboot -f']
         positions=[events.index(event) for event in sequence]
         self.assertEqual(positions,sorted(positions))
@@ -258,7 +266,7 @@ y2_partition_problem() { echo 'named userdata'; }
         # RELEASE-49: the old root is only read (its radio firmware kept on
         # Y2DATA) and released before the install writes it.
         self.assertEqual([l for l in events.splitlines() if 'mmcblk0p5' in l],
-                         ['mount -t ext4 -o ro,noload /dev/mmcblk0p5 /oldroot'])
+                         ['mount -t ext4 -o ro,noload,errors=remount-ro /dev/mmcblk0p5 /oldroot'])
         self.assertLess(events.index('umount /oldroot'),events.index('y2-update-core recovery'))
         self.assertNotIn('poweroff',events.split('reboot -f')[0])
         # The owner's override turns off instead; Power starts the new system.

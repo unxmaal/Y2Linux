@@ -168,6 +168,7 @@ fn volume(
     // plays while its check finishes in the background (F49).
     let protected = target == "/media/sd"
         && readonly
+        && !mount.stopped()
         && matches!(
             claim.read_only(),
             Some(ReadOnly::Protected | ReadOnly::Checking)
@@ -220,6 +221,7 @@ fn volume(
             // did not finish; Repair can make it writable.
             item.read_only_reason = Some(
                 match claim.read_only() {
+                    _ if mount.stopped() => "filesystem_errors",
                     Some(ReadOnly::FilesystemErrors) => "filesystem_errors",
                     Some(ReadOnly::CheckTimedOut) => "check_timed_out",
                     _ => "mounted_read_only",

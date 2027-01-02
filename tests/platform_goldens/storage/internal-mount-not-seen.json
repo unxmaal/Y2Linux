@@ -28,7 +28,7 @@
     "-t",
     "ext4",
     "-o",
-    "rw,nosuid,nodev,noexec,noatime,noinit_itable",
+    "rw,nosuid,nodev,noexec,noatime,noinit_itable,errors=remount-ro",
     "/dev/mmcblk0p8",
     "/media/internal"
    ],

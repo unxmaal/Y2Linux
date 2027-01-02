@@ -3,7 +3,9 @@
 use super::super::records::{MediaRecord, ReadOnly};
 use super::super::sys::{maintenance, mkdir_io, statvfs, try_lock, wall_seconds};
 use super::away::Away;
-use super::{candidates, cards_in_slot, milliseconds, owned_mount, prefix, runtime, Card, SD};
+use super::check::{needs, ENDED, TOO_LARGE};
+use super::window::sd_state;
+use super::{candidates, cards_in_slot, milliseconds, prefix, runtime, Card, SD};
 use crate::commands::power::published::{Battery, PowerState};
 use crate::commands::storage::records::OnPlayer;
 use crate::reply::{atomic_json, Failure};
@@ -18,6 +20,7 @@ use std::{
 use y2p_core::py::strerror;
 use y2p_core::{
     command,
+    lenient::Shaped,
     mounts::mounts_at,
     storage_media::{repair_summary, tables_bytes},
     Root,
@@ -36,6 +39,11 @@ const REPAIR_DATA_RESERVE: u64 = 64 << 20; // Y2DATA keeps this much free after 
 const REPAIR_MINIMUM_PERCENT: i64 = 30;
 const REPAIR_SECONDS: f64 = 1800.0; // never kill a repair half way unless it hangs
 
+/// What a repair takes beyond the clusters: 400 000 files.
+const FILES_MEMORY: u64 = 64 << 20;
+/// The reason when the player may not have the memory for the whole repair, or its check was ended.
+const MAY_NOT_FINISH: &str = "repair_may_not_finish";
+
 /// How long a killed repairer may take to end: it can wait in the kernel for the card.
 pub(super) const ENDS_SECONDS: u32 = 30;
 /// The reason while it has not. It holds the media lock, so nobody mounts the card.
@@ -53,16 +61,11 @@ fn repairer(filesystem: &str) -> Option<&'static [&'static str]> {
 /// The card the player marked: mounted read-only by us after its check (the claim), or refused
 /// and still inserted (the last operation record).
 pub(super) fn marked_for_repair(root: &Root) -> Option<MediaRecord> {
-    let old = mounts_at(root, SD);
-    let claim = MediaRecord::claim(root);
-    if old.len() == 1
-        && owned_mount(root, &old[0])
-        && claim.mount_id == Some(old[0].mount_id)
-        && ReadOnly::damaged(claim.read_only())
-    {
+    let (claim, mount) = sd_state(root);
+    if mount.is_some() && ReadOnly::damaged(claim.read_only()) {
         return Some(claim);
     }
-    if old.is_empty() && MediaRecord::refused(root).is_some() {
+    if mounts_at(root, SD).is_empty() && MediaRecord::refused(root).is_some() {
         return Some(MediaRecord::last(root));
     }
     None
@@ -78,6 +81,28 @@ fn battery_allows_repair(root: &Root) -> Result<bool, Failure> {
         battery => battery.reading(),
     };
     Ok(battery.charging_or_full() || battery.percent.is_some_and(|p| p >= REPAIR_MINIMUM_PERCENT))
+}
+
+/// Whether the repair can go to its end: one that is ended half way is worse than none.
+fn memory_allows_repair(root: &Root, marked: &MediaRecord) -> bool {
+    if let Some(Shaped::Is(check)) = &marked.filesystem_check {
+        if [Some(ENDED), Some(TOO_LARGE)].contains(&check.reason.as_deref()) {
+            return false;
+        }
+    }
+    let available = root.read("/proc/meminfo").and_then(|text| {
+        let line = text.lines().find(|l| l.starts_with("MemAvailable:"))?;
+        line.split_whitespace().nth(1)?.parse::<u64>().ok()
+    });
+    let most = available.map_or(command::REPAIR_MEMORY, |kb| {
+        command::REPAIR_MEMORY.min(kb.saturating_mul(1024))
+    });
+    let need = match (&marked.device, &marked.filesystem) {
+        (Some(device), Some(filesystem)) => needs(root, device, filesystem),
+        _ => None,
+    };
+    // `fsck.fat -a` holds half as much again as its check (measured 12 bytes for each cluster).
+    need.is_none_or(|bytes| bytes + bytes / 2 + FILES_MEMORY <= most)
 }
 
 /// Up to `n` bytes, fewer only at the end of the file.
@@ -261,6 +286,10 @@ fn repaired(
     };
     if !battery_allows_repair(root)? {
         state.set_state("Failed", Some("repair_needs_charger_or_battery"));
+        return Ok((None, false));
+    }
+    if !memory_allows_repair(root, &before) {
+        state.set_state("Failed", Some(MAY_NOT_FINISH));
         return Ok((None, false));
     }
     // An identity or check that cannot be read stops here, before the card is detached.

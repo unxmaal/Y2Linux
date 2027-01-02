@@ -1,0 +1,103 @@
+From: Y2Linux maintainers
+Subject: [PATCH] Read the library within limits
+
+The responder runs as root and takes song tags from the library, a file of
+the player's own user. It now refuses views and triggers stored in it and
+functions its schema calls, and ends a lookup after four million steps or two
+seconds. A song then goes by its file name, and the library is left alone for
+a minute.
+
+--- a/src/y2_tags.c
++++ b/src/y2_tags.c
+@@ -30,6 +30,14 @@
+ 
+ #define Y2_TAGS_CACHE_MS 2000
+ 
++// One lookup: a library without its index needs under a million steps for 100 000 songs.
++#define Y2_TAGS_STEPS 20000
++#define Y2_TAGS_MOST_STEPS 4000000
++#define Y2_TAGS_MOST_MS 2000
++#define Y2_TAGS_MOST_BYTES (1 << 20)
++// How long a library whose lookup was ended is left alone.
++#define Y2_TAGS_PAUSE_MS 60000
++
+ static const struct
+ {
+ 	const char * extension;
+@@ -58,6 +66,8 @@
+ 
+ static pthread_mutex_t tags_mutex = PTHREAD_MUTEX_INITIALIZER;
+ static char database_path[512] = Y2_LIBRARY_DB;
++static uint64_t lookup_began, paused_until;
++static unsigned int steps_done;
+ static sqlite3 * database;
+ static sqlite3_stmt * statement;
+ static dev_t database_dev;
+@@ -148,6 +158,27 @@
+ 	return (uint32_t)v;
+ }
+ 
++static int too_long(void * unused)
++{
++	(void)unused;
++
++	steps_done += Y2_TAGS_STEPS;
++	return steps_done > Y2_TAGS_MOST_STEPS || now_ms() - lookup_began > Y2_TAGS_MOST_MS;
++}
++
++// The library belongs to the player's own user and is read as root: nothing stored in it runs, and
++// no lookup goes on for ever.
++static void limit_database(void)
++{
++	sqlite3_db_config(database, SQLITE_DBCONFIG_DEFENSIVE, 1, (int *)NULL);
++	sqlite3_db_config(database, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, (int *)NULL);
++	sqlite3_db_config(database, SQLITE_DBCONFIG_ENABLE_VIEW, 0, (int *)NULL);
++	sqlite3_db_config(database, SQLITE_DBCONFIG_ENABLE_TRIGGER, 0, (int *)NULL);
++	sqlite3_limit(database, SQLITE_LIMIT_LENGTH, Y2_TAGS_MOST_BYTES);
++	sqlite3_progress_handler(database, Y2_TAGS_STEPS, too_long, NULL);
++	sqlite3_exec(database, "PRAGMA cell_size_check=ON; PRAGMA mmap_size=0", NULL, NULL, NULL);
++}
++
+ static void close_database(void)
+ {
+ 	if( statement )
+@@ -219,6 +250,7 @@
+ 	}
+ 
+ 	sqlite3_busy_timeout(database, 100);
++	limit_database();
+ 
+ 	if( sqlite3_prepare_v2(database, select_tags, -1, &statement, NULL) != SQLITE_OK &&
+ 	    sqlite3_prepare_v2(database, select_tags_no_genre, -1, &statement, NULL) != SQLITE_OK )
+@@ -238,6 +270,13 @@
+ {
+ 	int ret, found;
+ 
++	if( paused_until && now_ms() < paused_until )
++		return 0;
++	paused_until = 0;
++
++	steps_done = 0;
++	lookup_began = now_ms();
++
+ 	if( open_database() )
+ 		return 0;
+ 
+@@ -271,6 +310,9 @@
+ 	ret = sqlite3_reset(statement);
+ 	sqlite3_clear_bindings(statement);
+ 
++	if( ret == SQLITE_INTERRUPT )
++		paused_until = now_ms() + Y2_TAGS_PAUSE_MS;
++
+ 	if( ret != SQLITE_OK && ret != SQLITE_BUSY && ret != SQLITE_LOCKED )
+ 		close_database();
+ 
+@@ -340,6 +382,7 @@
+ 
+ 	close_database();
+ 	snprintf(database_path, sizeof(database_path), "%s", path ? path : Y2_LIBRARY_DB);
++	paused_until = 0;
+ 
+ 	free(cached_path);
+ 	cached_path = NULL;

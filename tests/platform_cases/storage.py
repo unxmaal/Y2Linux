@@ -73,7 +73,8 @@ DIRTY = ('fsck.fat 4.2 (2021-01-31)\nDirty bit is set. Fs was not properly unmou
          'Leaving filesystem unchanged.\n/dev/mmcblk1p1: 12 files, 3/100 clusters')
 DAMAGED = ('fsck.fat 4.2 (2021-01-31)\n/MUSIC/Song.mp3\n  File size is 4096 bytes, cluster chain length is 0.\n'
            "Free cluster summary wrong (5 vs. really 7)\nAuto-correcting.\nVolume label 'MY CARD' stored in root "
-           "directory is not valid.\n 3:00/01, 65:01/00\nOrphaned long file name part \"x\"\nAuto-deleting.")
+           "directory is not valid.\n 3:00/01, 65:01/00\nOrphaned long file name part \"x\"\nAuto-deleting.\n"
+           'Leaving filesystem unchanged.\n/dev/mmcblk1p1: 12 files, 3/100 clusters')
 MOUNTED = {**mounts(SD_RO), '/run/y2/media-mount.json': claim(), '/media/sd/.keep': ''}
 SD_STATUS = [VFAT, ok(UUID_OF, SD_UUID)]
 REFUSED = json.dumps({'schema': 1, 'action': 'mount', 'state': 'Degraded', 'reason': 'filesystem_check_failed',
@@ -108,6 +109,7 @@ MEDIA = [
     ('media-mount', ['media', 'mount'], {'commands': [VFAT, ok(FSCK), ok(MOUNT_RO)]}),
     ('media-mount-dirty', ['media', 'mount'], {'commands': [VFAT, failed(FSCK, DIRTY)]}),
     ('media-mount-errors', ['media', 'mount'], {'commands': [VFAT, failed(FSCK, DAMAGED)]}),
+    ('media-mount-ended', ['media', 'mount'], {'commands': [VFAT, failed(FSCK, DAMAGED.split('Leaving')[0])]}),
     ('media-mount-timeout', ['media', 'mount'], {'commands': [
         EXFAT, failed(['fsck.exfat', '-n', '/dev/mmcblk1p1'], reason='command_timeout')]}),
     ('media-mount-exfat-errors', ['media', 'mount'], {'commands': [
@@ -215,7 +217,7 @@ MEDIA = [
         '/run/y2/media.json': REFUSED, '/run/y2/power.json': POWER.replace('64', '12')}}),
     ('media-repair', ['media', 'repair'], {'commands': [
         EXT4, ok(['e2fsck', '-p', '/dev/mmcblk1p1'], 'Truncating file to 0 bytes'), ok(['e2fsck', '-n', '/dev/mmcblk1p1']),
-        ok(['mount', '-t', 'ext4', '-o', 'ro,nosuid,nodev,noexec,noatime', '/dev/mmcblk1p1', '/media/sd'])], 'files': {
+        ok(['mount', '-t', 'ext4', '-o', 'ro,nosuid,nodev,noexec,noatime,errors=remount-ro', '/dev/mmcblk1p1', '/media/sd'])], 'files': {
         '/run/y2/media.json': REFUSED, '/run/y2/power.json': POWER, '/dev/mmcblk1p1': CARD}}),
     ('media-repair-vfat', ['media', 'repair'], {'commands': [
         VFAT, failed(REPAIR, 'Reclaimed 3 unused clusters (98304 bytes).\n/A/b.mp3\n  Truncating file to 0 bytes'),
@@ -313,8 +315,8 @@ INTERNAL_CASES = [
     ('internal-mount-check-fails', ['internal-media', 'mount'], {'commands': [VALID]}),
     ('internal-mount-not-seen', ['internal-media', 'mount'], {'commands': [
         VALID, ok(['e2fsck', '-p', '/dev/mmcblk0p8']),
-        ok(['mount', '-t', 'ext4', '-o', 'rw,nosuid,nodev,noexec,noatime,noinit_itable', '/dev/mmcblk0p8',
-            '/media/internal'])]}),
+        ok(['mount', '-t', 'ext4', '-o', 'rw,nosuid,nodev,noexec,noatime,noinit_itable,errors=remount-ro',
+            '/dev/mmcblk0p8', '/media/internal'])]}),
     ('internal-mount-no-partition', ['internal-media', 'mount'], {'files': {
         '/sys/class/block/mmcblk0p8': None}}),
     ('internal-unmount-not-mounted', ['internal-media', 'unmount'], {}),
