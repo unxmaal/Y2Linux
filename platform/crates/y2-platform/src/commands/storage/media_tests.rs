@@ -1893,6 +1893,9 @@ mod own_tests;
 #[path = "media_stopped_tests.rs"]
 mod stopped_tests;
 
+#[path = "media_memory_tests.rs"]
+mod memory_tests;
+
 #[path = "media_change_tests.rs"]
 mod change_tests;
 #[path = "media_repair_tests.rs"]

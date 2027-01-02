@@ -643,6 +643,10 @@ pub fn kill_tree(pid: libc::pid_t) {
 mod command_output_tests;
 
 #[cfg(test)]
+#[path = "command_card_tests.rs"]
+mod command_card_tests;
+
+#[cfg(test)]
 #[path = "command_writer_tests.rs"]
 mod command_writer_tests;
 
