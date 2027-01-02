@@ -363,30 +363,10 @@ fn card_memory(argv: &[&str]) -> Option<u64> {
         })
 }
 
-/// The child may use `most` bytes and is the first to go when the player runs out.
-fn limit_memory(command: &mut Command, most: u64) {
-    let limit = libc::rlimit {
+fn rlimit(most: u64) -> libc::rlimit {
+    libc::rlimit {
         rlim_cur: most as libc::rlim_t,
         rlim_max: most as libc::rlim_t,
-    };
-    // SAFETY: open(), write(), close() and setrlimit() only make system calls in the forked child
-    // before exec.
-    unsafe {
-        command.pre_exec(move || {
-            let score = libc::open(
-                c"/proc/self/oom_score_adj".as_ptr(),
-                libc::O_WRONLY | libc::O_CLOEXEC,
-            );
-            // Without it the limit still holds.
-            if score >= 0 {
-                libc::write(score, c"1000".as_ptr().cast(), 4);
-                libc::close(score);
-            }
-            if libc::setrlimit(libc::RLIMIT_AS, &limit) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
     }
 }
 
@@ -403,34 +383,47 @@ fn prepared(argv: &[&str], keep_fd: Option<libc::c_int>, bound: Option<usize>) -
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     new_session(&mut command);
-    if let Some(most) = card_memory(argv) {
-        limit_memory(&mut command, most);
+    let memory = card_memory(argv).map(rlimit);
+    let bound = bound.map(|most| rlimit(most as u64));
+    if memory.is_none() && keep_fd.is_none() {
+        return Some(command);
     }
-    if let Some(fd) = keep_fd {
-        // SAFETY: fcntl(), signal() and setrlimit() only make system calls in the forked child
-        // before exec.
-        unsafe {
-            command.pre_exec(move || {
-                let flags = libc::fcntl(fd, libc::F_GETFD);
-                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+    // SAFETY: open(), write(), close(), fcntl(), signal() and setrlimit() only make system calls in
+    // the forked child before exec.
+    unsafe {
+        command.pre_exec(move || {
+            if let Some(most) = &memory {
+                // The first to go when the player runs out; without it the limit still holds.
+                let score = libc::open(
+                    c"/proc/self/oom_score_adj".as_ptr(),
+                    libc::O_WRONLY | libc::O_CLOEXEC,
+                );
+                if score >= 0 {
+                    libc::write(score, c"1000".as_ptr().cast(), 4);
+                    libc::close(score);
+                }
+                if libc::setrlimit(libc::RLIMIT_AS, most) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
-                let Some(bound) = bound else {
-                    return Ok(());
-                };
-                let most = libc::rlimit {
-                    rlim_cur: bound as libc::rlim_t,
-                    rlim_max: bound as libc::rlim_t,
-                };
-                // Ignored, the signal of a full file does not end the child: its write fails.
-                if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR
-                    || libc::setrlimit(libc::RLIMIT_FSIZE, &most) < 0
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+            }
+            let Some(fd) = keep_fd else {
+                return Ok(());
+            };
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let Some(most) = &bound else {
+                return Ok(());
+            };
+            // Ignored, the signal of a full file does not end the child: its write fails.
+            if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR
+                || libc::setrlimit(libc::RLIMIT_FSIZE, most) < 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
     Some(command)
 }

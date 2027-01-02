@@ -38,7 +38,7 @@
     "-t",
     "ext4",
     "-o",
-    "rw,nosuid,nodev,noexec,noatime",
+    "rw,nosuid,nodev,noexec,noatime,errors=remount-ro",
     "/dev/mmcblk1p1",
     "/run/y2/card"
    ],
