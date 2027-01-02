@@ -10,7 +10,7 @@
 use super::{bus::Kind, pace, Controller};
 use dbus::{blocking::Proxy, Message};
 use std::time::{Duration, Instant};
-use y2p_contract::radiod::Pairing;
+use y2p_contract::radiod::{Pairing, Reply};
 
 pub const PATH: &str = "/org/y2/agent";
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
@@ -20,6 +20,10 @@ pub const VISIBLE_FOR: Duration = Duration::from_secs(120);
 /// How long BlueZ may take to bond a device the owner let pair from its side, and to learn
 /// whether it plays audio.
 const WELCOME_WITHIN: Duration = Duration::from_secs(60);
+/// The 16-bit ids of what a car or headphones open right after pairing: their sound (A2DP source,
+/// sink, and the one BlueZ asks with) and their buttons (AVRCP).
+const SOUND: [&str; 3] = ["110a", "110b", "110d"];
+const BUTTONS: [&str; 3] = ["110c", "110e", "110f"];
 
 #[derive(Default)]
 pub struct Agent {
@@ -33,11 +37,19 @@ pub struct Agent {
     welcomed: Option<(String, Instant, bool)>,
     /// The PIN the owner is asked to type on the other device, while its question is shown.
     pin: Option<String>,
+    /// The id of the last question, so that an answer hits the one it was given to.
+    asked: u64,
     /// The device whose pairing the owner ended: its failure is no news.
     pub ended: Option<String>,
 }
 
 impl Agent {
+    /// An id no earlier question had, also none of a daemon that ran before this one.
+    fn next_question(&mut self) -> u64 {
+        self.asked = (self.asked + 1).max(y2p_core::clock::boottime_ns() / 1000);
+        self.asked
+    }
+
     /// BlueZ ended: nobody waits for these answers, and its next question must be asked.
     pub fn bluez_ended(&mut self) {
         self.question = None;
@@ -74,6 +86,30 @@ fn random_pin() -> Option<String> {
         .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bytes))
         .ok()?;
     Some(format!("{:04}", u32::from_le_bytes(bytes) % 10_000))
+}
+
+/// The 16-bit id in a Bluetooth service's UUID; the UUID's first part when it is not a short one.
+fn service_id(uuid: &str) -> String {
+    let first = uuid.split('-').next().unwrap_or_default();
+    let id = first.strip_prefix("0000").unwrap_or(first);
+    let plain = id.chars().filter(char::is_ascii_hexdigit).take(8);
+    plain.collect::<String>().to_ascii_lowercase()
+}
+
+/// A service in the owner's words.
+fn service_name(id: &str) -> String {
+    match id {
+        id if SOUND.contains(&id) => "audio".into(),
+        id if BUTTONS.contains(&id) => "remote control".into(),
+        id => format!("service {id}"),
+    }
+}
+
+/// BlueZ's object `path` is the device with this address.
+fn is_device(path: &str, address: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    name.strip_prefix("dev_")
+        .is_some_and(|n| n.replace('_', ":") == address)
 }
 
 fn rejected(message: &Message) -> Message {
@@ -155,13 +191,32 @@ impl Controller {
                     .welcomed
                     .as_ref()
                     .is_some_and(|(path, _, _)| *path == device);
-                if member == "AuthorizeService" && welcomed {
+                let service = (member == "AuthorizeService").then(|| {
+                    let asked = message.read2::<dbus::Path, String>();
+                    service_id(&asked.map(|(_, uuid)| uuid).unwrap_or_default())
+                });
+                let audio = (service.as_deref())
+                    .is_some_and(|id| SOUND.contains(&id) || BUTTONS.contains(&id));
+                if welcomed && audio {
                     bus.send(message.method_return());
+                    return;
+                }
+                // The next yes is for the device the owner is pairing, never for another one.
+                if self
+                    .own_pairing()
+                    .is_some_and(|own| !is_device(&device, &own))
+                {
+                    self.journal.event(
+                        "agent_refused",
+                        serde_json::json!({"member": member, "why": "pairing_another"}),
+                    );
+                    bus.send(rejected(&message));
                     return;
                 }
                 // A device that shows its code again (DisplayPasskey with the digits typed so
                 // far) replaces the one shown; the answer to BlueZ is of no use to it.
                 let showing = |m: &Message| m.member().as_deref() == Some("DisplayPasskey");
+                let mut replaced = None;
                 if member == "DisplayPasskey"
                     && self
                         .pairing
@@ -169,8 +224,9 @@ impl Controller {
                         .as_ref()
                         .is_some_and(|(m, _, _)| showing(m))
                 {
-                    if let Some((old, _, _)) = self.pairing.question.take() {
+                    if let Some((old, shown, _)) = self.pairing.question.take() {
                         bus.send(old.method_return());
+                        replaced = Some(shown);
                     }
                 }
                 if self.pairing.question.is_some() {
@@ -207,13 +263,24 @@ impl Controller {
                         .read3::<dbus::Path, u32, u16>()
                         .map(|(_, n, _)| format!("Type {n:06}"))
                         .unwrap_or_else(|_| "Type the number shown".into()),
-                    _ => "Allow audio device?".into(),
+                    // An older player puts this after "shows code".
+                    _ => "none (it connects without a code)".into(),
                 };
+                // The same code of the same device is the same question.
+                let question = replaced
+                    .filter(|old| old.device == device && old.display == display)
+                    .and_then(|old| old.question)
+                    .unwrap_or_else(|| self.pairing.next_question());
                 self.pairing.pin = pin;
                 let shown = Pairing {
                     device,
                     display,
-                    ..Pairing::default()
+                    question: Some(question),
+                    without_code: matches!(
+                        member.as_str(),
+                        "RequestAuthorization" | "AuthorizeService"
+                    ),
+                    service: service.as_deref().map(service_name),
                 };
                 self.pairing.question = Some((message, shown, pace::now()));
             }
@@ -225,6 +292,39 @@ impl Controller {
                 bus.send(rejected(&message));
             }
         }
+    }
+
+    /// The owner's answer, to `question` when it names one.
+    pub(super) fn answer_question(&mut self, accept: bool, question: Option<u64>) -> Reply {
+        let shown = self.pairing.question.as_ref();
+        if question.is_some() && shown.and_then(|(_, p, _)| p.question) != question {
+            Reply::refused("pairing_question_over")
+        } else if self.confirm(accept) {
+            Reply::done()
+        } else {
+            Reply::refused("no_pairing_question")
+        }
+    }
+
+    /// The device the owner pairs now, or waits for to pair it again.
+    fn own_pairing(&self) -> Option<String> {
+        let calls = self.bus.iter().flat_map(|bus| bus.calls.values());
+        let pairing = calls.filter_map(|call| match &call.kind {
+            Kind::Pair(address) => Some(address.clone()),
+            _ => None,
+        });
+        let again = self.repair.as_ref().map(|(address, _)| address.clone());
+        pairing.chain(again).next()
+    }
+
+    /// The owner chose the device to pair: another one's question ends, and nobody else finds the
+    /// player. It stays Pairable, without which BlueZ would not save this pairing either.
+    pub(super) fn only_for(&mut self, address: &str) {
+        let asked = self.pairing.question.as_ref();
+        if asked.is_some_and(|(_, shown, _)| !is_device(&shown.device, address)) {
+            self.confirm(false);
+        }
+        self.hide();
     }
 
     /// The owner's answer to the question shown.
@@ -313,7 +413,11 @@ impl Controller {
 
     /// Visible and pairable to other devices for `VISIBLE_FOR` (BlueZ's own timers end both even if
     /// this daemon ends): a car's search lists the player and pairs from its side.
+    /// Not while the owner pairs a device here.
     pub(super) fn show_to_others(&mut self) {
+        if self.own_pairing().is_some() {
+            return;
+        }
         let shown = self.open_pairing_window(VISIBLE_FOR).and_then(|()| {
             let owner = self.world.bluez.clone().ok_or("Bluetooth is not ready")?;
             let adapter = self.pairing.window.as_ref().map(|w| w.0.clone());

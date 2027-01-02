@@ -63,10 +63,7 @@ impl Controller {
             Request::Connect { address } => self.connect(&address),
             Request::Disconnect { address } => self.user_disconnect(&address),
             Request::Forget { address } => self.forget(&address),
-            Request::Confirm { accept, .. } => match self.confirm(accept) {
-                true => Reply::done(),
-                false => Reply::refused("no_pairing_question"),
-            },
+            Request::Confirm { accept, question } => self.answer_question(accept, question),
             Request::CodecPreference { preference } => self.preference(&preference),
             Request::DeviceName { name } => self.rename(&name),
             Request::Volume { address, volume } => self.volume(&address, volume),
@@ -304,6 +301,7 @@ impl Controller {
             return Reply::refused("bluetooth_not_ready");
         };
         self.stop_discovery(false);
+        self.only_for(address);
         if let Err(error) = self.open_pairing_window(PAIRABLE_FOR) {
             self.fail("pair_failed", &error, Some(address));
             return Reply::refused("pairing_window");
@@ -331,6 +329,7 @@ impl Controller {
         }
         self.failure = None;
         self.repair = Some((address.to_owned(), pace::now() + PAIR_DEADLINE));
+        self.only_for(address);
         self.scan(true)
     }
 
