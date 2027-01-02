@@ -255,7 +255,7 @@ recovery_keep_radio_firmware() {
     rootdev=$(y2_find_partition Y2ROOT 79324c69-6e75-4801-8000-000000000101 166912 1679360)
     [ -n "$rootdev" ] || return 0
     mkdir -p /oldroot
-    mount -t ext4 -o ro,noload "$rootdev" /oldroot 2>/dev/null || return 0
+    mount -t ext4 -o ro,noload,errors=remount-ro "$rootdev" /oldroot 2>/dev/null || return 0
     source=/oldroot/lib/firmware/mediatek/mt6582
     if radio_firmware_ok "$source"; then
         mkdir -p /newdata/firmware
@@ -314,7 +314,7 @@ recovery_step data_check
 e2fsck -p "$datadev" > /dev/kmsg 2>&1
 [ "$?" -le 1 ] || recovery_stuck 'Storage check failed'
 recovery_step data_mount
-mount -t ext4 -o rw,nosuid,nodev "$datadev" /newdata || recovery_stuck 'Storage unavailable'
+mount -t ext4 -o rw,nosuid,nodev,errors=continue "$datadev" /newdata || recovery_stuck 'Storage unavailable'
 recovery_data_mounted=1
 [ "$(cat /newdata/.y2data-schema 2>/dev/null)" = 1 ] || recovery_stuck 'Unsupported storage format'
 recovery_restart_mode

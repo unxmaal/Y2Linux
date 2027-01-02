@@ -76,7 +76,7 @@ fn a_car_that_paired_is_connected_at_once() {
     let _ = h.control.send(Control::Pair);
     h.until(Duration::from_secs(5), |s| s.pairing.is_some())
         .expect("the car's number is asked");
-    let answer = h.ask(Request::Confirm { accept: true });
+    let answer = h.ask(say(true));
     assert!(answer.contains("\"ok\":true"), "{answer}");
     pass(Duration::from_secs(1));
     let _ = h.control.send(Control::Bond);

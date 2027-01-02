@@ -55,6 +55,57 @@ fn interrupted_write_leftovers_linux_never_sees_are_admitted() {
     assert!(!fat_benign_only(Some(&format!("{LOST}  Auto-deleting.\n"))));
 }
 
+/// A FAT32 of this many clusters, or an exFAT.
+fn boot_of(filesystem: &str, clusters: u32) -> Vec<u8> {
+    let mut boot = vec![0u8; 512];
+    if filesystem == "exfat" {
+        boot[3..11].copy_from_slice(b"EXFAT   ");
+        boot[92..96].copy_from_slice(&clusters.to_le_bytes());
+        return boot;
+    }
+    boot[11..13].copy_from_slice(&512u16.to_le_bytes());
+    boot[13] = 1;
+    boot[14..16].copy_from_slice(&32u16.to_le_bytes());
+    boot[16] = 2;
+    let table = (clusters + 2).div_ceil(128);
+    boot[36..40].copy_from_slice(&table.to_le_bytes());
+    boot[32..36].copy_from_slice(&(32 + 2 * table + clusters).to_le_bytes());
+    boot
+}
+
+#[test]
+fn a_check_needs_what_was_measured() {
+    // VmPeak in KiB, fsck.fat 4.2 and fsck.exfat 1.4.3 on a 32-bit ARM kernel (2027-01-01).
+    for (filesystem, clusters, measured) in [
+        ("vfat", 1_048_318, 8_952),
+        ("vfat", 33_546_240, 262_848),
+        ("vfat", 67_092_480, 524_032),
+        ("exfat", 8_388_352, 4_112),
+        ("exfat", 268_431_360, 99_248),
+    ] {
+        let need = check_memory(&boot_of(filesystem, clusters), filesystem).unwrap() >> 10;
+        assert!(
+            need >= measured && need < measured + 4096,
+            "{filesystem} {clusters}: {need} for {measured}"
+        );
+    }
+    assert_eq!(check_memory(&boot_of("vfat", 9)[..100], "vfat"), None);
+    assert_eq!(check_memory(&[0; 512], "vfat"), None);
+    assert_eq!(check_memory(&boot_of("vfat", 9), "ext4"), None);
+    let most = check_memory(&boot_of("exfat", u32::MAX), "exfat").unwrap();
+    assert!(most > 1 << 30, "no wrap: {most}");
+}
+
+#[test]
+fn a_check_that_stopped_before_its_last_line_finds_nothing_benign() {
+    let begun = "fsck.fat 4.2 (2021-01-31)\nDirty bit is set. Fs was not properly unmounted \
+                 and some data may be corrupt.\n Automatically removing dirty bit.\n";
+    let ended = format!("{begun}/dev/mmcblk1p1: 12 files, 3/100 clusters\n");
+    assert!(fat_cut_short(Some(begun)) && !fat_benign_only(Some(begun)));
+    assert!(!fat_cut_short(Some(&ended)) && fat_benign_only(Some(&ended)));
+    assert!(!fat_cut_short(None) && !fat_cut_short(Some("")));
+}
+
 // ---- real images (test_filesystems.py) ----------------------------------------------------------
 
 fn tool(name: &str) -> bool {

@@ -253,6 +253,19 @@ typedef enum _ENUM_RX_STATISTIC_COUNTER_T {
     RX_STATISTIC_COUNTER_NUM
 } ENUM_RX_STATISTIC_COUNTER_T;
 
+/* The largest frame and what the chip adds to it */
+#define RX_BUFFER_SIZE  ALIGN_4(CFG_RX_MAX_PKT_SIZE + HIF_RX_HW_APPENDED_LEN)
+
+typedef enum _ENUM_RX_REFUSED_T {
+    RX_REFUSED_CHIP_LENGTH,     /* the chip's length does not fit a receive buffer */
+    RX_REFUSED_HEADER_LENGTH,   /* the header's length is below the header or above the buffer */
+    RX_HEADER_OVER_CHIP,        /* the header's length is above the chip's; kept, the rest is zero */
+    RX_REFUSED_EVENT_LENGTH,    /* an event shorter than what its handler reads; most are kept */
+    RX_REFUSED_TID,
+    RX_REFUSED_NETWORK,         /* unknown network; such a data frame counts as the station's */
+    RX_REFUSED_NUM
+} ENUM_RX_REFUSED_T;
+
 typedef enum _ENUM_RX_PKT_DESTINATION_T {
     RX_PKT_DESTINATION_HOST,                    /* to OS */
     RX_PKT_DESTINATION_FORWARD,                 /* to TX queue for forward, AP mode */
@@ -336,6 +349,9 @@ typedef WLAN_STATUS (*PROCESS_RX_MGT_FUNCTION)(P_ADAPTER_T, P_SW_RFB_T);
 *                                 M A C R O S
 ********************************************************************************
 */
+/* event: its number, 0 for a frame */
+void nicRxRefused(ENUM_RX_REFUSED_T why, UINT_32 got, UINT_32 against, UINT_32 event);
+
 #define RX_INC_CNT(prRxCtrl, eCounter)              \
     {((P_RX_CTRL_T)prRxCtrl)->au8Statistics[eCounter]++;}
 

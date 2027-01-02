@@ -1,0 +1,25 @@
+A service record whose list of classes is empty is no service that was asked for, and no GATT one.
+Not upstream (find_record_in_list and gatt_parse_record are unchanged since 5.88).
+
+--- a/src/device.c
++++ b/src/device.c
+@@ -6635,7 +6635,7 @@ gboolean gatt_parse_record(const sdp_record_t *rec,
+ 	uuid_t uuid;
+ 	gboolean ret;
+ 
+-	if (sdp_get_service_classes(rec, &list) < 0)
++	if (sdp_get_service_classes(rec, &list) < 0 || !list)
+ 		return FALSE;
+ 
+ 	memcpy(&uuid, list->data, sizeof(uuid));
+--- a/src/storage.c
++++ b/src/storage.c
+@@ -157,7 +157,7 @@ sdp_record_t *find_record_in_list(sdp_list_t *recs, const char *uuid)
+ 		sdp_list_t *svcclass = NULL;
+ 		char *uuid_str;
+ 
+-		if (sdp_get_service_classes(rec, &svcclass) < 0)
++		if (sdp_get_service_classes(rec, &svcclass) < 0 || !svcclass)
+ 			continue;
+ 
+ 		/* Extract the uuid */

@@ -1,0 +1,156 @@
+From: Y2Linux maintainers
+Subject: [PATCH] Use the entries of deleted files again
+
+Every file a computer deletes or replaces left its entry in the list of the
+connection, in memory and looked at by every search, until the computer was
+unplugged. Once the entries at hand are used up, those of deleted files are
+taken out of the list and used for new files. A new file always gets a new
+handle: no number is given out twice in a connection.
+
+--- a/inc/fs_handles_db.h
++++ b/inc/fs_handles_db.h
+@@ -88,6 +88,8 @@
+ 
+ 	fs_entry_pool_block *pool_head;                  // Memory pool for fs_entry allocation to improve memory handling performance
+ 	uint32_t pool_free_count;
++	fs_entry *free_entries;                          // Y2: entries of deleted files, to be used again
++	uint32_t free_entries_count;
+ } fs_handles_db;
+ 
+ 
+--- a/src/fs_handles_db.c
++++ b/src/fs_handles_db.c
+@@ -305,21 +305,84 @@
+ 	return find_entry(db, fileinfo->filename, parent, storage_id);
+ }
+ 
+-fs_entry * alloc_entry(fs_handles_db * db, filefoundinfo *fileinfo, uint32_t parent, uint32_t storage_id)
++static void give_back(fs_handles_db * db, fs_entry * entry)
+ {
+-	fs_entry * entry;
++	memset(entry, 0, sizeof(fs_entry));
++	entry->file_descriptor = -1;
++	entry->watch_descriptor = -1;
++	entry->next = db->free_entries;
++	db->free_entries = entry;
++	db->free_entries_count++;
++}
+ 
+-	if (db->pool_free_count == 0)
+-	{
+-		if (!allocate_pool_block(db))
+-		{
+-			return NULL;
++// Take the deleted files out of the list and both tables. Their handles are never used again.
++static void collect_deleted(fs_handles_db * db)
++{
++	fs_entry ** link = &db->entry_list;
++	fs_entry * entry;
++
++	while( (entry = *link) )
++	{
++		if( !(entry->flags & ENTRY_IS_DELETED) )
++		{
++			link = &entry->next;
++			continue;
+ 		}
++
++		*link = entry->next;
++		if( db->search_entry == entry )
++			db->search_entry = entry->next;
++
++		if( entry->watch_descriptor != -1 )
++			inotify_handler_rmwatch(db->mtp_ctx, entry->watch_descriptor);
++		entry_close(db, entry);
++		remove_entry(db, entry);
++		free(entry->name);
++		give_back(db, entry);
+ 	}
++}
+ 
+-	entry = &db->pool_head->entries[--db->pool_free_count];
++static fs_entry * take_entry(fs_handles_db * db)
++{
++	fs_entry * entry;
++
++	if( !db->pool_free_count && !db->free_entries )
++	{
++		collect_deleted(db);
++
++		// Too few came back: with a new block the next look at the whole list is far away.
++		if( db->free_entries_count < POOL_BLOCK_SIZE / 4 && !allocate_pool_block(db) && !db->free_entries )
++			return NULL;
++	}
++
++	if( db->free_entries )
++	{
++		entry = db->free_entries;
++		db->free_entries = entry->next;
++		db->free_entries_count--;
++	}
++	else
++	{
++		entry = &db->pool_head->entries[--db->pool_free_count];
++	}
++
+ 	memset(entry, 0, sizeof(fs_entry));
+-    entry->file_descriptor = -1;
++	entry->file_descriptor = -1;
++
++	return entry;
++}
++
++fs_entry * alloc_entry(fs_handles_db * db, filefoundinfo *fileinfo, uint32_t parent, uint32_t storage_id)
++{
++	fs_entry * entry;
++
++	// 0xFFFFFFFF is no handle, and no number is given out twice.
++	if( db->next_handle == 0xFFFFFFFF )
++		return NULL;
++
++	entry = take_entry(db);
++	if( !entry )
++		return NULL;
+ 
+ 	entry->handle = db->next_handle;
+ 	db->next_handle++;
+@@ -329,9 +392,7 @@
+ 	entry->name = strdup(fileinfo->filename);
+ 	if( !entry->name )
+ 	{
+-		memset(entry, 0, sizeof(fs_entry));
+-    entry->file_descriptor = -1;
+-		db->pool_free_count++;
++		give_back(db, entry);
+ 		db->next_handle--;
+ 
+ 		return NULL;
+@@ -364,17 +425,9 @@
+ 	if (!db)
+ 		return NULL;
+ 
+-	if (db->pool_free_count == 0)
+-	{
+-		if (!allocate_pool_block(db))
+-		{
+-			return NULL;
+-		}
+-	}
+-
+-	entry = &db->pool_head->entries[--db->pool_free_count];
+-	memset(entry, 0, sizeof(fs_entry));
+-    entry->file_descriptor = -1;
++	entry = take_entry(db);
++	if( !entry )
++		return NULL;
+ 
+ 	entry->handle = 0x00000000;
+ 	entry->parent = 0x00000000;
+@@ -383,6 +436,7 @@
+ 	entry->name = strdup("/");
+ 	if (!entry->name)
+ 	{
++		give_back(db, entry);
+ 		return NULL;
+ 	}
+ 

@@ -64,7 +64,7 @@
     "-t",
     "ext4",
     "-o",
-    "ro,nosuid,nodev,noexec,noatime",
+    "ro,nosuid,nodev,noexec,noatime,errors=remount-ro",
     "/dev/mmcblk1p1",
     "/media/sd"
    ],

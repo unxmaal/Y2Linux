@@ -1,0 +1,19 @@
+An SDP sequence whose type cannot be read ends the reading of its record. Before, it came back as
+an element of no length, and the one that holds it read the same place again.
+Not upstream (lib/bluetooth/sdp.c is unchanged since 5.88).
+
+--- a/lib/bluetooth/sdp.c
++++ b/lib/bluetooth/sdp.c
+@@ -1285,8 +1285,10 @@ static sdp_data_t *extract_seq(const void *p, int bufsize, int *len,
+ 	*len = sdp_extract_seqtype(p, bufsize, &d->dtd, &seqlen);
+ 	SDPDBG("Sequence Type : 0x%x length : 0x%x", d->dtd, seqlen);
+ 
+-	if (*len == 0)
+-		return d;
++	if (*len == 0) {
++		free(d);
++		return NULL;
++	}
+ 
+ 	if (*len > bufsize) {
+ 		SDPERR("Packet not big enough to hold sequence.");

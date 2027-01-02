@@ -1129,6 +1129,11 @@ scanSearchExistingBssDescWithSsid (
                 prBSSDescList = &prScanInfo->rBSSDescList;
                 prFreeBSSDescList = &prScanInfo->rFreeBSSDescList;
 
+                /* The entry in use stays. */
+                if (prBssDesc->fgIsConnected || prBssDesc->fgIsConnecting) {
+                    return prIBSSBssDesc;
+                }
+
                 /* Remove this BSS Desc from the BSS Desc list */
                 LINK_REMOVE_KNOWN_ENTRY(prBSSDescList, prBssDesc);
 
@@ -1768,25 +1773,20 @@ scanAddToBssDesc (
         }
 
         /* if Timestamp has been reset, re-generate BSS DESC 'cause AP should have reset itself */
-        if(prBssDesc->eBSSType == BSS_TYPE_INFRASTRUCTURE && u8Timestamp < prBssDesc->u8TimeStamp.QuadPart) {
-            BOOLEAN fgIsConnected, fgIsConnecting;
+        if(prBssDesc->eBSSType == BSS_TYPE_INFRASTRUCTURE && !prBssDesc->fgIsConnecting &&
+                u8Timestamp < prBssDesc->u8TimeStamp.QuadPart) {
+            BOOLEAN fgIsConnected;
+            LINK_ENTRY_T rLinkEntry;
 
 			/* set flag for indicating this is a new BSS-DESC */
             fgIsNewBssDesc = TRUE;
 
-            /* backup 2 flags for APs which reset timestamp unexpectedly */
+            /* Start afresh in the same entry: the connection keeps a pointer to it. */
             fgIsConnected = prBssDesc->fgIsConnected;
-            fgIsConnecting = prBssDesc->fgIsConnecting;
-            scanRemoveBssDescByBssid(prAdapter, prBssDesc->aucBSSID);
-
-            prBssDesc = scanAllocateBssDesc(prAdapter);
-            if (!prBssDesc) {
-                return NULL;
-            }
-
-            /* restore */
+            rLinkEntry = prBssDesc->rLinkEntry;
+            kalMemZero(prBssDesc, sizeof(BSS_DESC_T));
+            prBssDesc->rLinkEntry = rLinkEntry;
             prBssDesc->fgIsConnected = fgIsConnected;
-            prBssDesc->fgIsConnecting = fgIsConnecting;
         }
     }
 #if 0
@@ -1918,7 +1918,7 @@ scanAddToBssDesc (
             break;
 
         case ELEM_ID_TIM:
-            if (IE_LEN(pucIE) <= ELEM_MAX_LEN_TIM) {
+            if (IE_LEN(pucIE) >= 2 && IE_LEN(pucIE) <= ELEM_MAX_LEN_TIM) {
                 prBssDesc->ucDTIMPeriod = TIM_IE(pucIE)->ucDTIMPeriod;
             }
             break;

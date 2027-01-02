@@ -11,6 +11,7 @@ typedef long long sqlite3_int64;
 #define SQLITE_OK 0
 #define SQLITE_BUSY 5
 #define SQLITE_LOCKED 6
+#define SQLITE_INTERRUPT 9
 #define SQLITE_CANTOPEN 14
 #define SQLITE_MISUSE 21
 #define SQLITE_ROW 100
@@ -20,11 +21,20 @@ typedef long long sqlite3_int64;
 #define SQLITE_OPEN_NOMUTEX 0x00008000
 #define SQLITE_OPEN_NOFOLLOW 0x01000000
 #define SQLITE_STATIC ((void (*)(void *))0)
+#define SQLITE_DBCONFIG_ENABLE_TRIGGER 1003
+#define SQLITE_DBCONFIG_DEFENSIVE 1010
+#define SQLITE_DBCONFIG_ENABLE_VIEW 1015
+#define SQLITE_DBCONFIG_TRUSTED_SCHEMA 1017
+#define SQLITE_LIMIT_LENGTH 0
 
 int sqlite3_open_v2(const char *filename, sqlite3 **db, int flags, const char *vfs);
 int sqlite3_close(sqlite3 *db);
 const char *sqlite3_errmsg(sqlite3 *db);
 int sqlite3_busy_timeout(sqlite3 *db, int ms);
+int sqlite3_db_config(sqlite3 *db, int op, ...);
+int sqlite3_limit(sqlite3 *db, int id, int value);
+void sqlite3_progress_handler(sqlite3 *db, int steps, int (*call)(void *), void *argument);
+int sqlite3_exec(sqlite3 *db, const char *sql, int (*row)(void *, int, char **, char **), void *argument, char **error);
 int sqlite3_prepare_v2(sqlite3 *db, const char *sql, int bytes, sqlite3_stmt **stmt, const char **tail);
 int sqlite3_finalize(sqlite3_stmt *stmt);
 int sqlite3_bind_text(sqlite3_stmt *stmt, int index, const char *text, int bytes, void (*destructor)(void *));

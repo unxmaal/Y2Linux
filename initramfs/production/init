@@ -230,7 +230,7 @@ done
 # Inspect the trusted data identity before requiring an intact root. An
 # interrupted update may have left a torn root; only the Y2 recovery image
 # installs or restores it (OTA-35), this rescue only routes there.
-mount -t ext4 -o ro,noload "$datadev" /newdata || rescue s2 'update data preflight mount'
+mount -t ext4 -o ro,noload,errors=remount-ro "$datadev" /newdata || rescue s2 'update data preflight mount'
 [ "$(cat /newdata/.y2data-schema 2>/dev/null)" = 1 ] || rescue s2 'update data schema'
 update_record=0
 if [ -e /newdata/updates/state.json ] || [ -L /newdata/updates/state.json ]; then
@@ -247,7 +247,7 @@ if [ "$update_record" != 0 ]; then
     data_fsck=$?
     cat /run/y2/health-data-fsck.txt > /dev/kmsg
     [ "$data_fsck" -le 1 ] || rescue s2 'update data filesystem check'
-    mount -t ext4 -o rw,nosuid,nodev "$datadev" /newdata || rescue s2 'update data mount'
+    mount -t ext4 -o rw,nosuid,nodev,errors=continue "$datadev" /newdata || rescue s2 'update data mount'
     y2_stage rescue_update
     /sbin/y2-update-core boot-check > /run/y2/update-boot-check.json
     update_decision=$?
@@ -293,8 +293,8 @@ fi
 /sbin/y2-abi-check > /dev/kmsg 2>&1 || rescue b1 'ABI preflight failed'
 y2_stage storage_preflight
 # Journal is not replayed until identity + layout markers + executable preflight pass.
-mount -t ext4 -o ro,noload "$rootdev" /newroot || rescue s3 'root read-only mount failed'
-mount -t ext4 -o ro,noload "$datadev" /newdata || rescue s2 'data read-only mount failed'
+mount -t ext4 -o ro,noload,errors=remount-ro "$rootdev" /newroot || rescue s3 'root read-only mount failed'
+mount -t ext4 -o ro,noload,errors=remount-ro "$datadev" /newdata || rescue s2 'data read-only mount failed'
 [ "$(cat /newroot/etc/y2linux/layout-version 2>/dev/null)" = 1 ] || rescue s3 'root layout mismatch'
 [ "$(cat /newdata/.y2data-schema 2>/dev/null)" = 1 ] || rescue s2 'data schema mismatch'
 [ "$(cat /newroot/etc/y2linux/platform-contract 2>/dev/null)" = y2-platform-v1 ] || rescue s3 'root platform contract mismatch'
@@ -311,8 +311,8 @@ for dev in "$rootdev" "$datadev"; do
     [ "$rc" -le 1 ] || rescue "$part" "filesystem check failed ($rc) on $dev"
 done
 y2_stage fsck_complete
-mount -t ext4 -o rw "$rootdev" /newroot || rescue s3 'root writable mount failed'
-mount -t ext4 -o rw,nosuid,nodev "$datadev" /newroot/data || rescue s2 'data writable mount failed'
+mount -t ext4 -o rw,errors=continue "$rootdev" /newroot || rescue s3 'root writable mount failed'
+mount -t ext4 -o rw,nosuid,nodev,errors=continue "$datadev" /newroot/data || rescue s2 'data writable mount failed'
 # Credit this device's stored random seed now. Without it the kernel needs ~6 s
 # to gather entropy on this CPU and the first process that waits for randomness
 # (the platform helper's temporary file names) blocks until then. Same per-device

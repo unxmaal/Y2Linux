@@ -1,0 +1,15 @@
+shared/gatt-client: Fix handling of short notifications
+Upstream commit 2d41b1aab0b8c66cef0788524054264f9ad782b7 (after 5.88), without its unit test.
+
+--- a/src/shared/gatt-client.c
++++ b/src/shared/gatt-client.c
+@@ -2299,6 +2299,9 @@ static void notify_cb(struct bt_att_chan *chan, uint16_t mtu, uint8_t opcode,
+ 			pdu += data.len;
+ 		}
+ 	} else {
++		if (length < 2)
++			goto done;
++
+ 		data.handle = get_le16(pdu);
+ 		length -= 2;
+ 		pdu += 2;

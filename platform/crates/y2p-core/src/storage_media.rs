@@ -246,7 +246,19 @@ pub fn fat_other_shapes(output: Option<&str>, limit: usize) -> Value {
 /// boot sector.
 pub fn fat_benign_only(output: Option<&str>) -> bool {
     let found = fat_findings(output);
-    !found.is_empty() && !found.iter().any(|f| f == "other")
+    !fat_cut_short(output) && !found.is_empty() && !found.iter().any(|f| f == "other")
+}
+
+/// Whether a `fsck.fat` began and ended before its last line, the count of the files: out of memory,
+/// or the card did not read.
+pub fn fat_cut_short(output: Option<&str>) -> bool {
+    let has = |pattern: &Regex| {
+        splitlines(output.unwrap_or_default())
+            .into_iter()
+            .any(|line| pattern.is_match(strip(line)))
+    };
+    has(crate::regex!(r"\Afsck\.fat \S+ \(.*\)\z"))
+        && !has(crate::regex!(r"\A\S+: \d+ files, \d+/\d+ clusters\z"))
 }
 
 fn repair_patterns() -> &'static [Regex; 4] {
@@ -325,6 +337,27 @@ pub fn tables_bytes(boot: &[u8], filesystem: &str) -> Option<u64> {
         return (9..=12).contains(&shift).then(|| u32_at(boot, 88) << shift);
     }
     None
+}
+
+/// The bytes a checker needs for the card with this first sector, its files left out; `None` when the
+/// sector does not say. `fsck.fat` holds 8 bytes for each cluster, `fsck.exfat` three bits.
+pub fn check_memory(boot: &[u8], filesystem: &str) -> Option<u64> {
+    const PROGRAM: u64 = 2 << 20;
+    if boot.len() < 512 {
+        return None;
+    }
+    if filesystem == "vfat" {
+        let (sector, cluster) = (u16_at(boot, 11), u64::from(boot[13]));
+        let small = u16_at(boot, 19);
+        let sectors = if small != 0 { small } else { u32_at(boot, 32) };
+        if sector == 0 || cluster == 0 || sectors == 0 {
+            return None;
+        }
+        let tables = tables_bytes(boot, filesystem)?.div_ceil(sector);
+        return Some(sectors.saturating_sub(tables) / cluster * 8 + PROGRAM);
+    }
+    let exfat = filesystem == "exfat" && &boot[3..11] == b"EXFAT   ";
+    exfat.then(|| u32_at(boot, 92).div_ceil(8) * 3 + PROGRAM)
 }
 
 /// The disposable files the space cleanup may remove, by category (the whole name must match).

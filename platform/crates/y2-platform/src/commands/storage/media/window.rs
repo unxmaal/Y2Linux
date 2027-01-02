@@ -71,11 +71,16 @@ fn holders<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<H
     })
 }
 
-/// (claim, mount) of our current SD mount, else (claim, None).
+/// (claim, mount) of our current SD mount, else (claim, None). A card the kernel stopped writing to
+/// has errors, whatever was known when it was mounted.
 pub(super) fn sd_state(root: &Root) -> (MediaRecord, Option<Mount>) {
-    let claim = MediaRecord::claim(root);
+    let mut claim = MediaRecord::claim(root);
     let mut old = mounts_at(root, SD);
     if old.len() == 1 && owned_mount(root, &old[0]) && claim.holds(root, old[0].mount_id) {
+        if old[0].stopped() {
+            claim.set_state("Degraded", Some("read_only"));
+            claim.set_read_only(ReadOnly::FilesystemErrors);
+        }
         return (claim, old.pop());
     }
     (claim, None)
@@ -228,7 +233,7 @@ pub fn window_expired(root: &Root) -> bool {
     let [mount] = &current[..] else {
         return false;
     };
-    if !mount.has_option("rw") {
+    if mount.read_only() {
         return false;
     }
     let claim = MediaRecord::claim(root);

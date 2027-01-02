@@ -44,7 +44,7 @@ const MARKER: &str = "/run/y2/internal-media.json";
 // 30: noatime, no access-time writes during playback. noinit_itable: the eMMC write guard
 // refuses WRITE_ZEROES/erase (storage-policy.h), so ext4's background inode-table zeroing
 // only failed at every start (`mmc_erase: group start error -30`, V1 code review R6).
-const OPTIONS: &str = "rw,nosuid,nodev,noexec,noatime,noinit_itable";
+const OPTIONS: &str = "rw,nosuid,nodev,noexec,noatime,noinit_itable,errors=remount-ro";
 // Every ext4 setting named, so a later e2fsprogs cannot change the layout: the set the first
 // Y2Media (owner's player, 2026-10-10) got from e2fsprogs 1.47 defaults.
 const FEATURES: &str =
