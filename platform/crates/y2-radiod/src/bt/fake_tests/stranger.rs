@@ -199,3 +199,54 @@ fn headphones_with_a_fixed_pin_pair_as_before() {
     fake_until(&h, LONG, |f| f.trusted).expect("paired");
     h.link(LONG, Link::Ready).expect("and used");
 }
+
+// ---- recovery ----------------------------------------------------------------------------------
+
+/// A device that got no yes may stay connected without its services. Its link is ended again and
+/// again; the adapter, with the owner's pairing on it, stays on.
+#[test]
+fn a_refused_device_does_not_switch_the_adapter_off_during_the_pairing() {
+    let _turn = turn();
+    let fake = Fake {
+        pair_waits: true,
+        car: true,
+        car_unknown: true,
+        car_connected: true,
+        ..Fake::default()
+    };
+    let Some(h) = hostile::stranger("refused", fake) else {
+        return;
+    };
+    pairing(&h);
+    let _ = h.control.send(Control::Changed);
+    pass(Duration::from_secs(50));
+    assert_eq!(h.fake().powers, [true], "switched under the pairing");
+    assert!(
+        h.fake().car_ended >= links::QUICK_DROPS,
+        "its link is ended"
+    );
+}
+
+/// The link of a device that was never let in is not one to protect from a recovery step.
+#[test]
+fn an_unknown_device_does_not_hold_up_the_recovery_of_the_owners_headphones() {
+    let _turn = turn();
+    let Some(h) = Harness::start(
+        "unknownlink",
+        Fake {
+            never_resolves: true,
+            no_pcm: true,
+            disconnect_takes: Duration::from_secs(600),
+            car: true,
+            car_unknown: true,
+            ..Fake::default()
+        },
+    ) else {
+        return;
+    };
+    fake_until(&h, LONG, |f| f.connected).expect("half connected");
+    h.change(|f| f.car_connected = true);
+    let _ = h.control.send(Control::Changed);
+    fake_until(&h, Duration::from_secs(90), |f| f.powers.contains(&false))
+        .expect("the adapter is switched for them");
+}

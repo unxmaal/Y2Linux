@@ -153,6 +153,8 @@ struct Fake {
     car: bool,
     car_connected: bool,
     car_ended: u32,
+    /// The second device is nobody's: never paired, its services never found, its link not to be ended.
+    car_unknown: bool,
 }
 
 /// main.conf's `Name`.
@@ -208,11 +210,11 @@ fn bluez_objects(fake: &Fake) -> Objects {
         car.insert("Address".into(), variant("00:00:00:00:CA:12".to_string()));
         car.insert("Alias".into(), variant("Car".to_string()));
         for yes in ["Paired", "Bonded", "Trusted"] {
-            car.insert(yes.into(), variant(true));
+            car.insert(yes.into(), variant(!fake.car_unknown));
         }
-        for linked in ["Connected", "ServicesResolved"] {
-            car.insert(linked.into(), variant(fake.car_connected));
-        }
+        car.insert("Connected".into(), variant(fake.car_connected));
+        let resolved = fake.car_connected && !fake.car_unknown;
+        car.insert("ServicesResolved".into(), variant(resolved));
         car.insert(
             "UUIDs".into(),
             variant(vec![super::world::SINK.to_string()]),
@@ -266,7 +268,7 @@ fn bluealsa_objects(fake: &Fake) -> Objects {
     if fake.connected && !fake.no_pcm && !gap {
         stream(DEVICE, PCM);
     }
-    if fake.car_connected {
+    if fake.car_connected && !fake.car_unknown {
         stream(CAR, CAR_PCM);
     }
     objects
@@ -452,7 +454,7 @@ fn answer(fake: &Mutex<Fake>, message: &Message, connection: &Connection) -> Mes
         }
         "Disconnect" if path == CAR => {
             fake.car_ended += u32::from(fake.car_connected);
-            fake.car_connected = false;
+            fake.car_connected &= fake.car_unknown;
             let _ = connection.send(changed(CAR, "org.bluez.Device1"));
             message.method_return()
         }
