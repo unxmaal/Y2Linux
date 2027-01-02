@@ -2,14 +2,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
 use super::*;
 use crate::lock;
-use std::os::{fd::AsFd, unix::fs::PermissionsExt};
+use std::os::fd::AsFd;
 
-/// A program of this name that says its limit (KiB) and how soon it goes.
+/// A program of this name that says its limit (KiB) and how soon it goes. Another process writes it:
+/// a child that another test starts can hold a file this one had open, and exec is then ETXTBSY.
 fn program(folder: &Path, name: &str) -> String {
     let path = folder.join(name);
     let script = "#!/bin/sh\nulimit -v\ncat /proc/self/oom_score_adj\n";
-    fs::write(&path, script).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let written = Command::new("/bin/sh")
+        .args(["-c", "printf %s \"$1\" >\"$0\" && chmod 755 \"$0\""])
+        .arg(&path)
+        .arg(script)
+        .status();
+    assert!(written.unwrap().success());
     path.to_str().unwrap().to_owned()
 }
 
@@ -53,4 +58,24 @@ fn a_command_that_was_killed_did_not_fail_by_itself() {
         let outcome = run(&root, &["/bin/sh", "-c", script], 20.0);
         assert_eq!(outcome.reason.as_deref(), Some(reason), "{script}");
     }
+}
+
+#[test]
+fn a_program_a_test_wrote_runs_while_other_tests_start_programs() {
+    let folder = env::temp_dir().join(format!("y2-busy-programs-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let root = Root::new("/");
+    std::thread::scope(|threads| {
+        for n in 0..8 {
+            let (folder, root) = (&folder, &root);
+            threads.spawn(move || {
+                for _ in 0..50 {
+                    let program = program(folder, &format!("program-{n}"));
+                    let outcome = run(root, &[&program], 20.0);
+                    assert_eq!(outcome.reason, None, "{program}");
+                }
+            });
+        }
+    });
+    fs::remove_dir_all(&folder).unwrap();
 }

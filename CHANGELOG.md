@@ -63,6 +63,7 @@ What this fork changed in Y2Linux, on top of [SchulzCode/Y2Linux](https://github
 - `tools/update/over_ssh.py` no longer lends the player the SSH keys of the computer it runs on, whatever the owner's ssh settings say. Host names, jump commands and ports from those settings go on working. (#143)
 - The readme says that this is a fork and shows in one picture what both have and what only one of them has. (#145)
 - The app toolkit compiles with musl again: a function new in Beta 10.6 was used without the switch that declares it. (#178)
+- A test of the card check no longer fails now and then because another test starts a program at the same moment. Nothing changes on the player. (#180)
 
 ## Image T, 28 December 2026
 
