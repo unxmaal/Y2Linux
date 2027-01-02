@@ -190,7 +190,11 @@ pub struct Controller {
     dirty: bool,
     observed_at: Instant,
     observe_misses: u32,
-    /// BlueZ did not answer the last look: the next one then.
+    /// Since when BlueZ does not answer.
+    bluez_silent: Option<Instant>,
+    /// Since when BlueALSA does not answer.
+    streams_unseen: Option<Instant>,
+    /// BlueZ or BlueALSA did not answer the last look: the next one then.
     look_again: Option<Instant>,
     /// Whose request is being carried out.
     client: u64,
@@ -261,6 +265,8 @@ impl Controller {
             dirty: true,
             observed_at: now,
             observe_misses: 0,
+            bluez_silent: None,
+            streams_unseen: None,
             look_again: None,
             client: 0,
             records: BTreeMap::new(),
@@ -382,6 +388,10 @@ impl Controller {
         }
         consider(Some(self.observed_at + Duration::from_secs(60)));
         consider(self.look_again);
+        consider(
+            self.bluez_silent
+                .map(|at| at + reconcile::SILENT_UNDER_MUSIC),
+        );
         for record in self.records.values() {
             consider(record.episode.as_ref().map(|e| e.next));
             consider(record.connecting.map(|at| at + links::STUCK));
