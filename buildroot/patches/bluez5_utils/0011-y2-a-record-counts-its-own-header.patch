@@ -1,0 +1,37 @@
+Writing a service record counts the two or three bytes of the record's own sequence header: in the
+size of the buffer, and in the check before something is added to it.
+Not upstream (lib/bluetooth/sdp.c is unchanged since 5.88).
+
+--- a/lib/bluetooth/sdp.c
++++ b/lib/bluetooth/sdp.c
+@@ -916,6 +916,9 @@ int sdp_gen_record_pdu(const sdp_record_t *rec, sdp_buf_t *buf)
+ 	memset(buf, 0, sizeof(sdp_buf_t));
+ 	sdp_list_foreach(rec->attrlist, sdp_attr_size, buf);
+ 
++	/* the sequence around the attributes: type and up to two of length */
++	buf->buf_size += sizeof(uint8_t) + sizeof(uint16_t);
++
+ 	buf->data = bt_malloc0(buf->buf_size);
+ 	if (!buf->data)
+ 		return -ENOMEM;
+@@ -2847,12 +2850,19 @@ void sdp_append_to_buf(sdp_buf_t *dst, uint8_t *data, uint32_t len)
+ {
+ 	uint8_t *p = dst->data;
+ 	uint8_t dtd = *p;
++	uint64_t need = (uint64_t) dst->data_size + len;
+ 
+ 	SDPDBG("Append src size: %d", len);
+ 	SDPDBG("Append dst size: %d", dst->data_size);
+ 	SDPDBG("Dst buffer size: %d", dst->buf_size);
+ 
+-	if (dst->data_size + len > dst->buf_size) {
++	/* the header written below, and its second length byte */
++	if (dst->data_size == 0 && dtd == 0)
++		need += sizeof(uint8_t) + sizeof(uint8_t);
++	if (need > UCHAR_MAX && (dtd == SDP_SEQ8 || dst->data_size == 0))
++		need += sizeof(uint8_t);
++
++	if (need > dst->buf_size) {
+ 		SDPERR("Cannot append");
+ 		return;
+ 	}
