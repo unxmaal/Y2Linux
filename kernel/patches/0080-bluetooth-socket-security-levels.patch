@@ -1,0 +1,133 @@
+A Bluetooth channel remembers the security level it needs, and is closed or refused when the link is
+no longer at it, or encryption is not on yet. Upstream commit a858aa593b9b67ffc5bb81c566d6da16c85fd5a8
+(after 6.18.71), fitted: no enhanced credit mode, which this kernel does not build.
+A channel is offered to a listener that answers for itself only once its security is met.
+Upstream commit ef4d2b0ef0f2caa4335e737c64bec0fa18448c74 (after 6.18.71).
+
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -49,6 +49,15 @@
+ 				     struct l2cap_chan *chan);
+ static void l2cap_sock_cleanup_listen(struct sock *parent);
+ 
++/* Set the security level required by the channel, as opposed to the one of the
++ * link that chan->sec_level follows.
++ */
++static void l2cap_sock_set_sec_level(struct l2cap_chan *chan, __u8 level)
++{
++	chan->sec_level = level;
++	chan->min_sec_level = level;
++}
++
+ bool l2cap_is_socket(struct socket *sock)
+ {
+ 	return sock && sock->ops == &l2cap_sock_ops;
+@@ -145,15 +154,15 @@
+ 	switch (chan->chan_type) {
+ 	case L2CAP_CHAN_CONN_LESS:
+ 		if (__le16_to_cpu(la.l2_psm) == L2CAP_PSM_3DSP)
+-			chan->sec_level = BT_SECURITY_SDP;
++			l2cap_sock_set_sec_level(chan, BT_SECURITY_SDP);
+ 		break;
+ 	case L2CAP_CHAN_CONN_ORIENTED:
+ 		if (__le16_to_cpu(la.l2_psm) == L2CAP_PSM_SDP ||
+ 		    __le16_to_cpu(la.l2_psm) == L2CAP_PSM_RFCOMM)
+-			chan->sec_level = BT_SECURITY_SDP;
++			l2cap_sock_set_sec_level(chan, BT_SECURITY_SDP);
+ 		break;
+ 	case L2CAP_CHAN_RAW:
+-		chan->sec_level = BT_SECURITY_SDP;
++		l2cap_sock_set_sec_level(chan, BT_SECURITY_SDP);
+ 		break;
+ 	case L2CAP_CHAN_FIXED:
+ 		/* Fixed channels default to the L2CAP core not holding a
+@@ -855,11 +864,11 @@
+ 		}
+ 
+ 		if (opt & L2CAP_LM_AUTH)
+-			chan->sec_level = BT_SECURITY_LOW;
++			l2cap_sock_set_sec_level(chan, BT_SECURITY_LOW);
+ 		if (opt & L2CAP_LM_ENCRYPT)
+-			chan->sec_level = BT_SECURITY_MEDIUM;
++			l2cap_sock_set_sec_level(chan, BT_SECURITY_MEDIUM);
+ 		if (opt & L2CAP_LM_SECURE)
+-			chan->sec_level = BT_SECURITY_HIGH;
++			l2cap_sock_set_sec_level(chan, BT_SECURITY_HIGH);
+ 
+ 		if (opt & L2CAP_LM_MASTER)
+ 			set_bit(FLAG_ROLE_SWITCH, &chan->flags);
+@@ -966,11 +975,14 @@
+ 			break;
+ 		}
+ 
+-		chan->sec_level = sec.level;
+-
+-		conn = l2cap_chan_conn(chan);
+-		if (!conn)
++		/* The security level is only set once it is accepted, so the
++		 * other channels never see a requirement that failed.
++		 */
++		conn = l2cap_chan_conn(chan);
++		if (!conn) {
++			l2cap_sock_set_sec_level(chan, sec.level);
+ 			break;
++		}
+ 
+ 		/* change security for LE channels */
+ 		if (chan->scid == L2CAP_CID_ATT) {
+@@ -979,6 +991,7 @@
+ 				break;
+ 			}
+ 
++			l2cap_sock_set_sec_level(chan, sec.level);
+ 			set_bit(FLAG_PENDING_SECURITY, &chan->flags);
+ 			sk->sk_state = BT_CONFIG;
+ 			chan->state = BT_CONFIG;
+@@ -987,6 +1000,7 @@
+ 		} else if ((sk->sk_state == BT_CONNECT2 &&
+ 			    test_bit(BT_SK_DEFER_SETUP, &bt_sk(sk)->flags)) ||
+ 			   sk->sk_state == BT_CONNECTED) {
++			l2cap_sock_set_sec_level(chan, sec.level);
+ 			if (!l2cap_chan_check_security(chan, true))
+ 				set_bit(BT_SK_SUSPEND, &bt_sk(sk)->flags);
+ 			else
+@@ -1248,6 +1262,15 @@
+ 		if (!have_conn) {
+ 			release_sock(sk);
+ 			err = -ENOTCONN;
++		} else if (!l2cap_chan_sec_level_ok(chan)) {
++			/* The link doesn't meet the security level required
++			 * anymore, refuse the connection like closing it would,
++			 * without releasing the channel so it can't be
++			 * authorized meanwhile.
++			 */
++			release_sock(sk);
++			l2cap_chan_close(chan, ECONNREFUSED);
++			err = -ECONNREFUSED;
+ 		} else if (chan->mode == L2CAP_MODE_EXT_FLOWCTL) {
+ 			sk->sk_state = BT_CONNECTED;
+ 			chan->state = BT_CONNECTED;
+@@ -1766,7 +1789,13 @@
+ 
+ 	lock_sock(sk);
+ 
+-	sk->sk_state = state;
++	/* BT_CONNECT2 also covers a channel still waiting for the information
++	 * exchange or link security. Only l2cap_sock_defer_cb() moves the
++	 * socket to BT_CONNECT2, once the channel can be offered to the
++	 * listener.
++	 */
++	if (state != BT_CONNECT2)
++		sk->sk_state = state;
+ 
+ 	if (err)
+ 		sk->sk_err = err;
+@@ -1833,6 +1862,8 @@
+ 
+ 	lock_sock(sk);
+ 
++	sk->sk_state = BT_CONNECT2;
++
+ 	parent = bt_sk(sk)->parent;
+ 	if (parent)
+ 		parent->sk_data_ready(parent);

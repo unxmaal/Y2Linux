@@ -341,6 +341,42 @@
       "patch": "0075-pstore-console-all-levels.patch",
       "base_sha256": "94013443103299e9918bbe58fc094bf7734b7c426ddc4a5ee83e439c0c7eb1a9",
       "result_sha256": "9ba59e3112520311e2cff83a7a4272ac3cf825abe6134f34eea2e56ec2071c73"
+    },
+    {
+      "path": "net/bluetooth/af_bluetooth.c",
+      "patch": "0076-bluetooth-offer-deferred-when-secure.patch",
+      "base_sha256": "1e25e1b2502aaba16d1edc1b3c0de91ccab410efcd28eb7832d1dad355e1e520",
+      "result_sha256": "fa8cd726baec05002570c68fdb461dafbd36ecf3b6381f2ed86178626c63e890"
+    },
+    {
+      "path": "net/bluetooth/hci_event.c",
+      "patch": "0077-bluetooth-short-key-ends-the-link.patch",
+      "base_sha256": "ad6c00afeebdbba285accb8f5b193b04f74d863dc59022fb30159975f296c13d",
+      "result_sha256": "7ed0369a4a65ff60ed4cb869ed25cf400e4237ae3e020d855dbe73a230171c1d"
+    },
+    {
+      "path": "include/net/bluetooth/l2cap.h",
+      "patch": "0078-bluetooth-channel-security-field.patch",
+      "base_sha256": "f850b8175aa79c96522e1173ebc9a7102ac10f259c4fee81a35546d8a59bfd9d",
+      "result_sha256": "e7dc0a331457a5ffbf013626cdb32c7adbd6d4accfc3d8741b615439033bab11"
+    },
+    {
+      "path": "net/bluetooth/l2cap_core.c",
+      "patch": "0079-bluetooth-channel-keeps-its-security.patch",
+      "base_sha256": "d46edecfac0b75e7ee9ea89377479f27d9b52442ca33d82070a1e634baecdfd1",
+      "result_sha256": "ab438d40adcb4b93589fc5366427ddf9aed342feeac847315d1f4ea19ed46d58"
+    },
+    {
+      "path": "net/bluetooth/l2cap_sock.c",
+      "patch": "0080-bluetooth-socket-security-levels.patch",
+      "base_sha256": "2e87727a7997857d4bd4fb18e1536a399f2afcb8dec5b0bad31a7bfdce77915e",
+      "result_sha256": "e8ce577aff64ec906e93c16c3eadf0b7d8a52ddba79129fb743e7c4df1c76389"
+    },
+    {
+      "path": "net/bluetooth/rfcomm/core.c",
+      "patch": "0081-bluetooth-rfcomm-security-level.patch",
+      "base_sha256": "d36de6556fba5f6854224a5fa75243ab39744b1b50257a6e6dad22e823f9df66",
+      "result_sha256": "dcc26729642aa0b95ba7446a3f5e27aba75b58c8e1efaf3adbc59b14da3c931a"
     }
   ]
 }

@@ -1,0 +1,20 @@
+A link whose key size cannot be read, or is too small, is ended instead of left open unencrypted.
+Upstream commit 8c8b8d6d180fc553924d1b1b5453d246245c8189 (after 6.18.71), fitted.
+
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -777,6 +777,14 @@
+ 	}
+ 
+ 	hci_encrypt_cfm(conn, status);
++
++	/* The link was reported as encrypted but it can't be used if the key
++	 * size couldn't be read or is too small, so disconnect it as
++	 * hci_encrypt_change_evt() does when the encryption fails, now that the
++	 * upper layers have been notified so they can cleanup.
++	 */
++	if (status && conn->state == BT_CONNECTED)
++		hci_disconnect(conn, HCI_ERROR_AUTH_FAILURE);
+ 
+ done:
+ 	hci_dev_unlock(hdev);

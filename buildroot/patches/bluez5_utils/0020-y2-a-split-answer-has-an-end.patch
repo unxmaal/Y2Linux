@@ -1,0 +1,22 @@
+An SDP answer in parts is put together up to the length of one sequence, 64 KiB, and refused beyond.
+Before, it grew for as long as the other device had more to say.
+Not upstream (lib/bluetooth/sdp.c is unchanged since 5.88).
+
+--- a/lib/bluetooth/sdp.c
++++ b/lib/bluetooth/sdp.c
+@@ -4356,6 +4356,15 @@ int sdp_process(sdp_session_t *session)
+ 		goto end;
+ 	}
+ 
++	/* A list of records is one sequence: its header and up to 64 KiB */
++	if (t->rsp_concat_buf.data_size + rsp_count >
++				sizeof(uint8_t) + sizeof(uint16_t) + UINT16_MAX) {
++		t->err = EPROTO;
++		SDPERR("Protocol error: response too long");
++		status = 0xffff;
++		goto end;
++	}
++
+ 	/*
+ 	 * This is a split response, need to concatenate intermediate
+ 	 * responses and the last one which will have cstate length == 0
