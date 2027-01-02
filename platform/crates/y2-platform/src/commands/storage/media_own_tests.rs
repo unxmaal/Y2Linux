@@ -136,7 +136,7 @@ fn an_old_card_is_walked_at_a_place_of_its_own_and_comes_back() {
         .filter(|a| a[0] != "blkid")
         .collect();
     let device = "/dev/mmcblk1p1";
-    let options = |access| format!("{access},nosuid,nodev,noexec,noatime");
+    let options = |access| format!("{access},nosuid,nodev,noexec,noatime,errors=remount-ro");
     let expected: [&[&str]; 6] = [
         &["umount", "/media/sd"],
         &["e2fsck", "-n", device],

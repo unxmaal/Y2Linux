@@ -531,7 +531,8 @@ fn every_card_format_mounts_noatime() {
     for (filesystem, masks) in [
         ("exfat", ",uid=991,gid=991,fmask=0177,dmask=0077"),
         ("vfat", ",uid=991,gid=991,fmask=0177,dmask=0077,utf8=1"),
-        ("ext4", ""),
+        // An error stops the writing, never the player.
+        ("ext4", ",errors=remount-ro"),
     ] {
         for writable in [false, true] {
             let card = Card::new(filesystem);
@@ -1888,6 +1889,9 @@ fn damaged_state_files_never_keep_a_good_card_from_mounting() {
 
 #[path = "media_own_tests.rs"]
 mod own_tests;
+
+#[path = "media_stopped_tests.rs"]
+mod stopped_tests;
 
 #[path = "media_change_tests.rs"]
 mod change_tests;

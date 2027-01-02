@@ -371,7 +371,7 @@ fn mount_checks_then_mounts_only_the_exact_identity() {
     assert!(player.index("e2fsck") < player.index("mount"));
     let mount = player.first("mount");
     assert_eq!(mount[..4], ["mount", "-t", "ext4", "-o"]);
-    assert_eq!(mount[4], "rw,nosuid,nodev,noexec,noatime,noinit_itable");
+    assert_eq!(mount[4], "rw,nosuid,nodev,noexec,noatime,noinit_itable,errors=remount-ro");
     assert_eq!(mount[5..], ["/dev/mmcblk0p8", "/media/internal"]);
     assert_eq!(player.first("e2fsck")[..2], ["e2fsck", "-p"]);
     assert!(player.ready());
@@ -389,7 +389,7 @@ fn every_card_format_mounts_noatime() {
     player.mount();
     assert_eq!(
         player.first("mount")[4],
-        "rw,nosuid,nodev,noexec,noatime,noinit_itable"
+        "rw,nosuid,nodev,noexec,noatime,noinit_itable,errors=remount-ro"
     );
 }
 
