@@ -50,7 +50,7 @@ impl UsbService {
 
     /// The LUN as the gadget's setup leaves it: removable (the computer may eject it), writable, empty.
     pub(super) fn setup_lun(&self) -> Result<(), Failure> {
-        self.eject();
+        let _ = self.eject();
         for (name, value) in [
             ("removable", "1"),
             ("ro", "0"),
@@ -71,12 +71,26 @@ impl UsbService {
             .filter(|file| !file.is_empty())
     }
 
-    /// Empty the LUN even while the computer holds the medium (`forced_eject` ignores its removal lock).
-    fn eject(&self) {
-        if self.backing().is_some() {
-            // A LUN that cannot be emptied fails the next load, which gives the card back.
-            let _ = self.write(&self.lun("forced_eject"), "1");
+    /// Whether the LUN has no card: one that is there and cannot be read may have it.
+    fn is_empty(&self) -> bool {
+        let file = format!("{GADGET}/{}", self.lun("file"));
+        match self.root.read(&file) {
+            Some(card) => card.is_empty(),
+            None => !self.root.path(&file).exists(),
         }
+    }
+
+    /// Empty the LUN even while the computer holds the medium (`forced_eject` ignores its removal lock).
+    /// The card may be mounted again only when this says that it is empty.
+    #[must_use]
+    fn eject(&self) -> bool {
+        for (name, value) in [("forced_eject", "1"), ("file", "")] {
+            if self.is_empty() {
+                return true;
+            }
+            let _ = self.write(&self.lun(name), value);
+        }
+        self.is_empty()
     }
 
     /// The pass after a service start: a lend left by the previous service is ended and the card admitted.
@@ -84,8 +98,9 @@ impl UsbService {
         if lend::on_computer(&self.root) {
             let unmounted = lend::current(&self.root).is_none_or(|l| l.stage == Stage::Lent);
             // The previous service's LUN may still hold the card (none: nothing to empty).
-            self.eject();
-            lend::end(&self.root, unmounted)?;
+            if self.eject() {
+                lend::end(&self.root, unmounted)?;
+            }
         }
         Ok(())
     }
@@ -118,8 +133,9 @@ impl UsbService {
         let reason = match lend::current(&self.root) {
             None if lend::on_computer(&self.root) => {
                 // An unreadable record: the card is admitted again rather than left out.
-                self.eject();
-                lend::end(&self.root, true)?;
+                if self.eject() {
+                    lend::end(&self.root, true)?;
+                }
                 Some("record_unreadable")
             }
             None => self.offer(&link)?,
@@ -153,7 +169,7 @@ impl UsbService {
         // The responder drops its pinned root first (the views without the card, this pass).
         let pinned = self.mounted.iter().any(|(path, _)| path == "/media/sd");
         if !pinned && lend::detach(&self.root, lend)? {
-            if self.write(&self.lun("file"), &lend.device).is_err() {
+            if self.write(&self.lun("file"), &lend.device).is_err() && self.eject() {
                 lend::end(&self.root, true)?;
                 self.kept = Some("drive_failed");
             }
@@ -175,7 +191,9 @@ impl UsbService {
         if link.attached && link.enabled && link.ready && !ejected && !gone {
             return Ok(None);
         }
-        self.eject();
+        if !self.eject() {
+            return Ok(None); // Both would write to it: the next pass tries again.
+        }
         lend::end(&self.root, true)?;
         if ejected && link.attached {
             self.kept = Some("computer_ejected");
@@ -186,13 +204,17 @@ impl UsbService {
     /// A step of the lend failed (a record that cannot be written, another card under the mount): the card
     /// goes back to the player, admitted again when it is no longer mounted, and stays there this connection.
     pub(super) fn give_up_lend(&mut self) {
-        self.eject();
-        let unmounted = mounts_at(&self.root, "/media/sd").is_empty();
-        let _ = lend::end(&self.root, unmounted);
-        self.kept = Some("lend_failed");
+        let state = if self.eject() {
+            let unmounted = mounts_at(&self.root, "/media/sd").is_empty();
+            let _ = lend::end(&self.root, unmounted);
+            self.kept = Some("lend_failed");
+            "Kept"
+        } else {
+            "Lent"
+        };
         self.disk_record = DiskRecord {
             enabled: lend::enabled(&self.root),
-            state: "Kept",
+            state,
             reason: self.kept,
         };
     }
