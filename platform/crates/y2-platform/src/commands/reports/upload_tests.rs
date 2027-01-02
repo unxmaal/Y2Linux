@@ -872,7 +872,7 @@ fn a_waiting_report_is_not_sent_while_music_plays_over_bluetooth() {
         0,
         "sent over the radio the music uses"
     );
-    assert_eq!(queue_names(root), [name.clone()]);
+    assert_eq!(queue_names(root), std::slice::from_ref(&name));
     bluetooth_music(&fixture, false);
     assert!(work(root, vec![stored(root, &name)]) >= 1);
     assert!(!queue_names(root).contains(&name));
@@ -902,7 +902,7 @@ fn music_that_starts_between_two_reports_holds_the_second_back() {
     let mut first = queued(root);
     earlier(root, &mut first);
     let second = text(&queued(root), "name");
-    let answers = vec![stored(root, &text(&first, "name")), stored(root, &second)];
+    let answers = [stored(root, &text(&first, "name")), stored(root, &second)];
     let base = fixture.base().to_owned();
     let root = &root
         .clone()
